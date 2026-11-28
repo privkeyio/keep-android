@@ -26,11 +26,8 @@ object BunkerConfigStore {
             try {
                 mobile.saveBunkerConfig(updated)
                 return updated
-            } catch (e: KeepMobileException.InvalidInput) {
-                val stale = updated.revision != null &&
-                    runCatching { mobile.getBunkerConfig().revision != updated.revision }
-                        .onFailure(e::addSuppressed).getOrDefault(false)
-                if (!stale || ++attempt >= ATTEMPTS) throw e
+            } catch (e: KeepMobileException.BunkerConfigChanged) {
+                if (++attempt >= ATTEMPTS) throw e
             }
         }
     }

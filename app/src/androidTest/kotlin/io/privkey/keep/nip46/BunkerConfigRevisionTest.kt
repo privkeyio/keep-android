@@ -48,7 +48,7 @@ class BunkerConfigRevisionTest {
     fun aSaveFromAnOlderReadIsRefused() {
         val read = mobile.getBunkerConfig()
         mobile.saveBunkerConfig(BunkerConfigInfo(false, listOf(FIRST, LISTED_SINCE)))
-        assertThrows(KeepMobileException.InvalidInput::class.java) {
+        assertThrows(KeepMobileException.BunkerConfigChanged::class.java) {
             mobile.saveBunkerConfig(read.copy(enabled = true))
         }
         assertEquals(listOf(FIRST, LISTED_SINCE), mobile.getBunkerConfig().authorizedClients)
@@ -71,7 +71,7 @@ class BunkerConfigRevisionTest {
     @Test
     fun aListThatKeepsChangingGivesUp() = runBlocking {
         var runs = 0
-        assertThrows(KeepMobileException.InvalidInput::class.java) {
+        assertThrows(KeepMobileException.BunkerConfigChanged::class.java) {
             runBlocking {
                 BunkerConfigStore.update(mobile) { current ->
                     runs++

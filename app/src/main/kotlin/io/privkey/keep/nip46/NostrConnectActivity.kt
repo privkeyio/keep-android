@@ -22,6 +22,7 @@ import io.privkey.keep.R
 import io.privkey.keep.ui.theme.KeepAndroidTheme
 import io.privkey.keep.uniffi.BunkerHandler
 import io.privkey.keep.uniffi.BunkerStatus
+import io.privkey.keep.uniffi.KeepMobileException
 import io.privkey.keep.uniffi.NostrConnectInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -82,18 +83,26 @@ class NostrConnectActivity : FragmentActivity() {
         }
 
         lifecycleScope.launch {
-            val parsed = withContext(Dispatchers.IO) {
+            val result = withContext(Dispatchers.IO) {
                 runCatching { BunkerHandler(keepMobile).use { it.parseNostrconnect(requestUri) } }
                     .onFailure { if (BuildConfig.DEBUG) Log.w(TAG, "Unusable nostrconnect request: ${it::class.simpleName}") }
-                    .getOrNull()
             }
-            if (parsed == null) {
-                finishWith(getString(R.string.connections_nostrconnect_invalid))
+            val parsed = result.getOrElse {
+                // The parse also reads the stored client list, so a storage fault is not a bad link.
+                val message = if (it is KeepMobileException.StorageException) R.string.connections_nostrconnect_error_failed
+                else R.string.connections_nostrconnect_invalid
+                finishWith(getString(message))
                 return@launch
             }
             // Its accept is already running, and reports its own result.
             if (BunkerService.isAcceptingNostrconnect(parsed.clientPubkey)) {
                 finish()
+                return@launch
+            }
+            // Refused before the screen, so a request spoofing a connected client's key never
+            // shows its own name next to that key.
+            if (parsed.alreadyConnected) {
+                finishWith(getString(R.string.connections_nostrconnect_error_already_connected))
                 return@launch
             }
             uri = requestUri
