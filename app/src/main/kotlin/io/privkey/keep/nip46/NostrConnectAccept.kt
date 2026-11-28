@@ -119,12 +119,6 @@ internal fun acceptErrorMessage(e: Throwable): Int = when (e) {
     is KeepMobileException.Timeout -> R.string.connections_nostrconnect_error_timeout
     is KeepMobileException.NetworkException -> R.string.connections_nostrconnect_error_network
     is KeepMobileException.CertificatePinMismatch -> R.string.certificate_pin_mismatch_error
-    // The request already parsed, so an input error here is not a bad request. The core
-    // refuses a client it already lists with one (keep-mobile nip46.rs refuse_to_register),
-    // told apart only by its message until the core reports it as ClientAlreadyConnected
-    // (privkeyio/keep follow-up).
-    is KeepMobileException.InvalidInput ->
-        if (e.msg.contains("already connected")) R.string.connections_nostrconnect_error_already_connected
-        else R.string.connections_nostrconnect_error_failed
+    is KeepMobileException.AlreadyAuthorized -> R.string.connections_nostrconnect_error_already_connected
     else -> R.string.connections_nostrconnect_error_failed
 }

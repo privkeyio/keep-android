@@ -260,7 +260,7 @@ class BunkerService : Service() {
          * as such, whatever the core then fails with. That gate goes once the core gates unlisted
          * clients itself (privkeyio/keep follow-up), and with it [authorizedClientsCache]. The
          * holds also do the in-flight dedupe, which that follow-up has to replace: the core's
-         * refuse_to_register would then answer a second accept "already connected".
+         * refuse_to_register would then answer a second accept AlreadyAuthorized.
          *
          * Bound to [serving], the bunker the user tapped Connect on, captured before the prompt:
          * one reset or restarted since, an account switch's included, fails it as not running.

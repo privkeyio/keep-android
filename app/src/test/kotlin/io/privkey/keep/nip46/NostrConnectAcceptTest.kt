@@ -264,9 +264,9 @@ class NostrConnectAcceptTest {
     fun aCoreFailureWithNoRevokeIsRethrown() = runBlocking {
         val f = Fixture(pk)
         try {
-            f.accept(accept = { throw KeepMobileException.InvalidInput("This client is already connected; revoke it to connect it again") })
+            f.accept(accept = { throw KeepMobileException.AlreadyAuthorized() })
             fail("rethrown")
-        } catch (e: KeepMobileException.InvalidInput) {
+        } catch (e: KeepMobileException.AlreadyAuthorized) {
             assertEquals(R.string.connections_nostrconnect_error_already_connected, acceptErrorMessage(e))
         }
         assertTrue(f.cache.isEmpty())
@@ -288,7 +288,7 @@ class NostrConnectAcceptTest {
     fun acceptErrorsMapToTheirMessages() {
         assertEquals(
             R.string.connections_nostrconnect_error_already_connected,
-            acceptErrorMessage(KeepMobileException.InvalidInput("This client is already connected; revoke it to connect it again")),
+            acceptErrorMessage(KeepMobileException.AlreadyAuthorized()),
         )
         assertEquals(R.string.connections_nostrconnect_error_failed, acceptErrorMessage(KeepMobileException.InvalidInput("Invalid client pubkey")))
         assertEquals(R.string.connections_nostrconnect_error_not_running, acceptErrorMessage(KeepMobileException.BunkerNotRunning()))
