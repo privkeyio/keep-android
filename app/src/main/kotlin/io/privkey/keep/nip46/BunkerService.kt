@@ -1045,6 +1045,8 @@ class BunkerService : Service() {
                 }.onSuccess {
                     if (accepted) authorizedClientsCache.add(pk)
                 }.onFailure {
+                    accepted = false
+                    full = false
                     if (BuildConfig.DEBUG) Log.e(TAG, "Failed to persist authorized client: ${it::class.simpleName}")
                 }
                 if (full) {
