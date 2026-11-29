@@ -24,3 +24,10 @@
 
 # SQLCipher
 -keep class net.zetetic.database.** { *; }
+
+# R8 miscompiles MainScreen's second Compose default mask ($default1, params 32+),
+# testing a $dirty mask instead. That misaligns remember slots and crashes on
+# recompose (ClassCastException to Function0). Keeping the method prevents it.
+-keep,allowobfuscation class io.privkey.keep.MainActivityKt {
+    void MainScreen(...);
+}
