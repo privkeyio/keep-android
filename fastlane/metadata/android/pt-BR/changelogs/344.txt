@@ -1,0 +1,1 @@
+Corrige um travamento alguns segundos após desbloquear na 1.5.0.
