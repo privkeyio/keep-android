@@ -1,0 +1,1 @@
+Fixes a crash a few seconds after unlocking in 1.5.0.

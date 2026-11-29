@@ -1,0 +1,1 @@
+Behebt einen Absturz wenige Sekunden nach dem Entsperren in 1.5.0.
