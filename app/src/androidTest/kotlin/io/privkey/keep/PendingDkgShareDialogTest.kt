@@ -4,10 +4,6 @@ import android.view.WindowManager
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.test.espresso.Espresso
-import androidx.test.espresso.Espresso.onView
-import androidx.test.espresso.matcher.RootMatchers.isDialog
-import androidx.test.espresso.matcher.ViewMatchers.isRoot
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.privkey.keep.ui.theme.KeepAndroidTheme
@@ -56,7 +52,7 @@ class PendingDkgShareDialogTest {
     fun backDefersWithoutDiscarding() {
         show()
         compose.waitForIdle()
-        Espresso.pressBack()
+        pressBackOnDialog()
         compose.runOnIdle {
             assertEquals(1, later)
             assertEquals(0, discard)
@@ -67,10 +63,6 @@ class PendingDkgShareDialogTest {
     fun theDialogWindowIsSecure() {
         show()
         compose.waitForIdle()
-        var flags = 0
-        onView(isRoot()).inRoot(isDialog()).check { view, _ ->
-            flags = (view.rootView.layoutParams as WindowManager.LayoutParams).flags
-        }
-        assertTrue(flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+        assertTrue(dialogWindowFlags() and WindowManager.LayoutParams.FLAG_SECURE != 0)
     }
 }
