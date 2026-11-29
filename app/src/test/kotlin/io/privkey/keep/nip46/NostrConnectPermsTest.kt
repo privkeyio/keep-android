@@ -9,42 +9,13 @@ import org.junit.Test
 class NostrConnectPermsTest {
 
     @Test
-    fun kindsOfOneMethodCollapseIntoOneChoice() {
+    fun getPublicKeyIsGrantedButNotOffered() {
         assertEquals(
             listOf("sign_event", "nip44_encrypt"),
-            offeredNostrconnectMethods("sign_event:1,sign_event:7,nip44_encrypt")
+            offeredNostrconnectMethods(listOf("get_public_key", "sign_event", "nip44_encrypt")),
         )
-    }
-
-    @Test
-    fun unknownMethodsAndGetPublicKeyAreNotOffered() {
-        assertEquals(
-            listOf("nip04_decrypt"),
-            offeredNostrconnectMethods("get_public_key, nip04_decrypt ,switch_relays,ping")
-        )
-    }
-
-    // The core grants a request naming no permission its connect grant, which signs.
-    @Test
-    fun blankPermsOfferTheConnectGrantsSignEvent() {
-        for (perms in listOf(null, "", "   ", " , ", ",,,")) {
-            assertTrue(namesNoNostrconnectPerms(perms))
-            assertEquals(listOf("sign_event"), offeredNostrconnectMethods(perms))
-        }
-    }
-
-    // Named but unknown is not blank: the core parses it to its default, get_public_key alone.
-    @Test
-    fun permsNamingOnlyUnknownMethodsOfferNothing() {
-        assertFalse(namesNoNostrconnectPerms("foo"))
-        assertEquals(emptyList<String>(), offeredNostrconnectMethods("foo"))
-        assertEquals("get_public_key", approvedNostrconnectPerms(offeredNostrconnectMethods("foo"), emptySet()))
-    }
-
-    @Test
-    fun onlySignEventTakesAKindSuffix() {
-        assertEquals(listOf("sign_event"), offeredNostrconnectMethods("sign_event:4"))
-        assertEquals(emptyList<String>(), offeredNostrconnectMethods("nip04_encrypt:4,nip44_decrypt:7"))
+        assertEquals(emptyList<String>(), offeredNostrconnectMethods(listOf("get_public_key")))
+        assertEquals("get_public_key", approvedNostrconnectPerms(offeredNostrconnectMethods(listOf("get_public_key")), emptySet()))
     }
 
     @Test

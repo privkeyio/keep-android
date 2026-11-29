@@ -18,44 +18,12 @@ import io.privkey.keep.uniffi.formatPubkeyDisplay
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-// The methods a user can withhold on a nostrconnect accept, mirroring keep-nip46 handler.rs
-// parse_permission_string. The core grants sign_event for every kind even when the request
-// names one, so the screen offers methods, not kinds, and it grants get_public_key with any of
-// them, so that one is not offered. Once the core reports the grantable methods on
-// NostrConnectInfo (privkeyio/keep follow-up), this port goes.
-private val GRANTABLE_METHODS = listOf(
-    "sign_event",
-    "nip04_encrypt", "nip04_decrypt",
-    "nip44_encrypt", "nip44_decrypt",
-    "nip44v3_encrypt", "nip44v3_decrypt",
-)
-
-// The mobile bunker's connect grant (keep-mobile nip46.rs connect_grant) less get_public_key:
-// what the core grants a request that names no permission.
-private val CONNECT_GRANT_METHODS = listOf("sign_event")
-
-// Rust's str::trim, which the core parses with: Kotlin's trim also drops U+001C..U+001F.
-private fun isRustWhitespace(c: Char): Boolean =
-    c in "\u0009\u000A\u000B\u000C\u000D\u0020\u0085\u00A0\u1680\u2028\u2029\u202F\u205F\u3000" || c in '\u2000'..'\u200A'
-
-private fun String.rustTrim(): String = dropWhile(::isRustWhitespace).dropLastWhile(::isRustWhitespace)
-
-/** Whether [perms] names no permission at all, which the core reads as asking for its connect grant. */
-internal fun namesNoNostrconnectPerms(perms: String?): Boolean =
-    perms == null || perms.split(',').none { it.rustTrim().isNotEmpty() }
-
 /**
- * The methods the core would grant [perms] that the user can withhold, in a stable order: the
- * connect grant when it names nothing, and otherwise the methods it names that the core knows.
- * Only `sign_event` takes a `:kind` suffix; the core reads any other suffixed method as unknown.
+ * The methods the user can withhold from what the core grants an accept as asked: all of
+ * [granted] but get_public_key, which comes with any of them.
  */
-internal fun offeredNostrconnectMethods(perms: String?): List<String> {
-    if (namesNoNostrconnectPerms(perms)) return CONNECT_GRANT_METHODS
-    val asked = perms.orEmpty().split(',').map { part ->
-        part.rustTrim().let { if (it.startsWith("sign_event:")) "sign_event" else it }
-    }.toSet()
-    return GRANTABLE_METHODS.filter { it in asked }
-}
+internal fun offeredNostrconnectMethods(granted: List<String>): List<String> =
+    granted.filter { it != "get_public_key" }
 
 /**
  * The approval to hand the core: get_public_key plus what was kept, in offered order. Never
@@ -100,11 +68,12 @@ fun NostrConnectApprovalScreen(
     onApprove: (approvedPerms: String, onComplete: (Boolean) -> Unit) -> Unit,
     onReject: () -> Unit
 ) {
-    // What the core will grant, offered as it would grant it. A request naming no permission
-    // gets the mobile connect grant, so its sign_event is offered too, checked as the core would
-    // grant it. This mirrors the core's rules until it reports them (privkeyio/keep follow-up).
-    val offered = remember(info) { offeredNostrconnectMethods(info.requestedPermissions) }
-    val namesNothing = remember(info) { namesNoNostrconnectPerms(info.requestedPermissions) }
+    // What the core grants an accept as asked, offered checked. A request naming no permission
+    // gets the connect grant, so its sign_event is offered too.
+    val offered = remember(info) { offeredNostrconnectMethods(info.grantedMethods) }
+    // Only explains the grant shown, so a rare whitespace the core trims and Kotlin does not
+    // costs the note, never a permission.
+    val namesNothing = info.requestedPermissions.orEmpty().split(',').none { it.isNotBlank() }
     var kept by remember(info) { mutableStateOf(offered.toSet()) }
     var isLoading by remember { mutableStateOf(false) }
     // Taps on Connect are ignored for a moment after every resume, as on the system permission
