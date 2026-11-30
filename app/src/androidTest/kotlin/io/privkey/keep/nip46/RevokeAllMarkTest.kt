@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -15,6 +16,8 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class RevokeAllMarkTest {
     private lateinit var prefs: SharedPreferences
+    private val a = "aa".repeat(32)
+    private val b = "bb".repeat(32)
 
     @Before
     fun setUp() {
@@ -30,202 +33,100 @@ class RevokeAllMarkTest {
 
     @Test
     fun aSavedMarkOutlivesTheProcess() {
-        RevokeAllMark(prefs).set()
-        assertTrue(RevokeAllMark(prefs).isSet())
+        RevokeAllMark(prefs).set(a)
+        assertTrue(RevokeAllMark(prefs).isSet(a))
     }
 
     @Test
-    fun aMarkThatWasNotSavedStillAppliesInThisProcess() {
+    fun aMarkCoversOnlyItsAccount() {
         val mark = RevokeAllMark(prefs)
-        mark.set()
-        prefs.edit().remove(BunkerService.KEY_REVOKE_ALL_ON_START).commit()
-        assertTrue(mark.isSet())
-        assertFalse(RevokeAllMark(prefs).isSet())
-    }
-
-    @Test
-    fun aStartDoesNotClearAMarkSetAfterItLooked() {
-        val mark = RevokeAllMark(prefs)
-        mark.set()
-        val seen = mark.requestsSoFar()
-        mark.set()
-        assertFalse(mark.clearIfUnchanged(seen) { true })
-        assertTrue(mark.isSet())
-        assertTrue(RevokeAllMark(prefs).isSet())
-    }
-
-    @Test
-    fun aStartThatStoppedServingDoesNotClearTheMark() {
-        val mark = RevokeAllMark(prefs)
-        mark.set()
-        assertFalse(mark.clearIfUnchanged(mark.requestsSoFar()) { false })
-        assertTrue(mark.isSet())
-    }
-
-    @Test
-    fun aServingStartClearsTheMarkEverywhere() {
-        val mark = RevokeAllMark(prefs)
-        mark.set()
-        assertTrue(mark.clearIfUnchanged(mark.requestsSoFar()) { true })
-        assertFalse(mark.isSet())
-        assertFalse(RevokeAllMark(prefs).isSet())
-    }
-
-    @Test
-    fun aMarkSetAheadIsSavedBeforeTheChange() {
-        RevokeAllMark(prefs).setAhead()
-        assertTrue(RevokeAllMark(prefs).isSet())
-    }
-
-    @Test
-    fun aStartDuringAnOpenChangeRevokesAndKeepsTheMark() {
-        val mark = RevokeAllMark(prefs)
-        mark.setAhead()
-        val seen = mark.requestsSoFar()
-        assertTrue(mark.isSet())
-        assertTrue(mark.clearIfUnchanged(seen) { true })
-        assertTrue("a later start revokes again while the change is open", mark.isSet())
-        assertTrue(RevokeAllMark(prefs).isSet())
-    }
-
-    @Test
-    fun aMarkThatCouldNotBeSavedAheadLeavesNothingBehind() {
-        var failing = true
-        val mark = RevokeAllMark(failingCommits(prefs) { failing })
-        assertThrows(IllegalStateException::class.java) { mark.setAhead() }
-        assertFalse(mark.isSet())
-        failing = false
-        mark.setAhead()(false)
-        assertFalse("a failed save must not leave a change open", mark.isSet())
-    }
-
-    @Test
-    fun aChangeThatSwitchedKeepsTheMark() {
-        val mark = RevokeAllMark(prefs)
-        val seen = mark.requestsSoFar()
-        mark.setAhead()(true)
-        assertTrue(mark.isSet())
-        assertTrue(RevokeAllMark(prefs).isSet())
-        assertFalse("a start that looked before the switch must not clear it", mark.clearIfUnchanged(seen) { true })
-    }
-
-    @Test
-    fun aChangeThatDidNotSwitchWithdrawsTheMark() {
-        val mark = RevokeAllMark(prefs)
-        mark.setAhead()(false)
-        assertFalse(mark.isSet())
-        assertFalse(RevokeAllMark(prefs).isSet())
-    }
-
-    @Test
-    fun aStartKeepsTheSavedMarkWhileAChangeIsOpen() {
-        val mark = RevokeAllMark(prefs)
-        mark.set()
-        val finish = mark.setAhead()
-        assertTrue(mark.clearIfUnchanged(mark.requestsSoFar()) { true })
-        assertTrue("the open change still needs the saved mark", RevokeAllMark(prefs).isSet())
-        finish(true)
-        assertTrue(mark.isSet())
-        assertTrue(RevokeAllMark(prefs).isSet())
-    }
-
-    @Test
-    fun aChangeThatDidNotSwitchWithdrawsAMarkAStartAlreadyRevokedFor() {
-        val mark = RevokeAllMark(prefs)
-        mark.set()
-        val finish = mark.setAhead()
-        assertTrue(mark.clearIfUnchanged(mark.requestsSoFar()) { true })
-        finish(false)
-        assertFalse(mark.isSet())
-        assertFalse(RevokeAllMark(prefs).isSet())
-    }
-
-    @Test
-    fun anOpenChangeKeepsTheMarkAnotherOneFinishedWithout() {
-        val mark = RevokeAllMark(prefs)
-        val first = mark.setAhead()
-        mark.setAhead()(false)
-        assertTrue(RevokeAllMark(prefs).isSet())
-        first(false)
-        assertFalse(mark.isSet())
-        assertFalse(RevokeAllMark(prefs).isSet())
-    }
-
-    @Test
-    fun aChangeThatDidNotSwitchLeavesAMarkThatWasAlreadyPending() {
-        val mark = RevokeAllMark(prefs)
-        mark.set()
-        mark.setAhead()(false)
-        assertTrue(mark.isSet())
-        assertTrue(RevokeAllMark(prefs).isSet())
-    }
-
-    @Test
-    fun aChangeThatDidNotSwitchLeavesAMarkSavedByAnEarlierProcess() {
-        RevokeAllMark(prefs).set()
-        val mark = RevokeAllMark(prefs)
-        val finish = mark.setAhead()
-        assertTrue(mark.isSet())
-        finish(false)
-        assertTrue(mark.isSet())
-        assertTrue(RevokeAllMark(prefs).isSet())
-    }
-
-    @Test
-    fun aChangeFinishesOnlyOnce() {
-        val mark = RevokeAllMark(prefs)
-        val first = mark.setAhead()
-        val second = mark.setAhead()
-        first(false)
-        first(false)
-        assertTrue("a repeated finish must not close another open change", RevokeAllMark(prefs).isSet())
-        second(false)
-        assertFalse(RevokeAllMark(prefs).isSet())
-    }
-
-    @Test
-    fun aStartThatRevokedClearsTheMark() {
-        val mark = RevokeAllMark(prefs)
-        mark.set()
+        mark.set(a)
+        assertFalse(mark.isSet(b))
         var revoked = false
-        mark.revokeIfSet { revoked = true }
-        assertTrue(revoked)
-        assertFalse(mark.isSet())
-        assertFalse(RevokeAllMark(prefs).isSet())
+        mark.revokeIfSet(b) { revoked = true }
+        assertFalse(revoked)
+        assertTrue(RevokeAllMark(prefs).isSet(a))
     }
 
     @Test
-    fun aRevokeThatFailsKeepsTheMark() {
+    fun theAccountIsMatchedWhateverItsCase() {
+        RevokeAllMark(prefs).set(a.uppercase())
+        assertTrue(RevokeAllMark(prefs).isSet(a))
+    }
+
+    @Test
+    fun aStartClearsOnlyItsAccountsMarkOnceItRevoked() {
         val mark = RevokeAllMark(prefs)
-        mark.set()
-        assertThrows(IllegalStateException::class.java) { mark.revokeIfSet { throw IllegalStateException("the grants were not saved") } }
-        assertTrue(mark.isSet())
-        assertTrue(RevokeAllMark(prefs).isSet())
+        mark.set(a)
+        mark.set(b)
+        var revoked = 0
+        mark.revokeIfSet(a) { revoked++ }
+        assertEquals(1, revoked)
+        assertFalse(RevokeAllMark(prefs).isSet(a))
+        assertTrue(RevokeAllMark(prefs).isSet(b))
+    }
+
+    @Test
+    fun aRevokeThatThrowsKeepsTheMark() {
+        val mark = RevokeAllMark(prefs)
+        mark.set(a)
+        assertThrows(IllegalStateException::class.java) { mark.revokeIfSet(a) { throw IllegalStateException("core") } }
+        assertTrue(RevokeAllMark(prefs).isSet(a))
     }
 
     @Test
     fun aStartDoesNotClearAMarkSetWhileItRevoked() {
         val mark = RevokeAllMark(prefs)
-        mark.set()
-        mark.revokeIfSet { mark.set() }
-        assertTrue(mark.isSet())
+        mark.set(a)
+        mark.revokeIfSet(a) { mark.set(a) }
+        assertTrue(mark.isSet(a))
+        assertTrue(RevokeAllMark(prefs).isSet(a))
     }
 
     @Test
     fun aStartWithNoMarkRevokesNothing() {
         var revoked = false
-        RevokeAllMark(prefs).revokeIfSet { revoked = true }
+        RevokeAllMark(prefs).revokeIfSet(a) { revoked = true }
         assertFalse(revoked)
     }
 
-    // A commit that fails as a disk write does: applied in memory, reported as not saved.
+    @Test
+    fun aMarkFromBeforeAccountsAppliesToTheFirstAccountThatStartsAndThenGoes() {
+        prefs.edit().putBoolean(BunkerService.KEY_REVOKE_ALL_ON_START, true).commit()
+        val mark = RevokeAllMark(prefs)
+        var revoked = false
+        mark.revokeIfSet(a) { revoked = true }
+        assertTrue(revoked)
+        assertFalse(prefs.contains(BunkerService.KEY_REVOKE_ALL_ON_START))
+        assertFalse(RevokeAllMark(prefs).isSet(b))
+    }
+
+    @Test
+    fun aMarkThatCouldNotBeSavedStillAppliesInThisProcess() {
+        val mark = RevokeAllMark(failingCommits(prefs) { true })
+        assertThrows(IllegalStateException::class.java) { mark.set(a) }
+        assertTrue(mark.isSet(a))
+        assertFalse(RevokeAllMark(prefs).isSet(a))
+    }
+
+    @Test
+    fun aClearThatCouldNotBeSavedKeepsTheMark() {
+        var failing = false
+        val mark = RevokeAllMark(failingCommits(prefs) { failing })
+        mark.set(a)
+        failing = true
+        assertThrows(IllegalStateException::class.java) { mark.revokeIfSet(a) {} }
+        assertTrue(mark.isSet(a))
+    }
+
+    // A commit that fails as a disk write does: reported as not saved, and not applied here.
     private fun failingCommits(prefs: SharedPreferences, failing: () -> Boolean) = object : SharedPreferences by prefs {
         override fun edit(): SharedPreferences.Editor {
             val editor = prefs.edit()
             return object : SharedPreferences.Editor by editor {
-                override fun putBoolean(key: String?, value: Boolean): SharedPreferences.Editor = apply { editor.putBoolean(key, value) }
+                override fun putStringSet(key: String?, values: MutableSet<String>?): SharedPreferences.Editor = apply { editor.putStringSet(key, values) }
                 override fun remove(key: String?): SharedPreferences.Editor = apply { editor.remove(key) }
-                override fun commit(): Boolean = if (failing()) false.also { editor.apply() } else editor.commit()
+                override fun commit(): Boolean = if (failing()) false else editor.commit()
             }
         }
     }

@@ -56,7 +56,7 @@ class BunkerRevokeRotationTest {
         assertEquals(before.secret, restarted.secret)
         assertEquals(before.pubkey, restarted.pubkey)
 
-        BunkerService.rotateBunkerCredentials(mobile)
+        BunkerService.rotateBunkerCredentials(mobile, mobile.getBunkerConfig().account)
         assertNull("the rotation must not have needed the service", BunkerService.current())
 
         val after = startedBunkerUrl(mobile)
@@ -71,7 +71,7 @@ class BunkerRevokeRotationTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
 
         val before = startedBunkerUrl(mobile)
-        BunkerService.revokeClients(context, mobile, listOf("cd".repeat(32)))
+        BunkerService.revokeClients(context, mobile, mobile.getBunkerConfig().account, listOf("cd".repeat(32)))
         assertNull("the revoke must not have needed the service", BunkerService.current())
 
         val after = startedBunkerUrl(mobile)
@@ -92,13 +92,13 @@ class BunkerRevokeRotationTest {
             Nip46ClientStore.setDenylistForTest(context, saved + probe)
 
             val before = startedBunkerUrl(mobile)
-            assertTrue(BunkerService.rotateOnceForEarlierRevokes(context, mobile))
+            assertTrue(BunkerService.rotateOnceForEarlierRevokes(context, mobile, checkNotNull(mobile.getBunkerConfig().account)))
             assertTrue("the legacy denylist goes once it has been acted on", Nip46ClientStore.getDenylist(context).isEmpty())
             val after = startedBunkerUrl(mobile)
             assertNotEquals(before.secret, after.secret)
             assertNotEquals(before.pubkey, after.pubkey)
 
-            assertFalse("the rotation happens once", BunkerService.rotateOnceForEarlierRevokes(context, mobile))
+            assertFalse("the rotation happens once", BunkerService.rotateOnceForEarlierRevokes(context, mobile, checkNotNull(mobile.getBunkerConfig().account)))
             assertEquals(after.secret, startedBunkerUrl(mobile).secret)
         } finally {
             Nip46ClientStore.setDenylistForTest(context, saved)
@@ -114,7 +114,7 @@ class BunkerRevokeRotationTest {
             .edit().remove(BunkerService.KEY_ROTATED_FOR_EARLIER_REVOKES).commit()
 
         val before = startedBunkerUrl(mobile)
-        assertFalse(BunkerService.rotateOnceForEarlierRevokes(context, mobile))
+        assertFalse(BunkerService.rotateOnceForEarlierRevokes(context, mobile, checkNotNull(mobile.getBunkerConfig().account)))
         assertEquals(before.secret, startedBunkerUrl(mobile).secret)
     }
 

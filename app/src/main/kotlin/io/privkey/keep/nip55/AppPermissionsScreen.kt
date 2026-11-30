@@ -27,7 +27,7 @@ import io.privkey.keep.BuildConfig
 import io.privkey.keep.R
 import io.privkey.keep.KeepMobileApp
 import io.privkey.keep.nip46.BunkerService
-import io.privkey.keep.nip46.Nip46ClientStore
+import io.privkey.keep.nip46.nostrconnectClientName
 import io.privkey.keep.storage.SignPolicy
 import io.privkey.keep.storage.toSelection
 import io.privkey.keep.storage.toSignPolicy
@@ -55,7 +55,8 @@ private data class AppState(
     val isNip46Client: Boolean = false,
     val permissions: List<Nip55Permission> = emptyList(),
     val signPolicyOverride: Int? = null,
-    val isLoading: Boolean = true
+    val isLoading: Boolean = true,
+    val nip46Account: String? = null
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -79,8 +80,11 @@ fun AppPermissionsScreen(
         val (newAppState, settings) = withContext(Dispatchers.IO) {
             if (isNip46) {
                 val pubkey = packageName.removePrefix("nip46:")
-                val clientInfo = Nip46ClientStore.getClient(context, pubkey)
-                val label = clientInfo?.name ?: nip46ClientLabel
+                val listed = runCatching {
+                    (context.applicationContext as? KeepMobileApp)?.getKeepMobile()?.let { BunkerService.listedClients(it) }
+                }.getOrNull()
+                val clientInfo = listed?.second?.firstOrNull { it.pubkey.equals(pubkey, ignoreCase = true) }
+                val label = clientInfo?.let { nostrconnectClientName(it.name, it.pubkey) } ?: nip46ClientLabel
 
                 val permissions = runCatching { permissionStore.getPermissionsForCaller(packageName) }
                     .getOrDefault(emptyList())
@@ -89,7 +93,7 @@ fun AppPermissionsScreen(
                 val signPolicyOverride = runCatching { readOverrideOrdinal(signPolicyStore, permissionStore, packageName) }
                     .getOrNull()
 
-                Pair(AppState(label, null, true, true, permissions, signPolicyOverride, isLoading = false), loadedSettings)
+                Pair(AppState(label, null, true, true, permissions, signPolicyOverride, isLoading = false, nip46Account = listed?.first), loadedSettings)
             } else {
                 val pm = context.packageManager
                 val pkgHash = packageName.hashCode().toString(16).takeLast(8)
@@ -121,6 +125,7 @@ fun AppPermissionsScreen(
         RevokeAllPermissionsDialog(
             packageName = packageName,
             appLabel = appState.label,
+            nip46Account = appState.nip46Account,
             permissionStore = permissionStore,
             coroutineScope = coroutineScope,
             onDismissDialog = { showRevokeAllDialog = false },
@@ -162,6 +167,7 @@ fun AppPermissionsScreen(
 private fun RevokeAllPermissionsDialog(
     packageName: String,
     appLabel: String?,
+    nip46Account: String?,
     permissionStore: PermissionStore,
     coroutineScope: CoroutineScope,
     onDismissDialog: () -> Unit,
@@ -189,7 +195,7 @@ private fun RevokeAllPermissionsDialog(
                                 permissionStore.revokePermission(packageName)
                                 if (isNip46) {
                                     val pubkey = packageName.removePrefix("nip46:")
-                                    revokeNip46Client(context, pubkey)
+                                    revokeNip46Client(context, nip46Account, pubkey)
                                 }
                             }
                             onDismissDialog()
@@ -426,9 +432,9 @@ private fun AppPermissionsListContent(
     }
 }
 
-private suspend fun revokeNip46Client(context: android.content.Context, pubkey: String) {
+private suspend fun revokeNip46Client(context: android.content.Context, account: String?, pubkey: String) {
     val mobile = checkNotNull((context.applicationContext as? KeepMobileApp)?.getKeepMobile()) { "Keep not initialized" }
-    BunkerService.revokeClients(context, mobile, listOf(pubkey))
+    BunkerService.revokeClients(context, mobile, account, listOf(pubkey))
 }
 
 @Composable

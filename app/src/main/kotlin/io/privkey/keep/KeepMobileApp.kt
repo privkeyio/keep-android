@@ -352,6 +352,10 @@ class KeepMobileApp : Application() {
     }
 
     private fun initializeBunkerService() {
+        applicationScope.launch(Dispatchers.IO) {
+            runCatching { io.privkey.keep.nip46.Nip46ClientStore.dropLegacyClients(this@KeepMobileApp) }
+                .onFailure { e -> if (BuildConfig.DEBUG) Log.w(TAG, "Could not drop the old NIP-46 client names: ${e::class.simpleName}") }
+        }
         runCatching {
             val mobile = keepMobile ?: return
             val config = mobile.getBunkerConfig()
@@ -362,7 +366,7 @@ class KeepMobileApp : Application() {
             }
             if (BunkerService.clientsOverCap(config.authorizedClients).isNotEmpty()) {
                 applicationScope.launch(Dispatchers.IO) {
-                    runCatching { BunkerService.revokeClientsOverCap(this@KeepMobileApp, mobile) }
+                    runCatching { BunkerService.revokeClientsOverCap(this@KeepMobileApp, mobile, config.account) }
                         .onSuccess { removed ->
                             if (removed > 0) runCatching {
                                 eventLogStore?.log(
@@ -373,7 +377,7 @@ class KeepMobileApp : Application() {
                         }
                         .onFailure { e ->
                             if (BuildConfig.DEBUG) Log.e(TAG, "Failed to revoke clients over the cap: ${e::class.simpleName}")
-                            val message = if (BunkerService.revokeAllPending(this@KeepMobileApp)) {
+                            val message = if (config.account?.let { BunkerService.revokeAllPending(this@KeepMobileApp, it) } == true) {
                                 "Could not trim the app list to ${BunkerService.MAX_AUTHORIZED_CLIENTS}, so every app will be revoked before the bunker next starts and will need pairing again"
                             } else {
                                 "Could not trim the app list to ${BunkerService.MAX_AUTHORIZED_CLIENTS}. Revoke older apps if bunker settings do not save"
@@ -478,12 +482,12 @@ class KeepMobileApp : Application() {
 
     fun getPinMismatch(): PinMismatchInfo? = pinMismatch
 
-    fun updateBunkerService(enabled: Boolean) {
+    fun updateBunkerService(account: String?, enabled: Boolean) {
         val mobile = keepMobile ?: return
         applicationScope.launch(bunkerToggleDispatcher) {
             BunkerConfigStore.withLock {
                 runCatching {
-                    BunkerConfigStore.updateHeld(mobile) { it.copy(enabled = enabled) }
+                    BunkerConfigStore.updateHeld(mobile, account) { it.copy(enabled = enabled) }
                 }.onFailure {
                     if (BuildConfig.DEBUG) Log.e(TAG, "Failed to save bunker config: ${it::class.simpleName}")
                     return@withLock
@@ -593,41 +597,13 @@ class KeepMobileApp : Application() {
         if (BuildConfig.DEBUG) Log.d(TAG, "Initialize completed, peers: ${mobile.getPeers().size}")
     }
 
-    @androidx.annotation.VisibleForTesting
-    internal var resetBunkerForSwitch: suspend (Context, KeepMobile) -> Boolean =
-        { context, mobile -> BunkerService.resetForAccountSwitch(context, mobile) }
-
     /**
-     * Clears the previous account's state. Returns false when the bunker's revoke-all mark
-     * could not be saved. With [stopIfBunkerResetFails] it then stops before wiping anything,
-     * and the caller must not change the account: the bunker's clients would act as the new one.
+     * Clears the previous account's state. Stops the bunker first: the core keeps each
+     * account's bunker clients, grants and URL apart, and the next account's bunker starts
+     * once its node is built, when its own config is enabled.
      */
-    suspend fun onAccountSwitched(stopIfBunkerResetFails: Boolean = false): Boolean {
-        BunkerService.stop(this)
-        var bunkerResetFailed = false
-        var bunkerResetComplete = true
-        withContext(Dispatchers.IO) {
-            // First: the bunker's clients belong to the previous account; also turns it off.
-            runAccountSwitchCleanup("reset bunker clients") {
-                try {
-                    keepMobile?.let { bunkerResetComplete = resetBunkerForSwitch(this@KeepMobileApp, it) }
-                } catch (e: Exception) {
-                    if (e !is CancellationException) bunkerResetFailed = true
-                    throw e
-                }
-            }
-        }
-        if (bunkerResetFailed && stopIfBunkerResetFails) {
-            withContext(Dispatchers.IO) {
-                runAccountSwitchCleanup("record bunker reset failure") {
-                    eventLogStore?.log(
-                        EventLogCategory.BUNKER, EventLogLevel.ERROR, "bunker",
-                        "The bunker was stopped and could not be reset, so the account was not changed; its clients may need pairing again. Try again"
-                    )
-                }
-            }
-            return false
-        }
+    suspend fun onAccountSwitched() {
+        BunkerService.haltForAccountSwitch(this)
         connectionJob?.cancel()
         reconnectJob?.cancel()
         pinMismatch = null
@@ -641,22 +617,6 @@ class KeepMobileApp : Application() {
             runAccountSwitchCleanup("clear auto-sign rate limits") { signingRateLimiter?.clearAll() }
             runAccountSwitchCleanup("clear signing audit log") { permissionStore?.clearAuditLog() }
             runAccountSwitchCleanup("clear activity log") { eventLogStore?.clear() }
-            // After the wipe, so it survives: the person has to know before turning the bunker on.
-            if (bunkerResetFailed) {
-                runAccountSwitchCleanup("record bunker reset failure") {
-                    eventLogStore?.log(
-                        EventLogCategory.BUNKER, EventLogLevel.ERROR, "bunker",
-                        "The bunker could not be reset for this account and may still allow what was approved under the previous one; leave it off and switch accounts again to retry"
-                    )
-                }
-            } else if (!bunkerResetComplete) {
-                runAccountSwitchCleanup("record partial bunker reset") {
-                    eventLogStore?.log(
-                        EventLogCategory.BUNKER, EventLogLevel.WARN, "bunker",
-                        "The bunker was not fully reset for this account; the reset finishes when the bunker is next turned on"
-                    )
-                }
-            }
             // Genesis entry for the new account's fresh audit chain: the per-account wipe
             // above clears the prior trail, so record the activation itself here to keep
             // every account switch auditable (a switch is otherwise evidence-free).
@@ -679,7 +639,6 @@ class KeepMobileApp : Application() {
                 )
             }
         }
-        return !bunkerResetFailed
     }
 
     /**

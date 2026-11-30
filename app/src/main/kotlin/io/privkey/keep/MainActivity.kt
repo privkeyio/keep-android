@@ -314,8 +314,8 @@ class MainActivity : FragmentActivity() {
                             onForegroundServiceChanged = { enabled ->
                                 app.updateForegroundService(enabled)
                             },
-                            onBunkerServiceChanged = { enabled ->
-                                app.updateBunkerService(enabled)
+                            onBunkerServiceChanged = { account, enabled ->
+                                app.updateBunkerService(account, enabled)
                             },
                             onReconnectRelays = { app.reconnectRelays() },
                             onSaveProxyConfig = app::saveProxyConfig,
@@ -328,7 +328,7 @@ class MainActivity : FragmentActivity() {
                                 app.removeCertificatePin(hostname, spkiHash)
                             },
                             onDismissPinMismatch = app::dismissPinMismatch,
-                            onAccountSwitched = { stop -> app.onAccountSwitched(stop) },
+                            onAccountSwitched = { app.onAccountSwitched() },
                             approverController = app::getApproverController,
                             approverUnreadable = app::isApproverUnreadable,
                             resetApprover = app::resetUnreadableApprover,
@@ -467,7 +467,7 @@ fun MainScreen(
     onBiometricAuth: (suspend (title: String, subtitle: String, forcePrompt: Boolean) -> Boolean)? = null,
     onAutoStartChanged: (Boolean) -> Unit = {},
     onForegroundServiceChanged: (Boolean) -> Unit = {},
-    onBunkerServiceChanged: (Boolean) -> Unit = {},
+    onBunkerServiceChanged: (account: String?, enabled: Boolean) -> Unit = { _, _ -> },
     onReconnectRelays: () -> Unit = {},
     onSaveProxyConfig: (ProxyConfigInfo) -> Unit,
     onReplaceCertificatePins: (String, String) -> Boolean = { _, _ -> false },
@@ -477,7 +477,7 @@ fun MainScreen(
     onStageCertificatePin: (String, String) -> Boolean = { _, _ -> false },
     onRemoveCertificatePin: (String, String) -> CertPinRemoval? = { _, _ -> null },
     onDismissPinMismatch: () -> Unit = {},
-    onAccountSwitched: suspend (Boolean) -> Boolean = { false },
+    onAccountSwitched: suspend () -> Unit = {},
     approverController: () -> ApproverController? = { null },
     approverUnreadable: () -> Boolean = { false },
     resetApprover: () -> ApproverReset<ApproverController> = { ApproverReset.NotReset },

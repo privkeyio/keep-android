@@ -3,6 +3,7 @@ package io.privkey.keep.nip46
 import android.content.Context
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.privkey.keep.nip55.FrostSignTestSupport.withCipher
 import io.privkey.keep.storage.AndroidKeystoreStorage
 import io.privkey.keep.uniffi.BunkerConfigInfo
 import io.privkey.keep.uniffi.KeepMobile
@@ -17,6 +18,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 import java.security.KeyStore
 
 /**
@@ -40,12 +42,16 @@ class BunkerClientCapTest {
     @After
     fun teardown() {
         mobile.destroy()
-        context.deleteSharedPreferences(storage.sharePrefsNameFor(CONFIG_KEY))
-        context.deleteSharedPreferences(MULTI_PREFS)
+        // Every file this storage wrote, the account and its per-account bunker record included.
+        File(context.dataDir, "shared_prefs").listFiles().orEmpty()
+            .filter { it.name.endsWith("$SUFFIX.xml") }
+            .forEach { context.deleteSharedPreferences(it.name.removeSuffix(".xml")) }
         val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         keyStore.aliases().toList().filter { it.startsWith(ALIAS) }.forEach { keyStore.deleteEntry(it) }
     }
 
+    // A list saved before the cap, by a version that kept the bunker state device-wide: the
+    // first bunker access moves it to the one account held.
     private fun storeLegacyList(clients: List<String>) {
         val json = JSONObject().put("enabled", false).put("authorized_clients", JSONArray(clients))
         storage.storeShareByKey(
@@ -53,6 +59,7 @@ class BunkerClientCapTest {
             json.toString().toByteArray(),
             ShareMetadataInfo("bunker_config", 0u, 0u, 0u, ByteArray(0), false)
         )
+        withCipher(storage, "bunker-cap-test", storage.getCipherForEncryption()) { mobile.importNsec(TEST_NSEC.toByteArray(), "bunker-cap-test") }
     }
 
     @Test
@@ -64,7 +71,7 @@ class BunkerClientCapTest {
         }
         assertEquals("the app's cap is the core's", BunkerService.MAX_AUTHORIZED_CLIENTS, refused.max.toInt())
 
-        BunkerService.revokeClientsOverCap(context, mobile)
+        BunkerService.revokeClientsOverCap(context, mobile, mobile.getBunkerConfig().account)
 
         assertEquals(kept, mobile.getBunkerConfig().authorizedClients)
         mobile.saveBunkerConfig(BunkerConfigInfo(true, kept))
@@ -78,7 +85,7 @@ class BunkerClientCapTest {
         val kept = (1..BunkerService.MAX_AUTHORIZED_CLIENTS).map { "%064x".format(it) }
         storeLegacyList(listOf(OFF_CURVE) + OLDEST + kept)
 
-        assertEquals(OLDEST.size + 1, BunkerService.revokeClientsOverCap(context, mobile))
+        assertEquals(OLDEST.size + 1, BunkerService.revokeClientsOverCap(context, mobile, mobile.getBunkerConfig().account))
 
         assertEquals(kept, mobile.getBunkerConfig().authorizedClients)
     }
@@ -88,15 +95,16 @@ class BunkerClientCapTest {
         val clients = OLDEST + (1..BunkerService.MAX_AUTHORIZED_CLIENTS - OLDEST.size).map { "%064x".format(it) }
         storeLegacyList(clients)
 
-        assertEquals(0, BunkerService.revokeClientsOverCap(context, mobile))
+        assertEquals(0, BunkerService.revokeClientsOverCap(context, mobile, mobile.getBunkerConfig().account))
 
         assertEquals(clients, mobile.getBunkerConfig().authorizedClients)
     }
 
     private companion object {
+        // The NIP-19 test vector key: public, used only in this test's own storage.
+        const val TEST_NSEC = "nsec1vl029mgpspedva04g90vltkh6fvh240zqtv9k0t9af8935ke9laqsnlfe5"
         const val SUFFIX = "_bunker_cap_test"
         const val ALIAS = "keep_frost_share$SUFFIX"
-        const val MULTI_PREFS = "keep_multi_share_prefs$SUFFIX"
         const val CONFIG_KEY = "__keep_bunker_config_v1"
 
         // Above the field prime, so no point has it as its x coordinate.

@@ -50,7 +50,6 @@ class NostrConnectAcceptConcurrencyStressTest {
         val holds = ConcurrentHashMap<String, Any>()
         val cache: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
         val listed: MutableSet<String> = ConcurrentHashMap.newKeySet()
-        val named: MutableSet<String> = ConcurrentHashMap.newKeySet()
         @Volatile var serving = true
         // Accept lock sections asked for, counted before the lock is taken.
         val lockRequests = AtomicInteger()
@@ -86,7 +85,6 @@ class NostrConnectAcceptConcurrencyStressTest {
             client: String,
             core: suspend () -> Unit = {},
             readClients: suspend () -> List<String> = { listed.toList() },
-            saveName: suspend () -> Unit = { named += client },
         ): NostrconnectOutcome {
             var locks = 0
             return acceptAndAdmit(
@@ -113,7 +111,6 @@ class NostrConnectAcceptConcurrencyStressTest {
                     listed += client
                 },
                 readClients = readClients,
-                saveName = saveName,
             )
         }
     }
@@ -193,8 +190,8 @@ class NostrConnectAcceptConcurrencyStressTest {
     }
 
     @Test
-    fun cancellingAtEachPhaseDropsTheHoldAndAdmitsOnlyOnceTheLockSectionRan() = runBlocking {
-        for (phase in listOf("core", "lock", "read", "name")) {
+    fun cancellingAtEachPhaseDropsTheHoldAndAdmitsNothing() = runBlocking {
+        for (phase in listOf("core", "lock", "read")) {
             val m = Model()
             val parked = CompletableDeferred<Unit>()
             val never = CompletableDeferred<Unit>()
@@ -212,7 +209,6 @@ class NostrConnectAcceptConcurrencyStressTest {
                         }
                     },
                     readClients = { if (phase == "read") { parked.complete(Unit); never.await() }; m.listed.toList() },
-                    saveName = { if (phase == "name") { parked.complete(Unit); never.await() } },
                 )
             }
             try {
@@ -225,9 +221,7 @@ class NostrConnectAcceptConcurrencyStressTest {
                 job.cancel()
             }
             assertTrue(phase, m.holds.isEmpty())
-            // Only a cancel inside saveName finds the client already admitted, unnamed.
-            assertEquals(phase, phase == "name", m.cache.contains(pk))
-            assertTrue(phase, m.named.isEmpty())
+            assertFalse(phase, m.cache.contains(pk))
         }
     }
 
@@ -253,18 +247,6 @@ class NostrConnectAcceptConcurrencyStressTest {
         }
         assertTrue(m.holds.isEmpty())
         assertFalse(m.cache.contains(pk))
-    }
-
-    @Test
-    fun aNameSaveFailureLeavesTheClientAdmittedButReportsNoOutcome() = runBlocking {
-        val m = Model()
-        try {
-            m.accept(pk, saveName = { throw IllegalStateException("prefs") })
-            fail()
-        } catch (_: IllegalStateException) {
-        }
-        assertTrue(m.cache.contains(pk))
-        assertTrue(m.holds.isEmpty())
     }
 
     @Test

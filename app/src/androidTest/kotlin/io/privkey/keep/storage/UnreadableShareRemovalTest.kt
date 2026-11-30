@@ -97,11 +97,10 @@ class UnreadableShareRemovalTest {
         coroutineScope = scope,
         appContext = context,
         onBiometricRequest = { _, _, cipher, onResult -> onResult(cipher) },
-        onAccountSwitched = { true },
+        onAccountSwitched = {},
         onAccountDeleted = {},
         onLiveNodeDropped = { nodeDrops++ },
         onStateChanged = {},
-        markBunkerRevokeAhead = { { _ -> } },
     )
 
     private fun <T> await(start: ((T) -> Unit) -> Unit): T {

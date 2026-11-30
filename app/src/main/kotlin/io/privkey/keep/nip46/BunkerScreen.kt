@@ -112,13 +112,15 @@ fun BunkerScreen(
     keepMobile: KeepMobile,
     bunkerUrl: String?,
     bunkerStatus: BunkerStatus,
-    onToggleBunker: (Boolean) -> Unit,
+    onToggleBunker: (account: String?, enabled: Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var relays by remember { mutableStateOf<List<String>>(emptyList()) }
     var authorizedClients by remember { mutableStateOf<Set<String>>(emptySet()) }
+    // The account the shown config belongs to: every change below is refused once another is active.
+    var bunkerAccount by remember { mutableStateOf<String?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
     var showRevokeAllDialog by remember { mutableStateOf(false) }
     var pendingRevoke by remember { mutableStateOf<String?>(null) }
@@ -143,7 +145,10 @@ fun BunkerScreen(
         val load = scope.launch {
             withContext(Dispatchers.IO) {
                 runCatching { keepMobile.getBunkerConfig() }.onSuccess { config ->
-                    withContext(Dispatchers.Main) { authorizedClients = config.authorizedClients.toSet() }
+                    withContext(Dispatchers.Main) {
+                        authorizedClients = config.authorizedClients.toSet()
+                        bunkerAccount = config.account
+                    }
                 }
                 runCatching { keepMobile.getRelayConfig(null) }.onSuccess { config ->
                     withContext(Dispatchers.Main) { relays = config.bunkerRelays }
@@ -157,7 +162,10 @@ fun BunkerScreen(
     LaunchedEffect(keepMobile) {
         BunkerService.clientListVersion.drop(1).collectLatest {
             withContext(Dispatchers.IO) { runCatching { keepMobile.getBunkerConfig() } }
-                .onSuccess { config -> authorizedClients = config.authorizedClients.toSet() }
+                .onSuccess { config ->
+                    authorizedClients = config.authorizedClients.toSet()
+                    bunkerAccount = config.account
+                }
         }
     }
 
@@ -271,13 +279,14 @@ fun BunkerScreen(
                     Toast.makeText(context, toastAddRelayFirst, Toast.LENGTH_SHORT).show()
                     return@BunkerToggleCard
                 }
+                val account = bunkerAccount
                 scope.launch {
                     runCatching {
                         withContext(Dispatchers.IO) {
-                            BunkerConfigStore.update(keepMobile) { it.copy(enabled = enabled) }
+                            BunkerConfigStore.update(keepMobile, account) { it.copy(enabled = enabled) }
                         }
                     }.onSuccess {
-                        onToggleBunker(enabled)
+                        onToggleBunker(account, enabled)
                     }.onFailure {
                         Toast.makeText(context, toastSaveBunkerFailed, Toast.LENGTH_SHORT).show()
                     }
@@ -323,10 +332,11 @@ fun BunkerScreen(
         RevokeClientDialog(
             onConfirm = {
                 pendingRevoke = null
+                val account = bunkerAccount
                 scope.launch {
                     runCatching {
                         withContext(NonCancellable + Dispatchers.IO) {
-                            BunkerService.revokeClients(context, keepMobile, listOf(pubkey))
+                            BunkerService.revokeClients(context, keepMobile, account, listOf(pubkey))
                         }
                     }.onSuccess { saved ->
                         authorizedClients = saved.authorizedClients.toSet()
@@ -347,10 +357,11 @@ fun BunkerScreen(
     if (showRevokeAllDialog) {
         RevokeAllClientsDialog(
             onConfirm = {
+                val account = bunkerAccount
                 scope.launch {
                     runCatching {
                         withContext(NonCancellable + Dispatchers.IO) {
-                            BunkerService.revokeClients(context, keepMobile, null)
+                            BunkerService.revokeClients(context, keepMobile, account, null)
                         }
                     }.onSuccess { saved ->
                         authorizedClients = saved.authorizedClients.toSet()
@@ -372,10 +383,11 @@ fun BunkerScreen(
         RotateBunkerUrlDialog(
             onConfirm = {
                 showRotateUrlDialog = false
+                val account = bunkerAccount
                 scope.launch {
                     runCatching {
                         withContext(NonCancellable + Dispatchers.IO) {
-                            BunkerService.rotateBunkerCredentials(keepMobile)
+                            BunkerService.rotateBunkerCredentials(keepMobile, account)
                         }
                     }.onSuccess {
                         Toast.makeText(context, toastUrlRotated, Toast.LENGTH_SHORT).show()
