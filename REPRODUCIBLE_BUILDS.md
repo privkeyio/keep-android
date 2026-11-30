@@ -315,9 +315,15 @@ and kept in `keys/` in this repo, contains all of their public keys.
 | Kyle Santiago | `A47D 99B6 DB0D 715D 40C5  9A20 23AE 8A8E A7E2 4E38` |
 | William K Santiago | `09AD A021 9D51 7F68 5D6D  ECDB 9316 FAD2 4096 C115` |
 
+A good signature alone is not enough: whoever can replace the release assets
+can also replace `privkeyio-signing-key.asc` with their own key. Check that
+each `VALIDSIG` line ends in a fingerprint from the table above.
+
 ```bash
 gpg --import privkeyio-signing-key.asc
-gpg --verify SHA256SUMS.asc SHA256SUMS
+gpg --status-fd 1 --verify SHA256SUMS.asc SHA256SUMS | grep VALIDSIG
+# The last field of each VALIDSIG line is the signer's primary fingerprint;
+# it must match a row in the table (ignore spaces).
 sha256sum -c SHA256SUMS
 ```
 

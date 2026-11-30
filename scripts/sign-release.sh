@@ -15,13 +15,21 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 KEYRING_SRC="${ROOT}/keys/privkeyio-signing-key.asc"
 [ -f "$KEYRING_SRC" ] || { echo "error: $KEYRING_SRC not found" >&2; exit 1; }
 
+REPO=privkeyio/keep-android
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+# On failure keep $WORK: after `upload --clobber` deletes the old asset, the
+# local SHA256SUMS.asc may be the only copy of the existing signatures.
+trap 'echo "error: files kept in $WORK; re-upload SHA256SUMS.asc from there" >&2' ERR
 cd "$WORK"
 
-gh release download "$TAG" -R privkeyio/keep-android -p 'SHA256SUMS' -p '*.apk'
-gh release download "$TAG" -R privkeyio/keep-android -p 'SHA256SUMS.asc' 2>/dev/null \
-  || echo "no existing SHA256SUMS.asc; this will be the first signature"
+gh release download "$TAG" -R "$REPO" -p 'SHA256SUMS' -p '*.apk'
+# Decide from the asset list, not from a download failure, so a transient
+# error cannot make the script drop the signatures already on the release.
+if gh release view "$TAG" -R "$REPO" --json assets -q '.assets[].name' | grep -qx 'SHA256SUMS.asc'; then
+  gh release download "$TAG" -R "$REPO" -p 'SHA256SUMS.asc'
+else
+  echo "no existing SHA256SUMS.asc; this will be the first signature"
+fi
 
 sha256sum -c SHA256SUMS
 
@@ -47,5 +55,6 @@ printf '%s\n' "$STATUS" | grep '^\[GNUPG:\] VALIDSIG' | awk '{print "signed by "
 
 mv combined.asc SHA256SUMS.asc
 cp "$KEYRING_SRC" privkeyio-signing-key.asc
-gh release upload "$TAG" -R privkeyio/keep-android --clobber SHA256SUMS.asc privkeyio-signing-key.asc
+gh release upload "$TAG" -R "$REPO" --clobber SHA256SUMS.asc privkeyio-signing-key.asc
 echo "uploaded SHA256SUMS.asc and privkeyio-signing-key.asc to $TAG"
+cd / && rm -rf "$WORK"
