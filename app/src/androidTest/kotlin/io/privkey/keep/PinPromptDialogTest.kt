@@ -12,7 +12,6 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
-import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.privkey.keep.ui.theme.KeepAndroidTheme
@@ -94,8 +93,7 @@ class PinPromptDialogTest {
         show()
         compose.onNodeWithText(CONFIRM).performClick()
         compose.onNodeWithText(cancel).assertIsNotEnabled()
-        Espresso.closeSoftKeyboard()
-        Espresso.pressBack()
+        pressBackOnDialog()
         compose.runOnIdle { assertEquals(0, dismissCalls.get()) }
         verdict.complete(true)
         waitFor { dismissCalls.get() >= 1 }
