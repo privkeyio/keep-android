@@ -157,10 +157,18 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
+      # Only the release signers' public keys are needed from the source tree.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
+          sparse-checkout: keys
       - name: Generate checksums
         run: |
           cd artifacts
-          sha256sum * > SHA256SUMS
+          sha256sum *.apk > SHA256SUMS
+          # SHA256SUMS.asc is added afterwards by a maintainer running
+          # scripts/sign-release.sh; any key in this file may sign.
+          cp ../src/keys/privkeyio-signing-key.asc .
       - name: Create release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v2
         with:

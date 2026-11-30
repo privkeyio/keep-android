@@ -303,6 +303,30 @@ sha256sum /tmp/build1.apk /tmp/build2.apk
 The two SHA-256 hashes MUST be identical. Repeat the comparison for
 `app-x86_64-release.apk`; each per-ABI APK must reproduce independently.
 
+### 5.4 Verify the release signature
+
+`SHA256SUMS.asc` holds one or more GPG signatures over `SHA256SUMS`. A release
+is valid when at least one signature verifies and its key is one of the
+release signers below. `privkeyio-signing-key.asc`, attached to each release
+and kept in `keys/` in this repo, contains all of their public keys.
+
+| Signer | Primary key fingerprint |
+|--------|-------------------------|
+| Kyle Santiago | `A47D 99B6 DB0D 715D 40C5  9A20 23AE 8A8E A7E2 4E38` |
+| William K Santiago | `09AD A021 9D51 7F68 5D6D  ECDB 9316 FAD2 4096 C115` |
+
+```bash
+gpg --import privkeyio-signing-key.asc
+gpg --verify SHA256SUMS.asc SHA256SUMS
+sha256sum -c SHA256SUMS
+```
+
+Maintainers sign a published release with `scripts/sign-release.sh <tag>`. It
+re-checks the APKs against `SHA256SUMS`, appends the signature to any already
+on the release, and uploads the result. To add a signer, append their armored
+public key to `keys/privkeyio-signing-key.asc` and their fingerprint to the
+table above in the same PR.
+
 ## 6. Troubleshooting
 
 - **`SOURCE_DATE_EPOCH is not set`**: you invoked `assembleRelease` without
