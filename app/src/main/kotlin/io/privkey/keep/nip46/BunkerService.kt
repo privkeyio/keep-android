@@ -496,6 +496,13 @@ class BunkerService : Service() {
         private fun revokeAllMark(context: Context): RevokeAllMark =
             revokeAllMarkInstance ?: RevokeAllMark(markers(context.applicationContext)).also { revokeAllMarkInstance = it }
 
+        /** Drops the in-memory marks, so a test's marks do not outlive its saved ones. */
+        @androidx.annotation.VisibleForTesting
+        @Synchronized
+        internal fun resetRevokeAllMarkForTest() {
+            revokeAllMarkInstance = null
+        }
+
         /**
          * Rotate the bunker credentials of [account], the account the caller showed, whether or
          * not the service is running. Throws [KeepMobileException.BunkerConfigChanged], rotating
@@ -516,12 +523,14 @@ class BunkerService : Service() {
          * every client revoked before revokes rotated the URL (versions before that left a
          * revoked client a working connect secret). Dropped unapplied when the core names no
          * such account, since the old settings went with nothing to apply them to. A start of
-         * any other account leaves them, as does a start while the core cannot name the
-         * account yet. When the core lost which account that was, every account in
-         * [heldAccounts] (the device's accounts, set-aside ones included) gets a revoke-all
-         * mark instead, applied at its next start. Throws, keeping them, when applying them
-         * fails. Returns whether it rotated for earlier revokes. Can go once no supported
-         * upgrade starts from a version before per-account bunkers.
+         * any other account leaves them. When the core lost which account that was, every
+         * account in [heldAccounts] (the device's accounts, set-aside ones included) and this
+         * one get a revoke-all mark instead, applied at each one's next start, this one's in
+         * this start. Throws, keeping them and failing the start, while the core cannot name
+         * the account or applying them fails: an owner that will not read may be this account,
+         * which would otherwise serve the old secret. Returns whether this start rotates for
+         * them. Can go once no supported upgrade starts from a version before per-account
+         * bunkers.
          */
         internal fun applyLegacyMarks(
             context: Context,
@@ -538,13 +547,10 @@ class BunkerService : Service() {
                 BunkerHandler(keepMobile).use { it.legacyBunkerOwner() }
             } catch (e: KeepMobileException.BunkerLegacyOwnerUnreadable) {
                 // The marks are dropped only once every account holds one.
-                revokeAllMark(context).setAll(heldAccounts())
+                revokeAllMark(context).setAll(heldAccounts() + account)
                 dropLegacyMarks(context, markers)
                 runCatching { BunkerHandler(keepMobile).use { it.clearLegacyBunkerOwner() } }
-                return false
-            } catch (e: KeepMobileException) {
-                if (BuildConfig.DEBUG) Log.w(TAG, "Legacy bunker owner not known yet: ${e::class.simpleName}")
-                return false
+                return true
             }
             if (owner != null && !owner.equals(account, ignoreCase = true)) return false
             if (owner != null) BunkerHandler(keepMobile).use { handler ->
@@ -973,10 +979,7 @@ class BunkerService : Service() {
             }
             // The core serves whichever node is live once it starts, which a switch can change
             // after the check above.
-            checkServingAccount(keepMobile, account, attempt)?.let {
-                runCatching { handler.stopBunker() }
-                return it
-            }
+            checkServingAccount(keepMobile, account, attempt, stop = { runCatching { handler.stopBunker() } })?.let { return it }
             val url = handler.getBunkerUrl()
             _bunkerUrl.value = url
             _status.value = started
@@ -1014,7 +1017,12 @@ class BunkerService : Service() {
      * stopped because that account's bunker is off. A config that will not read is retried,
      * not taken for a switch.
      */
-    private fun checkServingAccount(keepMobile: io.privkey.keep.uniffi.KeepMobile, account: String, attempt: Int): Boolean? {
+    private fun checkServingAccount(
+        keepMobile: io.privkey.keep.uniffi.KeepMobile,
+        account: String,
+        attempt: Int,
+        stop: () -> Unit = {},
+    ): Boolean? {
         val active = try {
             keepMobile.getBunkerConfig()
         } catch (e: Exception) {
@@ -1025,6 +1033,8 @@ class BunkerService : Service() {
             return false
         }
         if (active.enabled && active.account.equals(account, ignoreCase = true)) return null
+        // Before any state moves to the next account, so the old server never sees it.
+        stop()
         // As on an account switch: what the old account's server approved is not saved under
         // the new one, and its clients do not pass the new one's request gate.
         everyClientRevokedAt.accumulateAndGet(revokeGeneration.incrementAndGet(), ::maxOf)

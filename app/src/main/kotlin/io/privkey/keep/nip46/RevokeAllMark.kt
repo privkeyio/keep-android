@@ -19,15 +19,7 @@ internal class RevokeAllMark(private val prefs: SharedPreferences) {
     private val pending = mutableSetOf<String>()
     private val requests = mutableMapOf<String, Int>()
 
-    @Synchronized
-    fun set(account: String) {
-        val key = account.lowercase()
-        requests[key] = (requests[key] ?: 0) + 1
-        pending += key
-        check(prefs.edit().putStringSet(BunkerService.KEY_REVOKE_ALL_ACCOUNTS, saved() + key).commit()) {
-            "could not mark the grants for revocation"
-        }
-    }
+    fun set(account: String) = setAll(listOf(account))
 
     /** [set] for each of [accounts], in one save. */
     @Synchronized
