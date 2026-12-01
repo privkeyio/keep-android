@@ -349,6 +349,12 @@ class MainActivity : FragmentActivity() {
                                     getString(R.string.connections_relays_reset_auth_subtitle)
                                 ) != null
                             },
+                            confirmBunkerDiscardOwner = { title ->
+                                biometricHelper?.authenticateStrongOrDeviceCredential(
+                                    title,
+                                    getString(R.string.connections_bunker_legacy_discard_auth_subtitle)
+                                ) != null
+                            },
                             confirmOwnerFresh = { title ->
                                 biometricHelper?.authenticateStrongOrDeviceCredential(
                                     title,
@@ -486,6 +492,7 @@ fun MainScreen(
     authenticateApprover: ApproverAuthenticator = { _, _, _ -> null },
     confirmApproverOwner: OwnerConfirmation = { false },
     confirmRelayResetOwner: OwnerConfirmation = { false },
+    confirmBunkerDiscardOwner: OwnerConfirmation = { false },
     confirmOwnerFresh: OwnerConfirmation = { false },
     confirmShareRemovalOwner: OwnerConfirmation = { false }
 ) {
@@ -1366,7 +1373,9 @@ fun MainScreen(
             bunkerUrl = bunkerUrl,
             bunkerStatus = bunkerStatus,
             onToggleBunker = onBunkerServiceChanged,
-            onDismiss = { showBunkerScreen = false }
+            onDismiss = { showBunkerScreen = false },
+            activeAccountKey = activeAccountKey,
+            confirmDiscardOwner = confirmBunkerDiscardOwner
         )
         return
     }
