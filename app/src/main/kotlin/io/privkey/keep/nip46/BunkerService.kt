@@ -135,8 +135,9 @@ class BunkerService : Service() {
             handler: BunkerHandler,
             relays: List<String>,
             callbacks: BunkerCallbacks,
-            proxyPort: UShort
-        ) = handler.startBunkerWithProxy(relays, callbacks, "127.0.0.1", proxyPort)
+            proxyPort: UShort,
+            account: String? = null,
+        ) = handler.startBunkerWithProxy(relays, callbacks, "127.0.0.1", proxyPort, account)
 
         // A full list refuses a new client rather than evicting the oldest, which kept
         // its engine grants and could connect again with the secret. Null when full.
@@ -941,7 +942,7 @@ class BunkerService : Service() {
                 // A failed proxied start is handled below like a failed direct one and
                 // never falls back to a direct connection, which would leak the user's
                 // IP to the relays, defeating the point of the proxy (e.g. Tor).
-                startBunkerThroughProxy(handler, safeRelays, callbacks, proxy.port)
+                startBunkerThroughProxy(handler, safeRelays, callbacks, proxy.port, account)
             } else {
                 handler.startBunker(safeRelays, callbacks, account)
             }
