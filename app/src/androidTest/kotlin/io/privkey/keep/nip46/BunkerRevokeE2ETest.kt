@@ -313,6 +313,28 @@ class BunkerRevokeE2ETest {
                 assertEquals("the first account keeps its URL", url5, awaitRunning(previous = null))
                 assertOk(settled("sign", c9.secret, url5, "1", "30"))
                 assertDead(url6, url5)
+
+                // A start that raced a switch leaves the service bound to the account the
+                // switch left. The core moves to the second account, whose bunker is off, with
+                // no halt from the app: a restart must not serve it.
+                switchAccount(mobile, storage, secondAccount)
+                mobile.saveBunkerConfig(mobile.getBunkerConfig().copy(enabled = false))
+                FrostSignTestSupport.initializeWithDecryptContext(mobile, storage, "bunker-e2e-race-init")
+                BunkerService.restartAfterNodeDrop()
+                awaitTrue("a start for an account no longer active stops when the active one is off") {
+                    BunkerService.current() == null && BunkerService.status.value != BunkerStatus.RUNNING
+                }
+
+                // And back to the first, still on and still unhalted: the restart binds the
+                // service to it again, so its remembered grant passes the request gate.
+                mobile.saveBunkerConfig(mobile.getBunkerConfig().copy(enabled = true))
+                BunkerService.startAfterNodeBuilt(context, mobile)
+                assertEquals("the second account keeps its URL", url6, awaitRunning(previous = null))
+                switchAccount(mobile, storage, throwaway)
+                FrostSignTestSupport.initializeWithDecryptContext(mobile, storage, "bunker-e2e-race-back-init")
+                BunkerService.restartAfterNodeDrop()
+                assertEquals(url5, awaitRunning(previous = url6))
+                assertOk(settled("sign", c9.secret, url5, "1", "30"))
             }
             passed = true
         } finally {

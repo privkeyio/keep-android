@@ -147,6 +147,7 @@ fun BunkerScreen(
     val toastUrlRotated = stringResource(R.string.connections_bunker_toast_url_rotated)
     val toastRotateUrlFailed = stringResource(R.string.connections_bunker_toast_rotate_url_failed)
     val toastDiscardFailed = stringResource(R.string.connections_bunker_legacy_discard_failed)
+    val discardAuthTitle = stringResource(R.string.connections_bunker_legacy_discard_auth)
 
     // On every resume, not once: a client connected from a scanned code or a link is listed
     // when the approval screen closes.
@@ -156,6 +157,7 @@ fun BunkerScreen(
                 authorizedClients = config.authorizedClients.toSet()
                 bunkerAccount = config.account
                 legacyUnreadable = false
+                confirmDiscard = false
             }
             .onFailure { e ->
                 if (e is CancellationException) throw e
@@ -409,8 +411,11 @@ fun BunkerScreen(
                     confirmDiscard = false
                     val account = activeAccountKey
                     scope.launch {
-                        if (account == null) return@launch
-                        if (!confirmDiscardOwner(context.getString(R.string.connections_bunker_legacy_discard_auth))) return@launch
+                        if (account == null) {
+                            Toast.makeText(context, toastDiscardFailed, Toast.LENGTH_LONG).show()
+                            return@launch
+                        }
+                        if (!confirmDiscardOwner(discardAuthTitle)) return@launch
                         val discarded = runCatching {
                             withContext(NonCancellable + Dispatchers.IO) {
                                 BunkerHandler(keepMobile).use { it.discardUnreadableBunkerRecord(account) }

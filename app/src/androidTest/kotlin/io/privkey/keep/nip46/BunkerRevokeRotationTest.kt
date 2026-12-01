@@ -80,44 +80,6 @@ class BunkerRevokeRotationTest {
         assertEquals("other clients keep the bunker key", before.pubkey, after.pubkey)
     }
 
-    @Test(timeout = 180_000L)
-    fun aClientRevokedBeforeThisVersionGetsTheUrlRotatedOnce() {
-        val mobile = setUpMobile()
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val markers = context.getSharedPreferences(BunkerService.BUNKER_MARKERS_PREFS, Context.MODE_PRIVATE)
-        val probe = "ab".repeat(32)
-        val saved = Nip46ClientStore.getDenylist(context)
-        try {
-            markers.edit().remove(BunkerService.KEY_ROTATED_FOR_EARLIER_REVOKES).commit()
-            Nip46ClientStore.setDenylistForTest(context, saved + probe)
-
-            val before = startedBunkerUrl(mobile)
-            assertTrue(BunkerService.rotateOnceForEarlierRevokes(context, mobile, checkNotNull(mobile.getBunkerConfig().account)))
-            assertTrue("the legacy denylist goes once it has been acted on", Nip46ClientStore.getDenylist(context).isEmpty())
-            val after = startedBunkerUrl(mobile)
-            assertNotEquals(before.secret, after.secret)
-            assertNotEquals(before.pubkey, after.pubkey)
-
-            assertFalse("the rotation happens once", BunkerService.rotateOnceForEarlierRevokes(context, mobile, checkNotNull(mobile.getBunkerConfig().account)))
-            assertEquals(after.secret, startedBunkerUrl(mobile).secret)
-        } finally {
-            Nip46ClientStore.setDenylistForTest(context, saved)
-        }
-    }
-
-    @Test(timeout = 180_000L)
-    fun withNothingRevokedTheUrlIsLeftAlone() {
-        val mobile = setUpMobile()
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        assumeTrue("the device denylist must be empty", Nip46ClientStore.getDenylist(context).isEmpty())
-        context.getSharedPreferences(BunkerService.BUNKER_MARKERS_PREFS, Context.MODE_PRIVATE)
-            .edit().remove(BunkerService.KEY_ROTATED_FOR_EARLIER_REVOKES).commit()
-
-        val before = startedBunkerUrl(mobile)
-        assertFalse(BunkerService.rotateOnceForEarlierRevokes(context, mobile, checkNotNull(mobile.getBunkerConfig().account)))
-        assertEquals(before.secret, startedBunkerUrl(mobile).secret)
-    }
-
     private fun setUpMobile(): KeepMobile {
         val manual = InstrumentationRegistry.getArguments().getString(FrostSignFixture.MANUAL_ARG)
         assumeTrue("manual-only test; pass -e ${FrostSignFixture.MANUAL_ARG} 1", manual == "1")

@@ -54,7 +54,8 @@ fun ConnectedAppsScreen(
             val nip55Apps = withContext(Dispatchers.IO) { permissionStore.getConnectedApps() }
             val nip46Clients = withContext(Dispatchers.IO) {
                 val mobile = (context.applicationContext as? KeepMobileApp)?.getKeepMobile()
-                val clients = mobile?.let { BunkerService.listedClients(it).second }.orEmpty()
+                // A bunker list that will not load hides only the bunker apps, not the others.
+                val clients = mobile?.let { runCatching { BunkerService.listedClients(it).second }.getOrNull() }.orEmpty()
                 val auditLog = if (clients.isNotEmpty()) permissionStore.getAuditLog(100) else emptyList()
                 clients.map { client ->
                     val callerPackage = "nip46:${client.pubkey.lowercase()}"

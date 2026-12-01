@@ -7,9 +7,9 @@ import android.content.SharedPreferences
  * whose core revoke failed. Held in memory as well as in [prefs], so a mark that could not be
  * saved still applies to every start in this process. A start clears its account's mark only
  * if no revoke set it again after the start read it.
- *
- * A mark saved before the bunker was per account names none, and applies to the first
- * account that starts, the one the core moves the old bunker record to.
+ * *
+ * A mark saved before the bunker was per account names none, and
+ * [BunkerService.applyLegacyMarks] applies it.
  *
  * Ceiling: a power cut can roll back a save that reported success, and the next start then
  * skips its revoke. The core records its own pending revokes first, so this covers only a
@@ -32,7 +32,7 @@ internal class RevokeAllMark(private val prefs: SharedPreferences) {
     @Synchronized
     fun isSet(account: String): Boolean {
         val key = account.lowercase()
-        return key in pending || key in saved() || prefs.getBoolean(BunkerService.KEY_REVOKE_ALL_ON_START, false)
+        return key in pending || key in saved()
     }
 
     /**
@@ -50,7 +50,6 @@ internal class RevokeAllMark(private val prefs: SharedPreferences) {
             check(
                 prefs.edit()
                     .putStringSet(BunkerService.KEY_REVOKE_ALL_ACCOUNTS, saved() - key)
-                    .remove(BunkerService.KEY_REVOKE_ALL_ON_START)
                     .commit()
             ) { "could not clear the revoke-all mark" }
             pending -= key

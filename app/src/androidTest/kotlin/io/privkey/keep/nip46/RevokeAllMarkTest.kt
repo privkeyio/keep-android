@@ -90,15 +90,16 @@ class RevokeAllMarkTest {
         assertFalse(revoked)
     }
 
+    // That one names no account, so it waits for the account the core moved the old bunker
+    // settings to (BunkerService.applyLegacyMarks) rather than going to whichever starts.
     @Test
-    fun aMarkFromBeforeAccountsAppliesToTheFirstAccountThatStartsAndThenGoes() {
+    fun aMarkFromBeforeAccountsIsLeftToTheLegacyOwner() {
         prefs.edit().putBoolean(BunkerService.KEY_REVOKE_ALL_ON_START, true).commit()
         val mark = RevokeAllMark(prefs)
-        var revoked = false
-        mark.revokeIfSet(a) { revoked = true }
-        assertTrue(revoked)
-        assertFalse(prefs.contains(BunkerService.KEY_REVOKE_ALL_ON_START))
-        assertFalse(RevokeAllMark(prefs).isSet(b))
+        assertFalse(mark.isSet(a))
+        mark.set(a)
+        mark.revokeIfSet(a) {}
+        assertTrue(prefs.getBoolean(BunkerService.KEY_REVOKE_ALL_ON_START, false))
     }
 
     @Test

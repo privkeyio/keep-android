@@ -336,9 +336,8 @@ class BunkerService : Service() {
          */
         internal fun listedClients(keepMobile: io.privkey.keep.uniffi.KeepMobile): Pair<String?, List<BunkerClientRecord>> {
             val account = keepMobile.getBunkerConfig().account
-            val clients = BunkerHandler(keepMobile).use { it.listBunkerClients() }
+            val clients = BunkerHandler(keepMobile).use { it.listBunkerClients(account) }
                 .filter { it.state != BunkerClientState.UNAUTHORIZED }
-            if (!keepMobile.getBunkerConfig().account.equals(account, ignoreCase = true)) throw KeepMobileException.BunkerConfigChanged()
             return account to clients
         }
 
@@ -508,19 +507,33 @@ class BunkerService : Service() {
         }
 
         /**
-         * Versions before revoke rotated the URL left every revoked client holding a
-         * working connect secret, and before the core dropped persisted grants on revoke,
-         * its grants too, so rotate the bunker key once if anything was ever revoked.
-         * Returns whether it rotated. Can go once no supported upgrade starts from a
-         * version older than the rotation on revoke.
+         * The one-shot marks from before the bunker was per account, applied to the account
+         * the core moved the old bunker settings to, at its first start, then dropped: a
+         * revoke-all mark a revoke set when its core revoke failed, and a rotation owed to
+         * every client revoked before revokes rotated the URL (versions before that left a
+         * revoked client a working connect secret). Dropped unapplied when the core names no
+         * such account, since the old settings went with nothing to apply them to. A start of
+         * any other account leaves them. Throws, keeping them, while the core cannot name the
+         * account yet. Returns whether it rotated for earlier revokes. Can go once no
+         * supported upgrade starts from a version before per-account bunkers.
          */
-        internal fun rotateOnceForEarlierRevokes(context: Context, keepMobile: io.privkey.keep.uniffi.KeepMobile, account: String): Boolean {
-            val markers = context.getSharedPreferences(BUNKER_MARKERS_PREFS, Context.MODE_PRIVATE)
-            if (markers.getBoolean(KEY_ROTATED_FOR_EARLIER_REVOKES, false)) return false
-            val rotate = Nip46ClientStore.getDenylist(context).isNotEmpty()
-            if (rotate) BunkerHandler(keepMobile).use { it.rotateBunkerCredentials(account) }
-            if (markers.edit().putBoolean(KEY_ROTATED_FOR_EARLIER_REVOKES, true).commit()) Nip46ClientStore.clearDenylist(context)
-            return rotate
+        internal fun applyLegacyMarks(context: Context, keepMobile: io.privkey.keep.uniffi.KeepMobile, account: String): Boolean {
+            val markers = markers(context.applicationContext)
+            val revokeAll = markers.getBoolean(KEY_REVOKE_ALL_ON_START, false)
+            val rotate = !markers.getBoolean(KEY_ROTATED_FOR_EARLIER_REVOKES, false) &&
+                Nip46ClientStore.getDenylist(context).isNotEmpty()
+            val owner = BunkerHandler(keepMobile).use { it.legacyBunkerOwner() }
+            if (owner != null && !owner.equals(account, ignoreCase = true)) return false
+            if (owner != null) BunkerHandler(keepMobile).use { handler ->
+                if (revokeAll || rotate) handler.rotateBunkerCredentials(account)
+                if (revokeAll) handler.revokeAllClients(account)
+            }
+            check(markers.edit().remove(KEY_REVOKE_ALL_ON_START).putBoolean(KEY_ROTATED_FOR_EARLIER_REVOKES, true).commit()) {
+                "could not drop the marks from before per-account bunkers"
+            }
+            Nip46ClientStore.clearDenylist(context)
+            if (owner != null) BunkerHandler(keepMobile).use { it.clearLegacyBunkerOwner() }
+            return owner != null && rotate
         }
 
         /**
@@ -841,6 +854,16 @@ class BunkerService : Service() {
 
             bunkerHandler?.let { runCatching { it.stopBunker() } }
             val account = servingAccount ?: return false
+            // A start can bind this service to an account a switch is leaving, so each start
+            // checks it still serves the active account's enabled bunker. Starting the service
+            // again binds it to the account now active, or stops it.
+            val active = runCatching { keepMobile.getBunkerConfig() }.getOrNull()
+            if (active?.enabled != true || !active.account.equals(account, ignoreCase = true)) {
+                serving = false
+                _status.value = BunkerStatus.STOPPED
+                runCatching { start(this) }
+                return false
+            }
             // After a revoke whose core revoke failed, before anything serves: retries the
             // rotation, and keeps the old URL dead while the old grants are loaded.
             if (revokeAllMark(this).isSet(account)) {
@@ -853,7 +876,9 @@ class BunkerService : Service() {
                 BunkerHandler(keepMobile).use { it.revokeAllClients(account) }
                 authorizedClientsCache.clear()
             }
-            if (rotateOnceForEarlierRevokes(this, keepMobile, account)) {
+            val rotatedForEarlierRevokes = applyLegacyMarks(this, keepMobile, account)
+            authorizedClientsCache.retainAll(runCatching { keepMobile.getBunkerConfig().authorizedClients.map { it.lowercase() }.toSet() }.getOrDefault(emptySet()))
+            if (rotatedForEarlierRevokes) {
                 logActivity(EventLogCategory.BUNKER, EventLogLevel.WARN, "bunker", "URL rotated because a client was revoked before this version; pair clients again")
             }
             val handler = BunkerHandler(keepMobile)

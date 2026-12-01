@@ -328,7 +328,12 @@ internal class AccountActions(
                         onAccountDeleted()
                     }
                 } catch (e: Exception) {
-                    logAndToast("Delete failed", appContext.getString(R.string.account_delete_failed), e)
+                    val message = if (e is KeepMobileException.BunkerLegacyRecordUnreadable) {
+                        R.string.account_delete_failed_bunker_legacy
+                    } else {
+                        R.string.account_delete_failed
+                    }
+                    logAndToast("Delete failed", appContext.getString(message), e)
                     // A failed delete may still have removed the share's data, and for the
                     // active account it cleared the active pointer first, so the screen has
                     // to be re-read rather than left showing the account as it was.

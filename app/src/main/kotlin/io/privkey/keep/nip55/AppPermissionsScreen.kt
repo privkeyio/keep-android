@@ -434,7 +434,8 @@ private fun AppPermissionsListContent(
 
 private suspend fun revokeNip46Client(context: android.content.Context, account: String?, pubkey: String) {
     val mobile = checkNotNull((context.applicationContext as? KeepMobileApp)?.getKeepMobile()) { "Keep not initialized" }
-    BunkerService.revokeClients(context, mobile, account, listOf(pubkey))
+    // A list that would not load left no account, so the revoke goes to the one active now.
+    BunkerService.revokeClients(context, mobile, account ?: mobile.getBunkerConfig().account, listOf(pubkey))
 }
 
 @Composable
