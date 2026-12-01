@@ -1136,6 +1136,13 @@ class AndroidKeystoreStorage(
         if (!moved) throw KeepMobileException.StorageException("Failed to restore the share")
     }
 
+    /**
+     * Every account the device holds, set-aside ones included, as their group keys. Throws a
+     * StorageException when either list cannot be read.
+     */
+    @Synchronized
+    internal fun heldAccountKeys(): Set<String> = registryKeys() + quarantinedKeys()
+
     @Synchronized
     override fun listQuarantinedShareKeys(): List<String> =
         fallibleStorage("listQuarantinedShareKeys") { quarantinedKeys().sorted() }

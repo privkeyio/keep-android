@@ -29,6 +29,17 @@ internal class RevokeAllMark(private val prefs: SharedPreferences) {
         }
     }
 
+    /** [set] for each of [accounts], in one save. */
+    @Synchronized
+    fun setAll(accounts: Collection<String>) {
+        val keys = accounts.map { it.lowercase() }
+        keys.forEach { requests[it] = (requests[it] ?: 0) + 1 }
+        pending += keys
+        check(prefs.edit().putStringSet(BunkerService.KEY_REVOKE_ALL_ACCOUNTS, saved() + keys).commit()) {
+            "could not mark the grants for revocation"
+        }
+    }
+
     @Synchronized
     fun isSet(account: String): Boolean {
         val key = account.lowercase()
