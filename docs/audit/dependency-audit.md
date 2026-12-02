@@ -24,7 +24,7 @@ With JDK 21 and `ANDROID_HOME` set:
 ./gradlew :app:verifyNoProprietaryDeps
 ```
 
-The task walks the release runtime and compile classpaths and fails on any artifact from a forbidden group, such as Google Play Services, Firebase, ML Kit, ODML, or DataTransport. `forbiddenDependencyGroups` in `app/build.gradle.kts` is the source of truth for the list. CI runs it on every pull request, and every release build runs it in the container. A proprietary or tracking SDK outside that list is still disqualifying and must have a replacement issue filed.
+The task walks the release runtime classpath, which is what ships in the APK, and fails on any artifact from a forbidden group, such as Google Play Services, Firebase, ML Kit, ODML, or DataTransport. `forbiddenDependencyGroups` in `app/build.gradle.kts` is the source of truth for the list. CI runs it on every pull request, and every release build runs it in the container. A proprietary or tracking SDK outside that list is still disqualifying and must have a replacement issue filed.
 
 To see the full tree, run `./gradlew :app:dependencies --configuration releaseRuntimeClasspath`.
 

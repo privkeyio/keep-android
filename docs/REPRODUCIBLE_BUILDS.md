@@ -99,6 +99,9 @@ export KEEP_REPO="$PWD/../keep"
 export AWS_LC_SYS_CMAKE_BUILDER=1
 
 # Deterministic timestamp (later of the two repos' HEAD commit times).
+# derive-sde.sh echoes an existing value unchanged, so clear any left over
+# from building another release.
+unset SOURCE_DATE_EPOCH
 export SOURCE_DATE_EPOCH="$(./scripts/derive-sde.sh)"
 
 # Native libs + UniFFI Kotlin bindings.
@@ -138,7 +141,7 @@ The container:
 
 ### 4.1 Optional build-args and secrets
 
-- `KEEP_SHA` (default: read from `keep.version`): 40-character hex commit SHA of the `keep` Rust workspace to check out. Overriding this reproduces against a different pin than the shipped one and is for forensic use only.
+- `KEEP_SHA` (default: read from `keep.version`): 40-character hex commit SHA of the `keep` Rust workspace to check out. It must match `keep.version` in the build context, because `verifyKeepVersion` stops the build on any other commit. To build against a different pin for forensic use, change `keep.version` to the same SHA first.
 - `KEEP_REMOTE` (default: `https://github.com/privkeyio/keep.git`): the remote to clone `keep` from. Only https URLs are accepted. Useful when mirroring the source behind a restricted network.
 - `SOURCE_DATE_EPOCH` (default: derived by `scripts/derive-sde.sh` inside the container): deterministic timestamp for the build. The literal value `0` is accepted and honored verbatim (1970-01-01).
 - A release keystore, through BuildKit secrets so it never lands in an image layer or in `docker history`. Pass all four: `--secret id=keystore,src=/path/to/keystore.jks`, `--secret id=keystore_pass,src=...`, `--secret id=key_alias,src=...`, and `--secret id=key_pass,src=...`, where each `src` file holds that one value.
@@ -149,6 +152,8 @@ Without a keystore, a throwaway keystore is generated and used. Never ship an AP
 ## 5. Verify the Result
 
 ### 5.1 Check the published APKs
+
+The checks below run on your host, so they need the Android SDK build-tools even after a container build. Install the SDK command-line tools, run `sdkmanager --install "build-tools;37.0.0"`, and export `ANDROID_HOME` to the SDK root.
 
 Download the APKs, `SHA256SUMS`, `SHA256SUMS.asc`, and `privkeyio-signing-key.asc` from the release. Each release publishes one APK per ABI, named `keep-android-<tag>-<abi>.apk`.
 
