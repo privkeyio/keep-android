@@ -93,7 +93,7 @@ fun AppPermissionsScreen(
                 val signPolicyOverride = runCatching { readOverrideOrdinal(signPolicyStore, permissionStore, packageName) }
                     .getOrNull()
 
-                Pair(AppState(label, null, true, true, permissions, signPolicyOverride, isLoading = false, nip46Account = listed?.first), loadedSettings)
+                Pair(AppState(label, null, true, true, permissions, signPolicyOverride, isLoading = false, nip46Account = listed?.first?.takeIf { clientInfo != null }), loadedSettings)
             } else {
                 val pm = context.packageManager
                 val pkgHash = packageName.hashCode().toString(16).takeLast(8)
@@ -434,8 +434,9 @@ private fun AppPermissionsListContent(
 
 private suspend fun revokeNip46Client(context: android.content.Context, account: String?, pubkey: String) {
     val mobile = checkNotNull((context.applicationContext as? KeepMobileApp)?.getKeepMobile()) { "Keep not initialized" }
-    // A list that would not load left no account, so the revoke goes to the one active now.
-    BunkerService.revokeClients(context, mobile, account ?: mobile.getBunkerConfig().account, listOf(pubkey))
+    // A list that would not load left no account, so the revoke fails rather than reach
+    // whichever account is active now.
+    BunkerService.revokeClients(context, mobile, account, listOf(pubkey))
 }
 
 @Composable

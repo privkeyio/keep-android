@@ -177,7 +177,7 @@ class BunkerService : Service() {
         // The core's message for a start that a stop cancelled.
         private const val STOPPED_WHILE_STARTING = "The bunker was stopped while it was starting"
         // The core's message for a start refused because the account's bunker is off.
-        private const val TURNED_OFF = "The bunker is turned off for this account"
+        internal const val TURNED_OFF = "The bunker is turned off for this account"
         private const val START_SETTLE_TIMEOUT_MS = 5_000L
         private const val START_SETTLE_POLL_MS = 25L
 
@@ -546,10 +546,11 @@ class BunkerService : Service() {
             val owner = try {
                 BunkerHandler(keepMobile).use { it.legacyBunkerOwner() }
             } catch (e: KeepMobileException.BunkerLegacyOwnerUnreadable) {
-                // The marks are dropped only once every account holds one.
+                // The marks are dropped only once every account holds one. The unreadable owner
+                // record stays: if a power loss rolls the marks back, the next start lands here
+                // again rather than reading no owner and dropping them unapplied.
                 revokeAllMark(context).setAll(heldAccounts() + account)
                 dropLegacyMarks(context, markers)
-                runCatching { BunkerHandler(keepMobile).use { it.clearLegacyBunkerOwner() } }
                 return true
             }
             if (owner != null && !owner.equals(account, ignoreCase = true)) return false
@@ -729,6 +730,8 @@ class BunkerService : Service() {
         val account = bunkerConfig?.account
         if (bunkerConfig?.enabled != true || account == null) {
             serving = false
+            // Settings that will not read are a fault to show, not a bunker turned off.
+            if (bunkerConfig == null) _status.value = BunkerStatus.ERROR
             stopSelf()
             return START_NOT_STICKY
         }
@@ -1026,6 +1029,7 @@ class BunkerService : Service() {
         val active = try {
             keepMobile.getBunkerConfig()
         } catch (e: Exception) {
+            stop()
             if (attempt < MAX_START_RETRIES) return true
             if (BuildConfig.DEBUG) Log.e(TAG, "Bunker config unreadable at start: ${e::class.simpleName}")
             _status.value = BunkerStatus.ERROR

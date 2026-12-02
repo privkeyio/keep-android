@@ -13,6 +13,7 @@ import io.privkey.keep.uniffi.BunkerLogEvent
 import io.privkey.keep.uniffi.BunkerRememberDuration
 import io.privkey.keep.uniffi.ConnectAuthorization
 import io.privkey.keep.uniffi.KeepMobile
+import io.privkey.keep.uniffi.KeepMobileException
 import io.privkey.keep.uniffi.ParsedBunkerUrl
 import io.privkey.keep.uniffi.parseBunkerUrl
 import kotlinx.coroutines.runBlocking
@@ -78,6 +79,19 @@ class BunkerRevokeRotationTest {
         assertNotNull(after.secret)
         assertNotEquals("the old connect secret must be retired", before.secret, after.secret)
         assertEquals("other clients keep the bunker key", before.pubkey, after.pubkey)
+    }
+
+    // BunkerService tells a turned-off bunker from other start failures by this message, so it
+    // must match what the core sends until the core has a typed error for it.
+    @Test(timeout = 180_000L)
+    fun aTurnedOffBunkerIsRefusedWithTheMessageTheServiceMatches() {
+        val mobile = setUpMobile()
+        mobile.saveBunkerConfig(mobile.getBunkerConfig().copy(enabled = false))
+        val refused = BunkerHandler(mobile).use { handler ->
+            runCatching { handler.startBunker(listOf(FrostSignFixture.RELAY), RejectAll) }.exceptionOrNull()
+        }
+        assertTrue("got $refused", refused is KeepMobileException.InitializationFailed)
+        assertEquals(BunkerService.TURNED_OFF, (refused as KeepMobileException.InitializationFailed).msg)
     }
 
     private fun setUpMobile(): KeepMobile {

@@ -388,6 +388,16 @@ class KeepMobileApp : Application() {
             }
         }.onFailure { e ->
             if (BuildConfig.DEBUG) Log.e(TAG, "Failed to initialize BunkerService: ${e::class.simpleName}", e)
+            if (e is io.privkey.keep.uniffi.KeepMobileException.BunkerLegacyRecordUnreadable) {
+                applicationScope.launch(Dispatchers.IO) {
+                    runCatching {
+                        eventLogStore?.log(
+                            EventLogCategory.BUNKER, EventLogLevel.ERROR, "bunker",
+                            "Bunker not started: settings saved by an earlier version of Keep cannot be read. Open Bunker to try again or discard them"
+                        )
+                    }
+                }
+            }
         }
     }
 

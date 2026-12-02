@@ -132,7 +132,16 @@ class LegacyBunkerMarksTest {
         assertFalse(RevokeAllMark(markers).isSet(NOT_HELD))
         assertFalse(markers.contains(BunkerService.KEY_REVOKE_ALL_ON_START))
         assertTrue(Nip46ClientStore.getDenylist(context).isEmpty())
-        assertNull("the lost owner is cleared", BunkerHandler(mobile).use { it.legacyBunkerOwner() })
+        assertThrows("the unreadable owner record stays", KeepMobileException.BunkerLegacyOwnerUnreadable::class.java) {
+            BunkerHandler(mobile).use { it.legacyBunkerOwner() }
+        }
+        assertFalse("with the marks dropped there is nothing left to apply", BunkerService.applyLegacyMarks(context, mobile, other, storage::heldAccountKeys))
+
+        // A power loss that rolls the marker file back to before the start brings the old mark
+        // back and loses the per-account ones; the next start marks every account again.
+        check(markers.edit().clear().putBoolean(BunkerService.KEY_REVOKE_ALL_ON_START, true).commit())
+        assertTrue(BunkerService.applyLegacyMarks(context, mobile, other, storage::heldAccountKeys))
+        for (account in listOf(owner, other)) assertTrue(account, RevokeAllMark(markers).isSet(account))
     }
 
     // A held list that cannot be read keeps everything for a later start.

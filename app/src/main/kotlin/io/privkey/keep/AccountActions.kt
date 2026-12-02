@@ -35,6 +35,10 @@ private val EMPTY_RELAY_CONFIG = RelayConfigInfo(emptyList(), emptyList(), empty
 
 internal const val MAX_ACCOUNT_NAME_LENGTH = 64
 
+/** Old bunker settings that will not read block a delete or discard; the message points to Bunker. */
+internal fun failureMessage(e: Exception, fallback: Int, bunkerLegacy: Int): Int =
+    if (e is KeepMobileException.BunkerLegacyRecordUnreadable) bunkerLegacy else fallback
+
 internal data class RelayConfigRead(val config: RelayConfigInfo, val unreadable: Boolean)
 
 /**
@@ -328,11 +332,7 @@ internal class AccountActions(
                         onAccountDeleted()
                     }
                 } catch (e: Exception) {
-                    val message = if (e is KeepMobileException.BunkerLegacyRecordUnreadable) {
-                        R.string.account_delete_failed_bunker_legacy
-                    } else {
-                        R.string.account_delete_failed
-                    }
+                    val message = failureMessage(e, R.string.account_delete_failed, R.string.account_delete_failed_bunker_legacy)
                     logAndToast("Delete failed", appContext.getString(message), e)
                     // A failed delete may still have removed the share's data, and for the
                     // active account it cleared the active pointer first, so the screen has
@@ -446,7 +446,8 @@ internal class AccountActions(
                     // An error can follow a partial delete, which tears the node down,
                     // may clear the active pointer, and which a retry finishes.
                     onLiveNodeDropped()
-                    logAndToast("Discard failed", appContext.getString(R.string.share_set_aside_discard_failed), e)
+                    val message = failureMessage(e, R.string.share_set_aside_discard_failed, R.string.share_set_aside_discard_failed_bunker_legacy)
+                    logAndToast("Discard failed", appContext.getString(message), e)
                     runCatching { refreshAccountState() }
                         .onFailure { if (it is CancellationException) throw it }
                     null
