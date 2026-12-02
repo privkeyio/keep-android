@@ -1,0 +1,32 @@
+{
+  "application": {
+    "handle": "io.privkey.keep",
+    "version_name": "1.5.1",
+    "version_code": "344",
+    "uaid": "C9B43AAD88C7FBE5C8D69F936F0D99F98C59A61D",
+    "name": "Keep",
+    "permissions": [
+      "android.permission.USE_FINGERPRINT",
+      "android.permission.CAMERA",
+      "android.permission.POST_NOTIFICATIONS",
+      "android.permission.INTERNET",
+      "android.permission.HIDE_OVERLAY_WINDOWS",
+      "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
+      "android.permission.FOREGROUND_SERVICE",
+      "io.privkey.keep.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
+      "android.permission.RECEIVE_BOOT_COMPLETED",
+      "android.permission.USE_FULL_SCREEN_INTENT",
+      "android.permission.USE_BIOMETRIC",
+      "android.permission.ACCESS_NETWORK_STATE"
+    ],
+    "libraries": [
+      "androidx.window.extensions",
+      "androidx.window.sidecar"
+    ]
+  },
+  "apk": {
+    "path": "/app/keep-android-v1.5.1-x86_64.apk",
+    "checksum": "1bb3011138ec334edf50b3864b9b5e0ee5d872586639fd0eac505dfa695ccd47"
+  },
+  "trackers": []
+}

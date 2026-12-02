@@ -1,0 +1,13 @@
+[book]
+title = "Keep for Android"
+authors = ["PrivKey LLC"]
+description = "FROST threshold signer and NIP-55 / NIP-46 Nostr signer for Android"
+src = "docs"
+language = "en"
+
+[output.html]
+git-repository-url = "https://github.com/privkeyio/keep-android"
+edit-url-template = "https://github.com/privkeyio/keep-android/edit/main/docs/{path}"
+
+[output.html.search]
+enable = true
