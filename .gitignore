@@ -21,3 +21,6 @@ app/src/main/kotlin/io/privkey/keep/uniffi/
 
 # Symlinks
 /keep
+
+# mdBook output (docs.privkey.io builds the book from book.toml and docs/)
+/book/

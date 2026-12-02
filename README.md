@@ -1,6 +1,6 @@
 # Keep: FROST threshold signer for Android
 
-[Keep](https://github.com/privkeyio/keep-android) is a [FROST](docs/README.md) (Flexible Round-Optimized Schnorr Threshold Signatures) threshold signing app and dedicated Nostr event signer for Android. It allows users to hold FROST key shares on their phone and sign Nostr events without any single device ever holding the full private key. Keep implements the [NIP-55](https://github.com/nostr-protocol/nips/blob/master/55.md) Android Signer protocol and [NIP-46](https://github.com/nostr-protocol/nips/blob/master/46.md) remote signing, so any compatible Nostr client can request signatures directly.
+[Keep](https://github.com/privkeyio/keep-android) is a [FROST](docs/frost.md) (Flexible Round-Optimized Schnorr Threshold Signatures) threshold signing app and dedicated Nostr event signer for Android. It allows users to hold FROST key shares on their phone and sign Nostr events without any single device ever holding the full private key. Keep implements the [NIP-55](https://github.com/nostr-protocol/nips/blob/master/55.md) Android Signer protocol and [NIP-46](https://github.com/nostr-protocol/nips/blob/master/46.md) remote signing, so any compatible Nostr client can request signatures directly.
 
 Keep serves as a dedicated Nostr event signer that keeps private key material segregated from client apps, implementing NIP-55 and NIP-46 with per-app permissions, background signing, and multiple account support. Keep goes further by splitting keys into FROST threshold shares (2-of-3, 3-of-5, etc.) so that no single device ever holds the complete private key.
 
@@ -50,7 +50,7 @@ height="70">](https://f-droid.org/en/packages/io.privkey.keep/)
 
 Any Nostr client that supports NIP-55 or NIP-46 can use Keep for signing.
 
-Supported NIP-55 operations: `get_public_key`, `sign_event`, `nip04_encrypt`, `nip04_decrypt`, `nip44_encrypt`, `nip44_decrypt`, `decrypt_zap_event`.
+Supported NIP-55 operations: `get_public_key`, `sign_event`, `nip04_encrypt`, `nip04_decrypt`, `nip44_encrypt`, `nip44_decrypt`, `nip44v3_encrypt`, `nip44v3_decrypt`, `decrypt_zap_event`.
 
 # Building
 
@@ -59,14 +59,19 @@ Exact toolchain versions are required. The build fails fast on any mismatch.
 - Rust `1.89.0` (pinned in `keep/rust-toolchain.toml`, auto-selected by rustup)
 - Android NDK `29.0.14206865` (install via `sdkmanager "ndk;29.0.14206865"`)
 - `cargo-ndk` `4.1.2`: `cargo install --locked cargo-ndk --version 4.1.2`
-- JDK 17
+- JDK 21
+- cmake and ninja (`apt-get install cmake ninja-build` on Debian or Ubuntu)
+- `ANDROID_HOME` exported to the SDK root. The Rust build does not read `local.properties`.
 
 ```bash
 git clone https://github.com/privkeyio/keep keep
+git -C keep checkout "$(tr -d '[:space:]' < keep.version)"
 ./gradlew assembleDebug
 ```
 
-APK output: `app/build/outputs/apk/debug/app-debug.apk`. Gradle rebuilds the Rust libraries automatically when sources change. Set `KEEP_REPO` if the `keep` checkout lives elsewhere.
+The `keep` checkout must sit at the commit pinned in `keep.version` with a clean worktree, or the build stops and prints how to fix it. Set `KEEP_REPO` if the checkout lives elsewhere. Gradle rebuilds the Rust libraries automatically when sources change.
+
+The debug build writes one APK per ABI to `app/build/outputs/apk/debug/`. To build a release APK and check it against a published one, follow [REPRODUCIBLE_BUILDS.md](docs/REPRODUCIBLE_BUILDS.md).
 
 ## Typechecking against a changed core
 
@@ -77,7 +82,7 @@ KEEP_REPO=../keep ./scripts/refresh-bindings.sh
 ./gradlew compileDebugKotlin
 ```
 
-This needs no NDK, no `cargo-ndk` and no Android targets. It writes no `jniLibs`, so the app compiles but fails at runtime with an `UnsatisfiedLinkError` — use it while iterating on a core change, and `./gradlew assembleDebug` to run anything.
+This needs no NDK, no `cargo-ndk` and no Android targets. It writes no `jniLibs`, so the app compiles but fails at runtime with an `UnsatisfiedLinkError`. Use it while iterating on a core change, and `./gradlew assembleDebug` to run anything.
 
 Run `scripts/check-toolchain-pins.sh` to verify pinned versions are consistent across build scripts and CI workflows.
 
