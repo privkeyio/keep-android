@@ -48,7 +48,7 @@ The container build is the canonical reproducibility path. Its base image is pin
 - **keep-android**: check out the tag of the release you are reproducing (e.g. `v1.5.1`). The `keep` pin lives in [`keep.version`](https://github.com/privkeyio/keep-android/blob/main/keep.version) at that tag. Read it with `tr -d '[:space:]' < keep.version`.
 - **keep** (Rust workspace): checked out at the 40-character hex SHA in `keep.version`. The Gradle task `verifyKeepVersion` aborts the build if the checkout is at another commit or has a dirty worktree, so you cannot silently reproduce against the wrong sources.
 
-> **Trust model.** The recipe pins `keep` by commit SHA, which defeats post-hoc tampering of the `keep` repo, but does not by itself attest to who authored that commit. Before trusting a reproduction, check that GitHub shows the release tag's signature as verified, and verify the release's `SHA256SUMS.asc` against the signer fingerprints in Section 5.3.
+> **Trust model.** The recipe pins `keep` by commit SHA, which defeats post-hoc tampering of the `keep` repo, but does not by itself attest to who authored that commit. Before trusting a reproduction, verify the release's `SHA256SUMS.asc` against the signer fingerprints in Section 5.3. That signature is the anchor this guide pins. Release tags are signed too, but this repo does not yet publish the keys needed to check a tag signature yourself.
 
 Clone both:
 
