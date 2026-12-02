@@ -1,0 +1,5 @@
+# Primary key fingerprints of the release signers, one per line. Their public
+# keys are in privkeyio-signing-key.asc. A new signer is added here, to that
+# file, and to the signer table in docs/REPRODUCIBLE_BUILDS.md in the same PR.
+A47D99B6DB0D715D40C59A2023AE8A8EA7E24E38
+09ADA0219D517F685D6DECDB9316FAD24096C115
