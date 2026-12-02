@@ -88,6 +88,8 @@ class BunkerRevokeRotationTest {
         val mobile = KeepMobile(storage).also { this.mobile = it }
         FrostSignTestSupport.importShareNoAuth(mobile, storage, FrostSignFixture.SHARE1_EXPORT_DATA, "bunker-rotate-setup")
         FrostSignTestSupport.initializeWithDecryptContext(mobile, storage, "bunker-rotate-connect")
+        // The core starts only a bunker its account has turned on.
+        mobile.saveBunkerConfig(mobile.getBunkerConfig().copy(enabled = true))
         return mobile
     }
 
