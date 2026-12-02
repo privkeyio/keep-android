@@ -48,7 +48,7 @@ The container build is the canonical reproducibility path. Its base image is pin
 - **keep-android**: check out the tag of the release you are reproducing (e.g. `v1.5.1`). The `keep` pin lives in [`keep.version`](https://github.com/privkeyio/keep-android/blob/main/keep.version) at that tag. Read it with `tr -d '[:space:]' < keep.version`.
 - **keep** (Rust workspace): checked out at the 40-character hex SHA in `keep.version`. The Gradle task `verifyKeepVersion` aborts the build if the checkout is at another commit or has a dirty worktree, so you cannot silently reproduce against the wrong sources.
 
-> **Trust model.** The recipe pins `keep` by commit SHA, which defeats post-hoc tampering of the `keep` repo, but does not by itself attest to who authored that commit. Before trusting a reproduction, verify the release's `SHA256SUMS.asc` against the signer fingerprints in Section 5.3. That signature is the anchor this guide pins, and it covers the published APKs, not the source. A reproduction does not authenticate the tag or the scripts it runs. Release tags are signed too, but this repo does not yet publish the keys needed to check a tag signature yourself. Both build paths run `build-rust.sh`, Gradle, and the Dockerfile from the checked-out tag before anything is verified, so build in the container or another disposable environment rather than on a machine holding keys you care about.
+> **Trust model.** The recipe pins `keep` by commit SHA, which defeats post-hoc tampering of the `keep` repo, but does not by itself attest to who authored that commit. Before trusting a reproduction, verify the release's `SHA256SUMS.asc` against the signer fingerprints in Section 5.3. That signature is the anchor this guide pins, and it covers the published APKs, not the source. A reproduction does not authenticate the tag or the scripts it runs, so check the tag's own signature first, as Section 5.4 shows. Both build paths run `build-rust.sh`, Gradle, and the Dockerfile from the checked-out tag before anything is verified, so build in the container or another disposable environment rather than on a machine holding keys you care about.
 
 Clone both:
 
@@ -57,6 +57,7 @@ Clone both:
 TAG=v1.5.1  # example, substitute the release you are verifying
 
 git clone https://github.com/privkeyio/keep-android.git
+# Check the tag's signature (Section 5.4) before checking it out.
 git -C keep-android checkout "$TAG"
 
 KEEP_SHA="$(tr -d '[:space:]' < keep-android/keep.version)"
@@ -215,7 +216,21 @@ gpg --status-fd 1 --verify SHA256SUMS.asc SHA256SUMS | grep VALIDSIG
 sha256sum -c SHA256SUMS
 ```
 
-Maintainers sign a published release with `scripts/sign-release.sh <tag>`. It re-checks the APKs against `SHA256SUMS`, appends the signature to any already on the release, and uploads the result. To add a signer, append their armored public key to `keys/privkeyio-signing-key.asc` and their fingerprint to the table above in the same PR.
+Maintainers sign a published release with `scripts/sign-release.sh <tag>`. It checks the release tag as in Section 5.4, re-checks the APKs against `SHA256SUMS`, appends the signature to any already on the release, and uploads the result. To add a signer, append their armored public key to `keys/privkeyio-signing-key.asc`, their fingerprint to `keys/release-signers.txt`, and a row to the table above, all in the same PR.
+
+### 5.4 Verify the release tag
+
+Each release tag is an annotated tag with a GPG signature from one of the release signers in Section 5.3. The release workflow refuses to build a tag that fails this check. Check it yourself before building, using the keys from a copy of `keys/privkeyio-signing-key.asc` you already trust, not from the checkout you are verifying.
+
+```bash
+gpg --import privkeyio-signing-key.asc
+git -C keep-android -c gpg.format=openpgp verify-tag --raw "$TAG" 2>&1 | grep VALIDSIG
+# The last field must match a fingerprint in the Section 5.3 table.
+```
+
+`scripts/verify-release-tag.sh <tag>` runs the same check against the keys and signer list in the repo, in a throwaway GPG home.
+
+These earlier tags carry an SSH signature instead, which this check rejects: `v0.5.0`, `v0.5.1`, `v0.5.2`, `v0.6.1`, `v0.6.3`, `v1.5.0`, and `v1.5.1`. For those releases, `SHA256SUMS.asc` (Section 5.3) is the only signature this guide can anchor to.
 
 ## 6. Sources of Nondeterminism Addressed
 
