@@ -225,7 +225,7 @@ Each release tag is an annotated tag with a GPG signature from one of the releas
 ```bash
 gpg --import privkeyio-signing-key.asc
 # The signed name must be the tag you asked for, or an old release could be passed off as a new one.
-git -C keep-android cat-file tag "$TAG" | grep -x "tag $TAG"
+[ "$(git -C keep-android cat-file tag "$TAG" | sed -n '1,/^$/s/^tag //p')" = "$TAG" ] && echo "tag name matches"
 git -C keep-android -c gpg.format=openpgp verify-tag --raw "$TAG" 2>&1 | grep -E 'GOODSIG|VALIDSIG'
 # Expect a GOODSIG line, and the last field of VALIDSIG must match a fingerprint in the Section 5.3 table.
 ```

@@ -17,12 +17,13 @@ SIGNERS="$ROOT/keys/release-signers.txt"
   || { echo "error: $TAG is not an annotated tag" >&2; exit 1; }
 # The signature covers the name inside the tag object, not the ref, so a signed
 # old tag pushed under a new name must not pass as that release.
-NAME="$(git -C "$ROOT" cat-file tag "$REF" | sed -n '/^$/q; s/^tag //p')"
+OBJECT="$(git -C "$ROOT" cat-file tag "$REF")"
+NAME="$(printf '%s\n' "$OBJECT" | sed -n '1,/^$/s/^tag //p')"
 [ "$NAME" = "$TAG" ] \
   || { echo "error: $REF holds the signed tag '$NAME'" >&2; exit 1; }
 # git picks the verifier from the signature, so an SSH or X.509 one would not
 # reach gpg at all.
-git -C "$ROOT" cat-file tag "$REF" | grep -qx -- '-----BEGIN PGP SIGNATURE-----' \
+printf '%s\n' "$OBJECT" | grep -Fx -- '-----BEGIN PGP SIGNATURE-----' >/dev/null \
   || { echo "error: $TAG has no OpenPGP signature" >&2; exit 1; }
 
 # Verify against a keyring holding only the published keys, so a signature
