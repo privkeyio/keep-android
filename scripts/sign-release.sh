@@ -38,9 +38,7 @@ RELEASE_SIGNERS_FILE="$PINNED" "$ROOT/scripts/verify-release-tag.sh" "$TAG" "ref
 COMMIT="$(git -C "$ROOT" rev-parse "refs/verify/$TAG^{commit}")"
 
 WORK="$(mktemp -d)"
-# On failure keep $WORK: after `upload --clobber` deletes the old asset, the
-# local SHA256SUMS.asc may be the only copy of the existing signatures.
-trap 'echo "error: files kept in $WORK; re-upload SHA256SUMS.asc from there" >&2' ERR
+trap 'rm -rf "$WORK"' EXIT
 cd "$WORK"
 
 gh release download "$TAG" -R "$REPO" -p 'SHA256SUMS' -p '*.apk'
@@ -52,7 +50,7 @@ else
   echo "no existing SHA256SUMS.asc; this will be the first signature"
 fi
 
-sha256sum -c SHA256SUMS
+sha256sum --strict -c SHA256SUMS
 
 # Rebuild the verified commit, not the working tree, and require every APK the
 # checksums cover to match it apart from its signature.
@@ -62,18 +60,7 @@ git -C src checkout -q --detach "$COMMIT"
 DOCKER_BUILDKIT=1 docker build \
   --build-arg KEEP_SHA="$(tr -d '[:space:]' < src/keep.version)" \
   --output type=local,dest=out -f src/Dockerfile.reproducible src
-COMPARED=0
-for apk in $(awk '{sub(/^\*/, "", $2); print $2}' SHA256SUMS); do
-  abi="${apk#keep-android-$TAG-}"; abi="${abi%.apk}"
-  [[ "$abi" =~ ^[A-Za-z0-9_-]+$ ]] && [ "$apk" = "keep-android-$TAG-$abi.apk" ] \
-    && [ -f "out/app-$abi-release.apk" ] \
-    || { echo "error: no rebuilt APK for $apk" >&2; exit 1; }
-  apksigcopier compare "$apk" "out/app-$abi-release.apk" \
-    || { echo "error: $apk does not match the rebuild of $TAG ($COMMIT)" >&2; exit 1; }
-  echo "$apk matches the rebuild of $TAG"
-  COMPARED=$((COMPARED + 1))
-done
-[ "$COMPARED" -gt 0 ] || { echo "error: SHA256SUMS lists no APKs" >&2; exit 1; }
+"$ROOT/scripts/compare-release-apks.sh" "$TAG" SHA256SUMS out
 
 gpg --armor --detach-sign ${KEY:+-u "$KEY"} -o new.asc SHA256SUMS
 if [ -f SHA256SUMS.asc ]; then
@@ -88,15 +75,25 @@ export GNUPGHOME="$WORK/gnupg"
 mkdir -m 700 "$GNUPGHOME"
 gpg -q --import "$KEYRING_SRC"
 STATUS="$(gpg --status-fd 1 --verify combined.asc SHA256SUMS 2>/dev/null || true)"
-if printf '%s\n' "$STATUS" | grep -qE '^\[GNUPG:\] (BADSIG|ERRSIG)'; then
+if printf '%s\n' "$STATUS" | grep -qE '^\[GNUPG:\] (BADSIG|ERRSIG|EXPSIG|EXPKEYSIG|REVKEYSIG) '; then
   printf '%s\n' "$STATUS" >&2
   echo "error: a signature did not verify against keys/privkeyio-signing-key.asc" >&2
   exit 1
 fi
-printf '%s\n' "$STATUS" | grep '^\[GNUPG:\] VALIDSIG' | awk '{print "signed by " $NF}'
+# Every signature on the release, earlier ones included, must come from a
+# pinned signer.
+for fpr in $(printf '%s\n' "$STATUS" | awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" { print $NF }'); do
+  grep -v '^#' "$PINNED" | tr -d ' \t\r' | grep -qx "$fpr" \
+    || { echo "error: SHA256SUMS.asc has a signature from $fpr, which is not in $PINNED" >&2; exit 1; }
+  echo "signed by $fpr"
+done
 
 mv combined.asc SHA256SUMS.asc
 cp "$KEYRING_SRC" privkeyio-signing-key.asc
+# From here keep $WORK on failure: after `upload --clobber` deletes the old
+# asset, the local SHA256SUMS.asc may be the only copy of the existing signatures.
+trap - EXIT
+trap 'echo "error: files kept in $WORK; re-upload SHA256SUMS.asc from there" >&2' ERR
 gh release upload "$TAG" -R "$REPO" --clobber SHA256SUMS.asc privkeyio-signing-key.asc
 echo "uploaded SHA256SUMS.asc and privkeyio-signing-key.asc to $TAG"
 cd / && rm -rf "$WORK"
