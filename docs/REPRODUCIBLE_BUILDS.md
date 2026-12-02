@@ -216,7 +216,7 @@ gpg --status-fd 1 --verify SHA256SUMS.asc SHA256SUMS | grep VALIDSIG
 sha256sum -c SHA256SUMS
 ```
 
-Maintainers sign a published release with `scripts/sign-release.sh <tag>`. It checks the release tag as in Section 5.4, re-checks the APKs against `SHA256SUMS`, appends the signature to any already on the release, and uploads the result. To add a signer, append their armored public key to `keys/privkeyio-signing-key.asc`, their fingerprint to `keys/release-signers.txt`, and a row to the table above, all in the same PR.
+Maintainers sign a published release with `scripts/sign-release.sh <tag>`. It checks the release tag as in Section 5.4 against the signer fingerprints in `~/.config/keep-android/release-signers.txt`, a list each maintainer keeps outside the repo so that no change to the repo or the tag can widen it. It then re-checks the APKs against `SHA256SUMS`, rebuilds the tagged commit with the container build in Section 4, and refuses to sign unless every APK in `SHA256SUMS` matches the rebuild under `apksigcopier compare`. Only then does it append the signature to any already on the release and upload the result, so a signature means the signer reproduced the APKs from the signed tag. It needs Docker with BuildKit, plus `apksigcopier` and `apksigner` on `PATH` as in Section 5.2. To add a signer, append their armored public key to `keys/privkeyio-signing-key.asc`, their fingerprint to `keys/release-signers.txt`, and a row to the table above, all in the same PR, and each maintainer adds the fingerprint to their own pinned list.
 
 ### 5.4 Verify the release tag
 
