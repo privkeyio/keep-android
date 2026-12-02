@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Checks that a release tag is an annotated tag carrying a good GPG signature
+# from a release signer: a key in keys/privkeyio-signing-key.asc whose primary
+# fingerprint is listed in keys/release-signers.txt. The tag must already
+# exist locally.
+#
+# Usage: scripts/verify-release-tag.sh <tag>
+set -euo pipefail
+
+TAG="${1:?usage: $0 <tag>}"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+KEYRING_SRC="$ROOT/keys/privkeyio-signing-key.asc"
+SIGNERS="$ROOT/keys/release-signers.txt"
+
+[ "$(git -C "$ROOT" cat-file -t "refs/tags/$TAG" 2>/dev/null)" = tag ] \
+  || { echo "error: $TAG is not an annotated tag" >&2; exit 1; }
+
+# Verify against a keyring holding only the published keys, so a signature
+# from any other key in the caller's own keyring cannot pass.
+GNUPGHOME="$(mktemp -d)"
+export GNUPGHOME
+trap 'rm -rf "$GNUPGHOME"' EXIT
+gpg --batch --quiet --import "$KEYRING_SRC"
+
+STATUS="$(git -C "$ROOT" -c gpg.format=openpgp verify-tag --raw "refs/tags/$TAG" 2>&1 || true)"
+FPR="$(printf '%s\n' "$STATUS" | awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" { print $NF; exit }')"
+if [ -z "$FPR" ] || printf '%s\n' "$STATUS" | grep -qE '^\[GNUPG:\] (BADSIG|ERRSIG|EXPKEYSIG|REVKEYSIG)'; then
+  printf '%s\n' "$STATUS" >&2
+  echo "error: $TAG has no good GPG signature from a key in keys/privkeyio-signing-key.asc" >&2
+  exit 1
+fi
+if ! grep -v '^#' "$SIGNERS" | tr -d ' \t\r' | grep -qx "$FPR"; then
+  echo "error: $TAG is signed by $FPR, which is not in keys/release-signers.txt" >&2
+  exit 1
+fi
+echo "$TAG is signed by release signer $FPR"

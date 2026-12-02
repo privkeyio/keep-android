@@ -27,6 +27,17 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Catches a release tagged without a release signer's GPG signature before
+      # the build. The key list comes from the tagged commit, so this guards
+      # against mistakes; scripts/sign-release.sh repeats the check from the
+      # signer's own checkout before the release is signed.
+      - name: Verify the release tag is signed by a release signer
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          git fetch --no-tags --force origin "+refs/tags/${TAG}:refs/tags/${TAG}"
+          ./scripts/verify-release-tag.sh "$TAG"
+
       # Fail before the expensive container build. F-Droid reads Fastlane
       # metadata from the source tree at the tagged commit, so a release tagged
       # without its per-ABI changelogs ships with no changelog, permanently.
