@@ -37,6 +37,9 @@ jobs:
         run: |
           git fetch --no-tags --force origin "+refs/tags/${TAG}:refs/tags/${TAG}"
           ./scripts/verify-release-tag.sh "$TAG"
+          # The build uses the commit this run was triggered for, so the tag checked
+          # above must still point at it.
+          test "$(git rev-parse "refs/tags/${TAG}^{commit}")" = "$GITHUB_SHA"
 
       # Fail before the expensive container build. F-Droid reads Fastlane
       # metadata from the source tree at the tagged commit, so a release tagged

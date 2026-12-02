@@ -14,6 +14,11 @@ SIGNERS="$ROOT/keys/release-signers.txt"
 
 [ "$(git -C "$ROOT" cat-file -t "refs/tags/$TAG" 2>/dev/null)" = tag ] \
   || { echo "error: $TAG is not an annotated tag" >&2; exit 1; }
+# The signature covers the name inside the tag object, not the ref, so a signed
+# old tag pushed under a new name must not pass as that release.
+NAME="$(git -C "$ROOT" cat-file tag "refs/tags/$TAG" | sed -n '/^$/q; s/^tag //p')"
+[ "$NAME" = "$TAG" ] \
+  || { echo "error: refs/tags/$TAG holds the signed tag '$NAME'" >&2; exit 1; }
 
 # Verify against a keyring holding only the published keys, so a signature
 # from any other key in the caller's own keyring cannot pass.
@@ -24,7 +29,8 @@ gpg --batch --quiet --import "$KEYRING_SRC"
 
 STATUS="$(git -C "$ROOT" -c gpg.format=openpgp verify-tag --raw "refs/tags/$TAG" 2>&1 || true)"
 FPR="$(printf '%s\n' "$STATUS" | awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" { print $NF; exit }')"
-if [ -z "$FPR" ] || printf '%s\n' "$STATUS" | grep -qE '^\[GNUPG:\] (BADSIG|ERRSIG|EXPKEYSIG|REVKEYSIG)'; then
+if [ -z "$FPR" ] || ! printf '%s\n' "$STATUS" | grep -q '^\[GNUPG:\] GOODSIG ' \
+  || printf '%s\n' "$STATUS" | grep -qE '^\[GNUPG:\] (BADSIG|ERRSIG|EXPSIG|EXPKEYSIG|REVKEYSIG) '; then
   printf '%s\n' "$STATUS" >&2
   echo "error: $TAG has no good GPG signature from a key in keys/privkeyio-signing-key.asc" >&2
   exit 1
