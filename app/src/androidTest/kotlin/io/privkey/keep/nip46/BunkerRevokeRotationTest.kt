@@ -13,6 +13,7 @@ import io.privkey.keep.uniffi.BunkerLogEvent
 import io.privkey.keep.uniffi.BunkerRememberDuration
 import io.privkey.keep.uniffi.ConnectAuthorization
 import io.privkey.keep.uniffi.KeepMobile
+import io.privkey.keep.uniffi.KeepMobileException
 import io.privkey.keep.uniffi.ParsedBunkerUrl
 import io.privkey.keep.uniffi.parseBunkerUrl
 import kotlinx.coroutines.runBlocking
@@ -56,7 +57,7 @@ class BunkerRevokeRotationTest {
         assertEquals(before.secret, restarted.secret)
         assertEquals(before.pubkey, restarted.pubkey)
 
-        BunkerService.rotateBunkerCredentials(mobile)
+        BunkerService.rotateBunkerCredentials(mobile, mobile.getBunkerConfig().account)
         assertNull("the rotation must not have needed the service", BunkerService.current())
 
         val after = startedBunkerUrl(mobile)
@@ -71,7 +72,7 @@ class BunkerRevokeRotationTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
 
         val before = startedBunkerUrl(mobile)
-        BunkerService.revokeClients(context, mobile, listOf("cd".repeat(32)))
+        BunkerService.revokeClients(context, mobile, mobile.getBunkerConfig().account, listOf("cd".repeat(32)))
         assertNull("the revoke must not have needed the service", BunkerService.current())
 
         val after = startedBunkerUrl(mobile)
@@ -80,42 +81,17 @@ class BunkerRevokeRotationTest {
         assertEquals("other clients keep the bunker key", before.pubkey, after.pubkey)
     }
 
+    // BunkerService tells a turned-off bunker from other start failures by this message, so it
+    // must match what the core sends until the core has a typed error for it.
     @Test(timeout = 180_000L)
-    fun aClientRevokedBeforeThisVersionGetsTheUrlRotatedOnce() {
+    fun aTurnedOffBunkerIsRefusedWithTheMessageTheServiceMatches() {
         val mobile = setUpMobile()
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val markers = context.getSharedPreferences(BunkerService.BUNKER_MARKERS_PREFS, Context.MODE_PRIVATE)
-        val probe = "ab".repeat(32)
-        val saved = Nip46ClientStore.getDenylist(context)
-        try {
-            markers.edit().remove(BunkerService.KEY_ROTATED_FOR_EARLIER_REVOKES).commit()
-            Nip46ClientStore.setDenylistForTest(context, saved + probe)
-
-            val before = startedBunkerUrl(mobile)
-            assertTrue(BunkerService.rotateOnceForEarlierRevokes(context, mobile))
-            assertTrue("the legacy denylist goes once it has been acted on", Nip46ClientStore.getDenylist(context).isEmpty())
-            val after = startedBunkerUrl(mobile)
-            assertNotEquals(before.secret, after.secret)
-            assertNotEquals(before.pubkey, after.pubkey)
-
-            assertFalse("the rotation happens once", BunkerService.rotateOnceForEarlierRevokes(context, mobile))
-            assertEquals(after.secret, startedBunkerUrl(mobile).secret)
-        } finally {
-            Nip46ClientStore.setDenylistForTest(context, saved)
+        mobile.saveBunkerConfig(mobile.getBunkerConfig().copy(enabled = false))
+        val refused = BunkerHandler(mobile).use { handler ->
+            runCatching { handler.startBunker(listOf(FrostSignFixture.RELAY), RejectAll) }.exceptionOrNull()
         }
-    }
-
-    @Test(timeout = 180_000L)
-    fun withNothingRevokedTheUrlIsLeftAlone() {
-        val mobile = setUpMobile()
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        assumeTrue("the device denylist must be empty", Nip46ClientStore.getDenylist(context).isEmpty())
-        context.getSharedPreferences(BunkerService.BUNKER_MARKERS_PREFS, Context.MODE_PRIVATE)
-            .edit().remove(BunkerService.KEY_ROTATED_FOR_EARLIER_REVOKES).commit()
-
-        val before = startedBunkerUrl(mobile)
-        assertFalse(BunkerService.rotateOnceForEarlierRevokes(context, mobile))
-        assertEquals(before.secret, startedBunkerUrl(mobile).secret)
+        assertTrue("got $refused", refused is KeepMobileException.InitializationFailed)
+        assertEquals(BunkerService.TURNED_OFF, (refused as KeepMobileException.InitializationFailed).msg)
     }
 
     private fun setUpMobile(): KeepMobile {
@@ -126,6 +102,8 @@ class BunkerRevokeRotationTest {
         val mobile = KeepMobile(storage).also { this.mobile = it }
         FrostSignTestSupport.importShareNoAuth(mobile, storage, FrostSignFixture.SHARE1_EXPORT_DATA, "bunker-rotate-setup")
         FrostSignTestSupport.initializeWithDecryptContext(mobile, storage, "bunker-rotate-connect")
+        // The core starts only a bunker its account has turned on.
+        mobile.saveBunkerConfig(mobile.getBunkerConfig().copy(enabled = true))
         return mobile
     }
 

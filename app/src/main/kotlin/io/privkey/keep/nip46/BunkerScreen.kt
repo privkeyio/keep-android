@@ -33,8 +33,11 @@ import io.privkey.keep.RELAY_URL_REGEX
 import io.privkey.keep.copySensitiveText
 import io.privkey.keep.isInternalHost
 import io.privkey.keep.setSecureScreen
+import io.privkey.keep.approver.OwnerConfirmation
+import io.privkey.keep.uniffi.BunkerHandler
 import io.privkey.keep.uniffi.BunkerStatus
 import io.privkey.keep.uniffi.KeepMobile
+import io.privkey.keep.uniffi.KeepMobileException
 import io.privkey.keep.uniffi.RelayConfigInfo
 import io.privkey.keep.uniffi.truncateStr
 
@@ -112,13 +115,20 @@ fun BunkerScreen(
     keepMobile: KeepMobile,
     bunkerUrl: String?,
     bunkerStatus: BunkerStatus,
-    onToggleBunker: (Boolean) -> Unit,
-    onDismiss: () -> Unit
+    onToggleBunker: (account: String?, enabled: Boolean) -> Unit,
+    onDismiss: () -> Unit,
+    activeAccountKey: String? = null,
+    confirmDiscardOwner: OwnerConfirmation = { false },
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var relays by remember { mutableStateOf<List<String>>(emptyList()) }
     var authorizedClients by remember { mutableStateOf<Set<String>>(emptySet()) }
+    // The account the shown config belongs to: every change below is refused once another is active.
+    var bunkerAccount by remember { mutableStateOf<String?>(null) }
+    // The bunker settings from before per-account state will not load, which holds the bunker back.
+    var legacyUnreadable by remember { mutableStateOf(false) }
+    var confirmDiscard by remember { mutableStateOf(false) }
     var showAddDialog by remember { mutableStateOf(false) }
     var showRevokeAllDialog by remember { mutableStateOf(false) }
     var pendingRevoke by remember { mutableStateOf<String?>(null) }
@@ -136,15 +146,29 @@ fun BunkerScreen(
     val toastRevokeAllFailed = stringResource(R.string.connections_bunker_toast_revoke_all_failed)
     val toastUrlRotated = stringResource(R.string.connections_bunker_toast_url_rotated)
     val toastRotateUrlFailed = stringResource(R.string.connections_bunker_toast_rotate_url_failed)
+    val toastDiscardFailed = stringResource(R.string.connections_bunker_legacy_discard_failed)
+    val discardAuthTitle = stringResource(R.string.connections_bunker_legacy_discard_auth)
 
     // On every resume, not once: a client connected from a scanned code or a link is listed
     // when the approval screen closes.
+    suspend fun loadBunkerConfig() {
+        withContext(Dispatchers.IO) { runCatching { keepMobile.getBunkerConfig() } }
+            .onSuccess { config ->
+                authorizedClients = config.authorizedClients.toSet()
+                bunkerAccount = config.account
+                legacyUnreadable = false
+                confirmDiscard = false
+            }
+            .onFailure { e ->
+                if (e is CancellationException) throw e
+                if (e is KeepMobileException.BunkerLegacyRecordUnreadable) legacyUnreadable = true
+            }
+    }
+
     LifecycleResumeEffect(keepMobile) {
         val load = scope.launch {
+            loadBunkerConfig()
             withContext(Dispatchers.IO) {
-                runCatching { keepMobile.getBunkerConfig() }.onSuccess { config ->
-                    withContext(Dispatchers.Main) { authorizedClients = config.authorizedClients.toSet() }
-                }
                 runCatching { keepMobile.getRelayConfig(null) }.onSuccess { config ->
                     withContext(Dispatchers.Main) { relays = config.bunkerRelays }
                 }
@@ -155,10 +179,7 @@ fun BunkerScreen(
     // And whenever an accept or a revoke ends while this screen is shown, as one left running
     // by an approval screen the user backed out of.
     LaunchedEffect(keepMobile) {
-        BunkerService.clientListVersion.drop(1).collectLatest {
-            withContext(Dispatchers.IO) { runCatching { keepMobile.getBunkerConfig() } }
-                .onSuccess { config -> authorizedClients = config.authorizedClients.toSet() }
-        }
+        BunkerService.clientListVersion.drop(1).collectLatest { loadBunkerConfig() }
     }
 
     DisposableEffect(Unit) {
@@ -219,6 +240,14 @@ fun BunkerScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
 
+        if (legacyUnreadable) {
+            LegacyRecordUnreadableCard(
+                onRetry = { scope.launch { loadBunkerConfig() } },
+                onDiscard = { confirmDiscard = true },
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+
         if (bunkerUrl != null && bunkerStatus == BunkerStatus.RUNNING) {
             QrCodeDisplay(
                 data = bunkerUrl,
@@ -271,13 +300,14 @@ fun BunkerScreen(
                     Toast.makeText(context, toastAddRelayFirst, Toast.LENGTH_SHORT).show()
                     return@BunkerToggleCard
                 }
+                val account = bunkerAccount
                 scope.launch {
                     runCatching {
                         withContext(Dispatchers.IO) {
-                            BunkerConfigStore.update(keepMobile) { it.copy(enabled = enabled) }
+                            BunkerConfigStore.update(keepMobile, account) { it.copy(enabled = enabled) }
                         }
                     }.onSuccess {
-                        onToggleBunker(enabled)
+                        onToggleBunker(account, enabled)
                     }.onFailure {
                         Toast.makeText(context, toastSaveBunkerFailed, Toast.LENGTH_SHORT).show()
                     }
@@ -323,10 +353,11 @@ fun BunkerScreen(
         RevokeClientDialog(
             onConfirm = {
                 pendingRevoke = null
+                val account = bunkerAccount
                 scope.launch {
                     runCatching {
                         withContext(NonCancellable + Dispatchers.IO) {
-                            BunkerService.revokeClients(context, keepMobile, listOf(pubkey))
+                            BunkerService.revokeClients(context, keepMobile, account, listOf(pubkey))
                         }
                     }.onSuccess { saved ->
                         authorizedClients = saved.authorizedClients.toSet()
@@ -347,10 +378,11 @@ fun BunkerScreen(
     if (showRevokeAllDialog) {
         RevokeAllClientsDialog(
             onConfirm = {
+                val account = bunkerAccount
                 scope.launch {
                     runCatching {
                         withContext(NonCancellable + Dispatchers.IO) {
-                            BunkerService.revokeClients(context, keepMobile, null)
+                            BunkerService.revokeClients(context, keepMobile, account, null)
                         }
                     }.onSuccess { saved ->
                         authorizedClients = saved.authorizedClients.toSet()
@@ -368,14 +400,49 @@ fun BunkerScreen(
         )
     }
 
+    // Gated on the fault too, so the dialog closes if a retry finds the settings readable.
+    if (confirmDiscard && legacyUnreadable) {
+        AlertDialog(
+            onDismissRequest = { confirmDiscard = false },
+            title = { Text(stringResource(R.string.connections_bunker_legacy_discard_title)) },
+            text = { Text(stringResource(R.string.connections_bunker_legacy_discard_message)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDiscard = false
+                    val account = activeAccountKey
+                    scope.launch {
+                        if (account == null) {
+                            Toast.makeText(context, toastDiscardFailed, Toast.LENGTH_LONG).show()
+                            return@launch
+                        }
+                        if (!confirmDiscardOwner(discardAuthTitle)) return@launch
+                        val discarded = runCatching {
+                            withContext(NonCancellable + Dispatchers.IO) {
+                                BunkerHandler(keepMobile).use { it.discardUnreadableBunkerRecord(account) }
+                            }
+                        }.onFailure { if (it is CancellationException) throw it }
+                        loadBunkerConfig()
+                        if (discarded.isFailure && legacyUnreadable) {
+                            Toast.makeText(context, toastDiscardFailed, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }) { Text(stringResource(R.string.connections_bunker_legacy_discard_confirm)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDiscard = false }) { Text(stringResource(R.string.common_cancel)) }
+            }
+        )
+    }
+
     if (showRotateUrlDialog) {
         RotateBunkerUrlDialog(
             onConfirm = {
                 showRotateUrlDialog = false
+                val account = bunkerAccount
                 scope.launch {
                     runCatching {
                         withContext(NonCancellable + Dispatchers.IO) {
-                            BunkerService.rotateBunkerCredentials(keepMobile)
+                            BunkerService.rotateBunkerCredentials(keepMobile, account)
                         }
                     }.onSuccess {
                         Toast.makeText(context, toastUrlRotated, Toast.LENGTH_SHORT).show()
@@ -777,6 +844,27 @@ private fun AuthorizedClientsCard(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LegacyRecordUnreadableCard(onRetry: () -> Unit, onDiscard: () -> Unit) {
+    KeepCard {
+        Column {
+            Text(
+                stringResource(R.string.connections_bunker_legacy_unreadable),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedButton(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.connections_bunker_legacy_retry))
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Button(onClick = onDiscard, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.connections_bunker_legacy_discard_button))
             }
         }
     }

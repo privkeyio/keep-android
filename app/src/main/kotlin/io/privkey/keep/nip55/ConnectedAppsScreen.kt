@@ -19,7 +19,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.privkey.keep.BuildConfig
 import io.privkey.keep.R
-import io.privkey.keep.nip46.Nip46ClientStore
+import io.privkey.keep.KeepMobileApp
+import io.privkey.keep.nip46.BunkerService
+import io.privkey.keep.nip46.nostrconnectClientName
 import io.privkey.keep.ui.components.AppAvatar
 import io.privkey.keep.ui.components.KeepCard
 import io.privkey.keep.ui.components.KeepEmptyState
@@ -42,6 +44,7 @@ fun ConnectedAppsScreen(
 ) {
     val context = LocalContext.current
     var connectedApps by remember { mutableStateOf<List<ConnectedAppInfo>>(emptyList()) }
+    val nip46Names = remember { mutableMapOf<String, String>() }
     var isLoading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf<String?>(null) }
     val errLoad = stringResource(R.string.connections_app_load_error_state)
@@ -50,18 +53,21 @@ fun ConnectedAppsScreen(
         try {
             val nip55Apps = withContext(Dispatchers.IO) { permissionStore.getConnectedApps() }
             val nip46Clients = withContext(Dispatchers.IO) {
-                val clients = Nip46ClientStore.getClients(context).values
+                val mobile = (context.applicationContext as? KeepMobileApp)?.getKeepMobile()
+                // A bunker list that will not load hides only the bunker apps, not the others.
+                val clients = mobile?.let { runCatching { BunkerService.listedClients(it).second }.getOrNull() }.orEmpty()
                 val auditLog = if (clients.isNotEmpty()) permissionStore.getAuditLog(100) else emptyList()
                 clients.map { client ->
-                    val callerPackage = "nip46:${client.pubkey}"
+                    val callerPackage = "nip46:${client.pubkey.lowercase()}"
                     val permCount = permissionStore.getPermissionsForCaller(callerPackage).size
                     val lastUsed = auditLog
                         .filter { it.callerPackage == callerPackage }
                         .maxOfOrNull { it.timestamp }
+                    nip46Names[callerPackage] = nostrconnectClientName(client.name, client.pubkey)
                     ConnectedAppInfo(
                         packageName = callerPackage,
                         permissionCount = permCount,
-                        lastUsedTime = lastUsed ?: client.connectedAt,
+                        lastUsedTime = lastUsed ?: (client.lastUsedAt ?: client.connectedAt)?.toLong()?.times(1000),
                         expiresAt = null
                     )
                 }
@@ -114,7 +120,7 @@ fun ConnectedAppsScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(connectedApps, key = { it.packageName }) { app ->
-                    ConnectedAppItem(app = app, onClick = { onAppClick(app.packageName) })
+                    ConnectedAppItem(app = app, nip46Name = nip46Names[app.packageName], onClick = { onAppClick(app.packageName) })
                 }
             }
         }
@@ -124,6 +130,7 @@ fun ConnectedAppsScreen(
 @Composable
 private fun ConnectedAppItem(
     app: ConnectedAppInfo,
+    nip46Name: String?,
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
@@ -135,9 +142,7 @@ private fun ConnectedAppItem(
 
     LaunchedEffect(app.packageName) {
         if (isNip46Client) {
-            val pubkey = app.packageName.removePrefix("nip46:")
-            val clientInfo = Nip46ClientStore.getClient(context, pubkey)
-            appLabel = clientInfo?.name ?: nip46RowLabel
+            appLabel = nip46Name ?: nip46RowLabel
             appIcon = null
             isVerified = true
         } else {

@@ -314,8 +314,8 @@ class MainActivity : FragmentActivity() {
                             onForegroundServiceChanged = { enabled ->
                                 app.updateForegroundService(enabled)
                             },
-                            onBunkerServiceChanged = { enabled ->
-                                app.updateBunkerService(enabled)
+                            onBunkerServiceChanged = { account, enabled ->
+                                app.updateBunkerService(account, enabled)
                             },
                             onReconnectRelays = { app.reconnectRelays() },
                             onSaveProxyConfig = app::saveProxyConfig,
@@ -328,7 +328,7 @@ class MainActivity : FragmentActivity() {
                                 app.removeCertificatePin(hostname, spkiHash)
                             },
                             onDismissPinMismatch = app::dismissPinMismatch,
-                            onAccountSwitched = { stop -> app.onAccountSwitched(stop) },
+                            onAccountSwitched = { app.onAccountSwitched() },
                             approverController = app::getApproverController,
                             approverUnreadable = app::isApproverUnreadable,
                             resetApprover = app::resetUnreadableApprover,
@@ -347,6 +347,12 @@ class MainActivity : FragmentActivity() {
                                 biometricHelper?.authenticateStrongOrDeviceCredential(
                                     title,
                                     getString(R.string.connections_relays_reset_auth_subtitle)
+                                ) != null
+                            },
+                            confirmBunkerDiscardOwner = { title ->
+                                biometricHelper?.authenticateStrongOrDeviceCredential(
+                                    title,
+                                    getString(R.string.connections_bunker_legacy_discard_auth_subtitle)
                                 ) != null
                             },
                             confirmOwnerFresh = { title ->
@@ -467,7 +473,7 @@ fun MainScreen(
     onBiometricAuth: (suspend (title: String, subtitle: String, forcePrompt: Boolean) -> Boolean)? = null,
     onAutoStartChanged: (Boolean) -> Unit = {},
     onForegroundServiceChanged: (Boolean) -> Unit = {},
-    onBunkerServiceChanged: (Boolean) -> Unit = {},
+    onBunkerServiceChanged: (account: String?, enabled: Boolean) -> Unit = { _, _ -> },
     onReconnectRelays: () -> Unit = {},
     onSaveProxyConfig: (ProxyConfigInfo) -> Unit,
     onReplaceCertificatePins: (String, String) -> Boolean = { _, _ -> false },
@@ -477,7 +483,7 @@ fun MainScreen(
     onStageCertificatePin: (String, String) -> Boolean = { _, _ -> false },
     onRemoveCertificatePin: (String, String) -> CertPinRemoval? = { _, _ -> null },
     onDismissPinMismatch: () -> Unit = {},
-    onAccountSwitched: suspend (Boolean) -> Boolean = { false },
+    onAccountSwitched: suspend () -> Unit = {},
     approverController: () -> ApproverController? = { null },
     approverUnreadable: () -> Boolean = { false },
     resetApprover: () -> ApproverReset<ApproverController> = { ApproverReset.NotReset },
@@ -486,6 +492,7 @@ fun MainScreen(
     authenticateApprover: ApproverAuthenticator = { _, _, _ -> null },
     confirmApproverOwner: OwnerConfirmation = { false },
     confirmRelayResetOwner: OwnerConfirmation = { false },
+    confirmBunkerDiscardOwner: OwnerConfirmation = { false },
     confirmOwnerFresh: OwnerConfirmation = { false },
     confirmShareRemovalOwner: OwnerConfirmation = { false }
 ) {
@@ -1366,7 +1373,9 @@ fun MainScreen(
             bunkerUrl = bunkerUrl,
             bunkerStatus = bunkerStatus,
             onToggleBunker = onBunkerServiceChanged,
-            onDismiss = { showBunkerScreen = false }
+            onDismiss = { showBunkerScreen = false },
+            activeAccountKey = activeAccountKey,
+            confirmDiscardOwner = confirmBunkerDiscardOwner
         )
         return
     }

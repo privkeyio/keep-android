@@ -10,19 +10,22 @@ object BunkerConfigStore {
     private val mutex = Mutex()
     private const val ATTEMPTS = 3
 
-    suspend fun update(mobile: KeepMobile, transform: (BunkerConfigInfo) -> BunkerConfigInfo): BunkerConfigInfo =
-        mutex.withLock { updateHeld(mobile, transform) }
+    suspend fun update(mobile: KeepMobile, account: String?, transform: (BunkerConfigInfo) -> BunkerConfigInfo): BunkerConfigInfo =
+        mutex.withLock { updateHeld(mobile, account, transform) }
 
     /**
-     * [update] for a caller already inside [withLock]. A save that keeps the revision it read
-     * is refused once the core changed the client list since, as a nostrconnect accept does
-     * outside this lock, so the transform runs again on a fresh read. A save without one, as
-     * the account-switch reset, replaces the list as given.
+     * [update] for a caller already inside [withLock]. Changes only the config of [account], the
+     * account the caller read it for: once another account is active it throws
+     * [KeepMobileException.BunkerConfigChanged] rather than apply the change there. A save the
+     * core refuses because the client list changed since the read, as a nostrconnect accept
+     * does outside this lock, runs the transform again on a fresh read.
      */
-    fun updateHeld(mobile: KeepMobile, transform: (BunkerConfigInfo) -> BunkerConfigInfo): BunkerConfigInfo {
+    fun updateHeld(mobile: KeepMobile, account: String?, transform: (BunkerConfigInfo) -> BunkerConfigInfo): BunkerConfigInfo {
         var attempt = 0
         while (true) {
-            val updated = transform(mobile.getBunkerConfig())
+            val current = mobile.getBunkerConfig()
+            if (account == null || !current.account.equals(account, ignoreCase = true)) throw KeepMobileException.BunkerConfigChanged()
+            val updated = transform(current)
             try {
                 mobile.saveBunkerConfig(updated)
                 return updated

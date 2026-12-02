@@ -3,6 +3,7 @@ package io.privkey.keep.nip46
 import android.content.Context
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.privkey.keep.nip55.FrostSignTestSupport.withCipher
 import io.privkey.keep.storage.AndroidKeystoreStorage
 import io.privkey.keep.uniffi.BunkerConfigInfo
 import io.privkey.keep.uniffi.KeepMobile
@@ -14,12 +15,13 @@ import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 import java.security.KeyStore
 
 /**
  * The core can list a client outside the app's config lock, as a nostrconnect accept does,
- * so a save built on an older read must not drop it. The reset on an account switch still
- * drops every client.
+ * so a save built on an older read must not drop it. A change is made only for the account
+ * it was read for.
  */
 @RunWith(AndroidJUnit4::class)
 class BunkerConfigRevisionTest {
@@ -32,14 +34,17 @@ class BunkerConfigRevisionTest {
     fun setup() {
         storage = AndroidKeystoreStorage(context, requireUserAuth = false, keystoreAlias = ALIAS, prefsSuffix = SUFFIX)
         mobile = KeepMobile(storage)
+        withCipher(storage, "bunker-revision-test", storage.getCipherForEncryption()) { mobile.importNsec(TEST_NSEC.toByteArray(), "bunker-revision-test") }
         mobile.saveBunkerConfig(BunkerConfigInfo(false, listOf(FIRST)))
     }
 
     @After
     fun teardown() {
         mobile.destroy()
-        context.deleteSharedPreferences(storage.sharePrefsNameFor(CONFIG_KEY))
-        context.deleteSharedPreferences(MULTI_PREFS)
+        // Every file this storage wrote, the account and its per-account bunker record included.
+        File(context.dataDir, "shared_prefs").listFiles().orEmpty()
+            .filter { it.name.endsWith("$SUFFIX.xml") }
+            .forEach { context.deleteSharedPreferences(it.name.removeSuffix(".xml")) }
         val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         keyStore.aliases().toList().filter { it.startsWith(ALIAS) }.forEach { keyStore.deleteEntry(it) }
     }
@@ -57,7 +62,7 @@ class BunkerConfigRevisionTest {
     @Test
     fun aToggleRacingAListingKeepsTheNewClient() = runBlocking {
         var runs = 0
-        val saved = BunkerConfigStore.update(mobile) { current ->
+        val saved = BunkerConfigStore.update(mobile, mobile.getBunkerConfig().account) { current ->
             if (runs++ == 0) mobile.saveBunkerConfig(BunkerConfigInfo(false, listOf(FIRST, LISTED_SINCE)))
             current.copy(enabled = true)
         }
@@ -73,7 +78,7 @@ class BunkerConfigRevisionTest {
         var runs = 0
         assertThrows(KeepMobileException.BunkerConfigChanged::class.java) {
             runBlocking {
-                BunkerConfigStore.update(mobile) { current ->
+                BunkerConfigStore.update(mobile, mobile.getBunkerConfig().account) { current ->
                     runs++
                     mobile.saveBunkerConfig(BunkerConfigInfo(false, listOf(FIRST, "%064x".format(runs + 10))))
                     current.copy(enabled = true)
@@ -85,19 +90,25 @@ class BunkerConfigRevisionTest {
     }
 
     @Test
-    fun theResetDropsAClientListedAfterItsRead() = runBlocking {
-        BunkerConfigStore.update(mobile) {
-            mobile.saveBunkerConfig(BunkerConfigInfo(true, listOf(FIRST, LISTED_SINCE)))
-            BunkerConfigInfo(false, emptyList())
+    fun aChangeForAnotherAccountIsRefusedAndChangesNothing() = runBlocking {
+        val before = mobile.getBunkerConfig()
+        var ran = false
+        assertThrows(KeepMobileException.BunkerConfigChanged::class.java) {
+            runBlocking { BunkerConfigStore.update(mobile, "ee".repeat(32)) { ran = true; it.copy(enabled = true) } }
         }
-        assertEquals(emptyList<String>(), mobile.getBunkerConfig().authorizedClients)
+        assertThrows(KeepMobileException.BunkerConfigChanged::class.java) {
+            runBlocking { BunkerConfigStore.update(mobile, null) { ran = true; it.copy(enabled = true) } }
+        }
+        assertEquals("the change is not even computed", false, ran)
+        assertEquals(before.enabled, mobile.getBunkerConfig().enabled)
+        assertEquals(before.authorizedClients, mobile.getBunkerConfig().authorizedClients)
     }
 
     private companion object {
+        // The NIP-19 test vector key: public, used only in this test's own storage.
+        const val TEST_NSEC = "nsec1vl029mgpspedva04g90vltkh6fvh240zqtv9k0t9af8935ke9laqsnlfe5"
         const val SUFFIX = "_bunker_revision_test"
         const val ALIAS = "keep_frost_share$SUFFIX"
-        const val MULTI_PREFS = "keep_multi_share_prefs$SUFFIX"
-        const val CONFIG_KEY = "__keep_bunker_config_v1"
         val FIRST = "%064x".format(1)
         val LISTED_SINCE = "%064x".format(2)
     }

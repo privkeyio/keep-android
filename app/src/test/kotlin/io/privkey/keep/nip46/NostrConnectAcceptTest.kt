@@ -26,7 +26,6 @@ class NostrConnectAcceptTest {
     private class Fixture(val pk: String) {
         val holds = ConcurrentHashMap<String, Any>()
         val cache = mutableSetOf<String>()
-        val named = mutableListOf<String>()
         var generation = 0L
         var everyClientRevokedAt = 0L
         val clientRevokedAt = mutableMapOf<String, Long>()
@@ -49,7 +48,6 @@ class NostrConnectAcceptTest {
             accept: suspend () -> Unit = {},
             beforeLock: () -> Unit = {},
             readClients: suspend () -> List<String> = { listOf(pk) },
-            saveName: suspend () -> Unit = { named += pk },
         ): NostrconnectOutcome {
             var locks = 0
             return acceptAndAdmit(
@@ -60,17 +58,15 @@ class NostrConnectAcceptTest {
                 withLock = { block -> if (++locks == 2) beforeLock(); block() },
                 accept = accept,
                 readClients = readClients,
-                saveName = saveName,
             )
         }
     }
 
     @Test
-    fun aSuccessfulAcceptAdmitsAndNamesTheClient() = runBlocking {
+    fun aSuccessfulAcceptAdmitsTheClient() = runBlocking {
         val f = Fixture(pk)
         assertEquals(NostrconnectOutcome.CONNECTED, f.accept())
         assertEquals(setOf(pk), f.cache)
-        assertEquals(listOf(pk), f.named)
         assertTrue(f.holds.isEmpty())
     }
 
@@ -80,7 +76,6 @@ class NostrConnectAcceptTest {
         val outcome = f.accept(accept = { f.revoke(pk); throw KeepMobileException.BunkerNotRunning() })
         assertEquals(NostrconnectOutcome.REVOKED, outcome)
         assertTrue(f.cache.isEmpty())
-        assertTrue(f.named.isEmpty())
     }
 
     @Test
@@ -88,7 +83,6 @@ class NostrConnectAcceptTest {
         val f = Fixture(pk)
         assertEquals(NostrconnectOutcome.REVOKED, f.accept(accept = { f.revoke(pk) }))
         assertTrue(f.cache.isEmpty())
-        assertTrue(f.named.isEmpty())
     }
 
     @Test
@@ -139,7 +133,6 @@ class NostrConnectAcceptTest {
         val outcome = f.accept(beforeLock = { f.revoke(pk) }, readClients = { emptyList() })
         assertEquals(NostrconnectOutcome.REVOKED, outcome)
         assertTrue(f.cache.isEmpty())
-        assertTrue(f.named.isEmpty())
     }
 
     @Test
@@ -232,14 +225,6 @@ class NostrConnectAcceptTest {
         } catch (_: KeepMobileException.Timeout) {
         }
         assertTrue(coreFailure.holds.isEmpty())
-
-        val nameFailure = Fixture(pk)
-        try {
-            nameFailure.accept(saveName = { throw IllegalStateException("store") })
-            fail("the name failure is rethrown")
-        } catch (_: IllegalStateException) {
-        }
-        assertTrue(nameFailure.holds.isEmpty())
 
         for (outcomeOf in listOf<suspend (Fixture) -> NostrconnectOutcome>(
             { it.accept() },

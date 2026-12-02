@@ -1136,6 +1136,19 @@ class AndroidKeystoreStorage(
         if (!moved) throw KeepMobileException.StorageException("Failed to restore the share")
     }
 
+    /**
+     * Every account the device holds, as the core counts them, as their group keys: the
+     * registry, the set-aside shares and the legacy single share. Throws a StorageException
+     * when any of them cannot be read.
+     */
+    @Synchronized
+    internal fun heldAccountKeys(): Set<String> {
+        val held = registryKeys() + quarantinedKeys()
+        if (!hasShare()) return held
+        val legacy = getShareMetadata() ?: throw KeepMobileException.StorageException("The legacy share could not be read")
+        return held + legacy.groupPubkey.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+    }
+
     @Synchronized
     override fun listQuarantinedShareKeys(): List<String> =
         fallibleStorage("listQuarantinedShareKeys") { quarantinedKeys().sorted() }

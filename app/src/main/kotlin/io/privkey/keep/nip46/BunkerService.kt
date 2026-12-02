@@ -32,6 +32,8 @@ import io.privkey.keep.service.NetworkConnectivityManager
 import io.privkey.keep.uniffi.BunkerApprovalRequest
 import io.privkey.keep.uniffi.BunkerApprovalResult
 import io.privkey.keep.uniffi.BunkerCallbacks
+import io.privkey.keep.uniffi.BunkerClientRecord
+import io.privkey.keep.uniffi.BunkerClientState
 import io.privkey.keep.uniffi.BunkerHandler
 import io.privkey.keep.uniffi.BunkerLogEvent
 import io.privkey.keep.uniffi.BunkerRememberDuration
@@ -133,8 +135,9 @@ class BunkerService : Service() {
             handler: BunkerHandler,
             relays: List<String>,
             callbacks: BunkerCallbacks,
-            proxyPort: UShort
-        ) = handler.startBunkerWithProxy(relays, callbacks, "127.0.0.1", proxyPort)
+            proxyPort: UShort,
+            account: String? = null,
+        ) = handler.startBunkerWithProxy(relays, callbacks, "127.0.0.1", proxyPort, account)
 
         // A full list refuses a new client rather than evicting the oldest, which kept
         // its engine grants and could connect again with the secret. Null when full.
@@ -157,20 +160,24 @@ class BunkerService : Service() {
         internal suspend fun revokeClientsOverCap(
             context: Context,
             keepMobile: io.privkey.keep.uniffi.KeepMobile,
+            account: String?,
         ): Int {
             var chosen = 0
-            revokeSelected(context, keepMobile) { clientsOverCap(it).also { over -> chosen = over.size } }
+            revokeSelected(context, keepMobile, account) { clientsOverCap(it).also { over -> chosen = over.size } }
             return chosen
         }
 
-        /** Whether every client is to be revoked before the next start serves. */
-        internal fun revokeAllPending(context: Context): Boolean = revokeAllMark(context).isSet()
+        /** Whether every client of [account] is to be revoked before its next start serves. */
+        internal fun revokeAllPending(context: Context, account: String): Boolean = revokeAllMark(context).isSet(account)
 
         internal const val BUNKER_MARKERS_PREFS = "keep_bunker_markers"
         internal const val KEY_ROTATED_FOR_EARLIER_REVOKES = "rotated_for_earlier_revokes"
         internal const val KEY_REVOKE_ALL_ON_START = "revoke_all_on_start"
+        internal const val KEY_REVOKE_ALL_ACCOUNTS = "revoke_all_accounts"
         // The core's message for a start that a stop cancelled.
         private const val STOPPED_WHILE_STARTING = "The bunker was stopped while it was starting"
+        // The core's message for a start refused because the account's bunker is off.
+        internal const val TURNED_OFF = "The bunker is turned off for this account"
         private const val START_SETTLE_TIMEOUT_MS = 5_000L
         private const val START_SETTLE_POLL_MS = 25L
 
@@ -309,7 +316,6 @@ class BunkerService : Service() {
         ): NostrconnectOutcome {
             val pk = info.clientPubkey.lowercase()
             if (!HEX_PUBKEY_REGEX.matches(pk)) throw KeepMobileException.InvalidInput("Invalid client pubkey")
-            val name = nostrconnectClientName(info.name, pk)
             return acceptAndAdmit(
                 pk = pk,
                 holds = nostrconnectHolds,
@@ -319,16 +325,23 @@ class BunkerService : Service() {
                 accept = {
                     // Failed as the core fails a stopped bunker, so a revoke or switch since is reported as such.
                     if (current() !== service || service.bunkerHandler !== handler) throw KeepMobileException.BunkerNotRunning()
-                    withContext(Dispatchers.IO) { handler.acceptNostrconnect(uri, approvedPerms) }
+                    withContext(Dispatchers.IO) { handler.acceptNostrconnect(uri, approvedPerms, service.servingAccount) }
                 },
                 readClients = { withContext(Dispatchers.IO) { keepMobile.getBunkerConfig().authorizedClients } },
-                saveName = {
-                    withContext(Dispatchers.IO) {
-                        runCatching { Nip46ClientStore.saveClient(context, pk, name, info.relays) }
-                            .onFailure { if (BuildConfig.DEBUG) Log.w(TAG, "Could not name the nostrconnect client: ${it::class.simpleName}") }
-                    }
-                },
             )
+        }
+
+        /**
+         * The active account and the clients its bunker lists, read through a handler of its own
+         * so it works with the bunker stopped. Throws [KeepMobileException.BunkerConfigChanged]
+         * when the active account changed during the read, so a list is never shown under the
+         * wrong account.
+         */
+        internal fun listedClients(keepMobile: io.privkey.keep.uniffi.KeepMobile): Pair<String?, List<BunkerClientRecord>> {
+            val account = keepMobile.getBunkerConfig().account
+            val clients = BunkerHandler(keepMobile).use { it.listBunkerClients(account) }
+                .filter { it.state != BunkerClientState.UNAUTHORIZED }
+            return account to clients
         }
 
         /** Whether an accept for [pubkey] is in flight, which reports its own result. */
@@ -348,20 +361,20 @@ class BunkerService : Service() {
         // Through a handler of its own: the core revoke reaches the running engine from any
         // handler, drops persisted grants with no bunker running, and stops whatever bunker
         // is running, which the caller restarts.
-        private fun revokeClientInEngine(keepMobile: io.privkey.keep.uniffi.KeepMobile, pubkey: String) {
+        private fun revokeClientInEngine(keepMobile: io.privkey.keep.uniffi.KeepMobile, pubkey: String, account: String?) {
             current()?.authorizedClientsCache?.remove(pubkey.lowercase())
             try {
-                BunkerHandler(keepMobile).use { it.revokeClient(pubkey) }
+                BunkerHandler(keepMobile).use { it.revokeClient(pubkey, account) }
             } catch (e: Exception) {
                 if (BuildConfig.DEBUG) Log.e(TAG, "Engine client revoke failed: ${e::class.simpleName}")
                 throw e
             }
         }
 
-        private fun revokeAllClientsInEngine(keepMobile: io.privkey.keep.uniffi.KeepMobile) {
+        private fun revokeAllClientsInEngine(keepMobile: io.privkey.keep.uniffi.KeepMobile, account: String?) {
             current()?.authorizedClientsCache?.clear()
             try {
-                BunkerHandler(keepMobile).use { it.revokeAllClients() }
+                BunkerHandler(keepMobile).use { it.revokeAllClients(account) }
             } catch (e: Exception) {
                 if (BuildConfig.DEBUG) Log.e(TAG, "Engine revoke-all failed: ${e::class.simpleName}")
                 throw e
@@ -377,17 +390,23 @@ class BunkerService : Service() {
          * When the core revoke fails the old secret may still work, so the bunker key and
          * secret are rotated at once, which also orphans every grant, and every client is
          * revoked before the next start serves.
+         *
+         * Revokes only the clients of [account], the account the caller read the list for.
+         * Throws [KeepMobileException.BunkerConfigChanged], revoking nothing, once another
+         * account is active.
          */
         internal suspend fun revokeClients(
             context: Context,
             keepMobile: io.privkey.keep.uniffi.KeepMobile,
+            account: String?,
             pubkeys: Collection<String>?,
         ): io.privkey.keep.uniffi.BunkerConfigInfo =
-            revokeSelected(context, keepMobile) { pubkeys }
+            revokeSelected(context, keepMobile, account) { pubkeys }
 
         private suspend fun revokeSelected(
             context: Context,
             keepMobile: io.privkey.keep.uniffi.KeepMobile,
+            account: String?,
             select: (List<String>) -> Collection<String>?,
         ): io.privkey.keep.uniffi.BunkerConfigInfo {
             var revoked = emptySet<String>()
@@ -396,6 +415,10 @@ class BunkerService : Service() {
             // rewrote it cannot write a revoked client back (see authorizeClient).
             val revokeFailure = BunkerConfigStore.withLock {
                 val config = keepMobile.getBunkerConfig()
+                val configAccount = config.account
+                if (account == null || configAccount == null || !configAccount.equals(account, ignoreCase = true)) {
+                    throw KeepMobileException.BunkerConfigChanged()
+                }
                 val pubkeys = select(config.authorizedClients)
                 if (pubkeys?.isEmpty() == true) {
                     nothingChosen = true
@@ -415,99 +438,54 @@ class BunkerService : Service() {
                     forgetPendingAuth(it)
                 }
                 val failure = try {
-                    if (pubkeys == null) revokeAllClientsInEngine(keepMobile) else revoked.forEach { revokeClientInEngine(keepMobile, it) }
+                    if (pubkeys == null) {
+                        revokeAllClientsInEngine(keepMobile, configAccount)
+                    } else {
+                        revoked.forEach { revokeClientInEngine(keepMobile, it, configAccount) }
+                    }
                     null
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    runCatching { BunkerHandler(keepMobile).use { it.rotateBunkerCredentials() } }.exceptionOrNull()?.let(e::addSuppressed)
+                    // Only this account's: a switch since is refused by the core, and switched away
+                    // from this bunker, which then serves nothing of it.
+                    runCatching { BunkerHandler(keepMobile).use { it.rotateBunkerCredentials(configAccount) } }.exceptionOrNull()?.let(e::addSuppressed)
                     e
                 }
-                // Under the lock, so an accept that admits the client again names it after this.
-                revoked.forEach { pubkey ->
-                    runCatching { Nip46ClientStore.removeClient(context, pubkey) }
-                        .onFailure { if (BuildConfig.DEBUG) Log.e(TAG, "Failed to remove NIP-46 client: ${it::class.simpleName}") }
-                }
                 if (pubkeys == null || failure != null) everyClientRevokedAt.accumulateAndGet(generation, ::maxOf)
-                failure
+                failure?.let { it to configAccount }
             }
             if (nothingChosen) return keepMobile.getBunkerConfig()
             clientListChanged()
             // The mark holds in memory even when it cannot be saved, so the restart revokes first.
-            revokeFailure?.let { e -> runCatching { revokeAllMark(context).set() }.exceptionOrNull()?.let(e::addSuppressed) }
+            revokeFailure?.let { (e, failedAccount) -> runCatching { revokeAllMark(context).set(failedAccount) }.exceptionOrNull()?.let(e::addSuppressed) }
             current()?.restartIfServing()
-            revokeFailure?.let { throw it }
+            revokeFailure?.let { throw it.first }
             return keepMobile.getBunkerConfig()
         }
 
         /**
-         * Called on an account switch. The bunker's URL and its authorized clients are
-         * device-wide, so without this the clients paired under the previous account would
-         * reach the user under the new identity. Drops the clients, turns the bunker off,
-         * rotates the URL and revokes every remembered grant, and marks the grants to be
-         * revoked again before the next start serves, so a step that failed here is retried
-         * there. A client can still be paired to the new account deliberately. The core already keeps the previous account's grants from loading,
-         * since it scopes them to the bunker key and the account; this does not rely on that.
-         *
-         * Throws when the mark could not be saved, since only it carries the revoke to the
-         * next start when this one failed. Returns false when another step failed, which the
-         * mark still covers, so a reset over an unreadable bunker config does not block every
-         * switch and delete.
-         *
-         * The turn-off, list clear and rotation go once the core keys the bunker config by
-         * account. The Nip46ClientStore clear stays until that store is per account.
+         * Called before an account switch, and after a delete of the active account. The core
+         * keeps each account's bunker state apart and stops the old account's server when the
+         * active account changes; this stops the service with it, so nothing here still serves
+         * or saves for the previous account. Every connect a server started before this
+         * reports is dropped, and so is every accept in flight. The next account's bunker
+         * starts once its node is built, when its own config is enabled (see
+         * [startAfterNodeBuilt]).
          */
-        internal suspend fun resetForAccountSwitch(context: Context, keepMobile: io.privkey.keep.uniffi.KeepMobile): Boolean {
-            // Every client is revoked from here, before the halt stops the bunker under an accept
-            // in flight, so that accept reports the revoke rather than a bunker not running. The
-            // bump under the lock below still covers what reads a generation after this one. The
-            // max, since a revoke under the lock may set a later generation meanwhile.
+        internal suspend fun haltForAccountSwitch(context: Context) {
             everyClientRevokedAt.accumulateAndGet(revokeGeneration.incrementAndGet(), ::maxOf)
-            // The stop the switch asked for is asynchronous: halt a running instance now, so a
-            // start in flight either finishes before the mark exists or serves nothing.
-            current()?.haltForAccountSwitch()
-            // Every step runs even if an earlier one failed, since each closes part of it. The
-            // mark goes first: a reset cut short after it is finished by the next start.
-            val failures = mutableListOf<Throwable>()
-            suspend fun step(block: suspend () -> Unit): Boolean =
-                try {
-                    block()
-                    true
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    failures += e
-                    false
+            current()?.haltServing()
+            BunkerConfigStore.withLock {
+                current()?.let { service ->
+                    service.authorizedClientsCache.clear()
+                    service.pendingAuthSaves.clear()
                 }
-            val marked = step { revokeAllMark(context).set() }
-            step {
-                BunkerConfigStore.update(keepMobile) {
-                    // Inside the lock, so a connect save still queued behind it finds its
-                    // client no longer pending and does not write it back (see authorizeClient).
-                    everyClientRevokedAt.accumulateAndGet(revokeGeneration.incrementAndGet(), ::maxOf)
-                    current()?.let { service ->
-                        service.authorizedClientsCache.clear()
-                        service.pendingAuthSaves.clear()
-                    }
-                    nostrconnectHolds.clear()
-                    // No revision: the reset drops every client, whatever was listed since the read.
-                    io.privkey.keep.uniffi.BunkerConfigInfo(false, emptyList())
-                }
+                nostrconnectHolds.clear()
             }
-            runCatching { Nip46ClientStore.getClients(context).keys.forEach { Nip46ClientStore.removeClient(context, it) } }
-                .onFailure { if (BuildConfig.DEBUG) Log.w(TAG, "Could not clear the NIP-46 client list: ${it::class.simpleName}") }
+            _bunkerUrl.value = null
             clientListChanged()
-            // Standalone: the service is being stopped for the switch and must not restart.
-            step { BunkerHandler(keepMobile).use { it.rotateBunkerCredentials() } }
-            // Now rather than only at the next start, since the core revokes with no bunker
-            // running; the mark retries it if this fails.
-            step { BunkerHandler(keepMobile).use { it.revokeAllClients() } }
-            // Again, now the config is off: a start asked for since the first halt read it on.
             stop(context)
-            current()?.haltForAccountSwitch()
-            if (!marked) throw failures.first().also { first -> failures.drop(1).forEach(first::addSuppressed) }
-            if (BuildConfig.DEBUG) failures.forEach { Log.w(TAG, "Account switch reset step failed: ${it::class.simpleName}") }
-            return failures.isEmpty()
         }
 
         private fun markers(context: Context) = context.getSharedPreferences(BUNKER_MARKERS_PREFS, Context.MODE_PRIVATE)
@@ -518,33 +496,79 @@ class BunkerService : Service() {
         private fun revokeAllMark(context: Context): RevokeAllMark =
             revokeAllMarkInstance ?: RevokeAllMark(markers(context.applicationContext)).also { revokeAllMarkInstance = it }
 
-        /** Saves the revoke-all mark before a store that may replace the active account. */
-        internal fun markRevokeAllAhead(context: Context): (switched: Boolean) -> Unit = revokeAllMark(context).setAhead()
+        /** Drops the in-memory marks, so a test's marks do not outlive its saved ones. */
+        @androidx.annotation.VisibleForTesting
+        @Synchronized
+        internal fun resetRevokeAllMarkForTest() {
+            revokeAllMarkInstance = null
+        }
 
         /**
-         * Rotate the bunker credentials whether or not the service is running.
+         * Rotate the bunker credentials of [account], the account the caller showed, whether or
+         * not the service is running. Throws [KeepMobileException.BunkerConfigChanged], rotating
+         * nothing, once another account is active.
          */
-        internal suspend fun rotateBunkerCredentials(keepMobile: io.privkey.keep.uniffi.KeepMobile) {
-            current()?.takeIf { it.serving }?.let { return it.rotateBunkerUrl() }
-            BunkerHandler(keepMobile).use { it.rotateBunkerCredentials() }
+        internal suspend fun rotateBunkerCredentials(keepMobile: io.privkey.keep.uniffi.KeepMobile, account: String?) {
+            if (account == null) throw KeepMobileException.BunkerConfigChanged()
+            current()?.takeIf { it.serving && it.servingAccount.equals(account, ignoreCase = true) }?.let { return it.rotateBunkerUrl() }
+            BunkerHandler(keepMobile).use { it.rotateBunkerCredentials(account) }
             // A service that began starting meanwhile was stopped by the rotation.
             current()?.restartIfServing()
         }
 
         /**
-         * Versions before revoke rotated the URL left every revoked client holding a
-         * working connect secret, and before the core dropped persisted grants on revoke,
-         * its grants too, so rotate the bunker key once if anything was ever revoked.
-         * Returns whether it rotated. Can go once no supported upgrade starts from a
-         * version older than the rotation on revoke.
+         * The one-shot marks from before the bunker was per account, applied to the account
+         * the core moved the old bunker settings to, at its first start, then dropped: a
+         * revoke-all mark a revoke set when its core revoke failed, and a rotation owed to
+         * every client revoked before revokes rotated the URL (versions before that left a
+         * revoked client a working connect secret). Dropped unapplied when the core names no
+         * such account, since the old settings went with nothing to apply them to. A start of
+         * any other account leaves them. When the core lost which account that was, every
+         * account in [heldAccounts] (the device's accounts, set-aside ones included) and this
+         * one get a revoke-all mark instead, applied at each one's next start, this one's in
+         * this start. Throws, keeping them and failing the start, while the core cannot name
+         * the account or applying them fails: an owner that will not read may be this account,
+         * which would otherwise serve the old secret. Returns whether this start rotates for
+         * them. Can go once no supported upgrade starts from a version before per-account
+         * bunkers.
          */
-        internal fun rotateOnceForEarlierRevokes(context: Context, keepMobile: io.privkey.keep.uniffi.KeepMobile): Boolean {
-            val markers = context.getSharedPreferences(BUNKER_MARKERS_PREFS, Context.MODE_PRIVATE)
-            if (markers.getBoolean(KEY_ROTATED_FOR_EARLIER_REVOKES, false)) return false
-            val rotate = Nip46ClientStore.getDenylist(context).isNotEmpty()
-            if (rotate) BunkerHandler(keepMobile).use { it.rotateBunkerCredentials() }
-            if (markers.edit().putBoolean(KEY_ROTATED_FOR_EARLIER_REVOKES, true).commit()) Nip46ClientStore.clearDenylist(context)
-            return rotate
+        internal fun applyLegacyMarks(
+            context: Context,
+            keepMobile: io.privkey.keep.uniffi.KeepMobile,
+            account: String,
+            heldAccounts: () -> Set<String>,
+        ): Boolean {
+            val markers = markers(context.applicationContext)
+            val revokeAll = markers.getBoolean(KEY_REVOKE_ALL_ON_START, false)
+            val rotate = !markers.getBoolean(KEY_ROTATED_FOR_EARLIER_REVOKES, false) &&
+                Nip46ClientStore.getDenylist(context).isNotEmpty()
+            if (!revokeAll && !rotate) return false
+            val owner = try {
+                BunkerHandler(keepMobile).use { it.legacyBunkerOwner() }
+            } catch (e: KeepMobileException.BunkerLegacyOwnerUnreadable) {
+                // The marks are dropped only once every account holds one. The unreadable owner
+                // record stays: if a power loss rolls the marks back, the next start lands here
+                // again rather than reading no owner and dropping them unapplied.
+                revokeAllMark(context).setAll(heldAccounts() + account)
+                dropLegacyMarks(context, markers)
+                return true
+            }
+            if (owner != null && !owner.equals(account, ignoreCase = true)) return false
+            if (owner != null) BunkerHandler(keepMobile).use { handler ->
+                if (revokeAll || rotate) handler.rotateBunkerCredentials(account)
+                if (revokeAll) handler.revokeAllClients(account)
+            }
+            dropLegacyMarks(context, markers)
+            // Best effort: the marks are applied and dropped, so an owner left behind does nothing.
+            if (owner != null) runCatching { BunkerHandler(keepMobile).use { it.clearLegacyBunkerOwner() } }
+            return owner != null && rotate
+        }
+
+        private fun dropLegacyMarks(context: Context, markers: android.content.SharedPreferences) {
+            check(markers.edit().remove(KEY_REVOKE_ALL_ON_START).putBoolean(KEY_ROTATED_FOR_EARLIER_REVOKES, true).commit()) {
+                "could not drop the marks from before per-account bunkers"
+            }
+            Nip46ClientStore.clearDenylist(context)
         }
 
         /**
@@ -670,6 +694,9 @@ class BunkerService : Service() {
     @Volatile private var keepMobileRef: io.privkey.keep.uniffi.KeepMobile? = null
     // Set before the first start is launched and cleared first thing in onDestroy.
     @Volatile private var serving = false
+    // The account whose bunker config this service read when it started: its starts, connect
+    // saves and rotations go to that account, and the core refuses them once another is active.
+    @Volatile private var servingAccount: String? = null
     private var permissionStore: PermissionStore? = null
     private var eventLogStore: EventLogStore? = null
 
@@ -700,11 +727,15 @@ class BunkerService : Service() {
         keepMobileRef = keepMobile
 
         val bunkerConfig = runCatching { keepMobile.getBunkerConfig() }.getOrNull()
-        if (bunkerConfig?.enabled != true) {
+        val account = bunkerConfig?.account
+        if (bunkerConfig?.enabled != true || account == null) {
             serving = false
+            // Settings that will not read are a fault to show, not a bunker turned off.
+            if (bunkerConfig == null) _status.value = BunkerStatus.ERROR
             stopSelf()
             return START_NOT_STICKY
         }
+        servingAccount = account
 
         authorizedClientsCache.clear()
         bunkerConfig.authorizedClients.forEach { authorizedClientsCache.add(it.lowercase()) }
@@ -786,7 +817,7 @@ class BunkerService : Service() {
         }
     }
 
-    private suspend fun haltForAccountSwitch() {
+    private suspend fun haltServing() {
         startStopMutex.withLock {
             serving = false
             bunkerHandler?.let { runCatching { it.stopBunker() } }
@@ -808,7 +839,7 @@ class BunkerService : Service() {
         // URL immediately: it is now invalid and must not linger on screen.
         val restart = startStopMutex.withLock {
             val handler = bunkerHandler ?: BunkerHandler(keepMobile)
-            handler.rotateBunkerCredentials()
+            handler.rotateBunkerCredentials(servingAccount ?: throw KeepMobileException.BunkerConfigChanged())
             _bunkerUrl.value = null
             // A service being destroyed keeps the rotation but must not start again.
             if (serving) _status.value = BunkerStatus.STARTING
@@ -859,19 +890,26 @@ class BunkerService : Service() {
             _status.value = BunkerStatus.STARTING
 
             bunkerHandler?.let { runCatching { it.stopBunker() } }
-            // After an account switch, before anything serves: retries a rotation the switch
-            // could not do, and keeps the old URL dead while the old grants are loaded.
-            if (revokeAllMark(this).isSet()) {
-                BunkerHandler(keepMobile).use { it.rotateBunkerCredentials() }
+            val account = servingAccount ?: return false
+            checkServingAccount(keepMobile, account, attempt)?.let { return it }
+            // First, since an unknown legacy owner marks this account too.
+            val rotatedForEarlierRevokes = applyLegacyMarks(this, keepMobile, account) {
+                checkNotNull((applicationContext as? KeepMobileApp)?.getStorage()) { "storage not available" }.heldAccountKeys()
+            }
+            // After a revoke whose core revoke failed, before anything serves: retries the
+            // rotation, and keeps the old URL dead while the old grants are loaded.
+            if (revokeAllMark(this).isSet(account)) {
+                BunkerHandler(keepMobile).use { it.rotateBunkerCredentials(account) }
             }
             // And revokes every remembered grant before this start can restore one. The core
             // revokes with no bunker running and reports a save that failed, which keeps the
             // mark and fails this start.
-            revokeAllMark(this).revokeIfSet {
-                BunkerHandler(keepMobile).use { it.revokeAllClients() }
+            revokeAllMark(this).revokeIfSet(account) {
+                BunkerHandler(keepMobile).use { it.revokeAllClients(account) }
                 authorizedClientsCache.clear()
             }
-            if (rotateOnceForEarlierRevokes(this, keepMobile)) {
+            authorizedClientsCache.retainAll(runCatching { keepMobile.getBunkerConfig().authorizedClients.map { it.lowercase() }.toSet() }.getOrDefault(emptySet()))
+            if (rotatedForEarlierRevokes) {
                 logActivity(EventLogCategory.BUNKER, EventLogLevel.WARN, "bunker", "URL rotated because a client was revoked before this version; pair clients again")
             }
             val handler = BunkerHandler(keepMobile)
@@ -901,7 +939,7 @@ class BunkerService : Service() {
                     // connect is not persisted as an authorized client. Authorization is driven
                     // by an explicit assertion rather than the callback merely having fired.
                     if (shouldPersistConnectAuthorization(authorization)) {
-                        authorizeClient(pubkey, generation, safeName, safeRelays)
+                        authorizeClient(pubkey, generation, account)
                     } else {
                         if (BuildConfig.DEBUG) Log.w(TAG, "Bunker: not persisting auto-approved connect ${pubkey.take(8)}")
                         logActivity(EventLogCategory.BUNKER, EventLogLevel.WARN, safeName.ifBlank { pubkey.take(8) }, "connect not persisted (auto-approved)")
@@ -913,9 +951,9 @@ class BunkerService : Service() {
                 // A failed proxied start is handled below like a failed direct one and
                 // never falls back to a direct connection, which would leak the user's
                 // IP to the relays, defeating the point of the proxy (e.g. Tor).
-                startBunkerThroughProxy(handler, safeRelays, callbacks, proxy.port)
+                startBunkerThroughProxy(handler, safeRelays, callbacks, proxy.port, account)
             } else {
-                handler.startBunker(safeRelays, callbacks)
+                handler.startBunker(safeRelays, callbacks, account)
             }
 
             // onDestroy cannot stop a handler whose start was still running.
@@ -942,6 +980,9 @@ class BunkerService : Service() {
                 stopSelf()
                 return false
             }
+            // The core serves whichever node is live once it starts, which a switch can change
+            // after the check above.
+            checkServingAccount(keepMobile, account, attempt, stop = { runCatching { handler.stopBunker() } })?.let { return it }
             val url = handler.getBunkerUrl()
             _bunkerUrl.value = url
             _status.value = started
@@ -954,6 +995,13 @@ class BunkerService : Service() {
             if (e is io.privkey.keep.uniffi.KeepMobileException.NotInitialized && attempt < MAX_START_RETRIES) {
                 return true
             }
+            // The core refused a start for an account no longer active, or with its bunker off.
+            if (e is KeepMobileException.BunkerConfigChanged ||
+                (e is io.privkey.keep.uniffi.KeepMobileException.InitializationFailed && e.msg == TURNED_OFF)
+            ) {
+                servingAccount?.let { checkServingAccount(keepMobile, it, attempt)?.let { result -> return result } }
+                if (attempt < MAX_START_RETRIES) return true
+            }
             // onDestroy stopped this handler while it started: a stop, not a failure.
             if (e is io.privkey.keep.uniffi.KeepMobileException.InitializationFailed && e.msg == STOPPED_WHILE_STARTING && !serving) {
                 return false
@@ -963,6 +1011,50 @@ class BunkerService : Service() {
             stopSelf()
             return false
         }
+    }
+
+    /**
+     * A start can bind this service to an account a switch is leaving, so a start checks it
+     * still serves the active account's enabled bunker. Null when it does. Otherwise what the
+     * start returns: true once bound to the account now active, to start again, or false once
+     * stopped because that account's bunker is off. A config that will not read is retried,
+     * not taken for a switch.
+     */
+    private fun checkServingAccount(
+        keepMobile: io.privkey.keep.uniffi.KeepMobile,
+        account: String,
+        attempt: Int,
+        stop: () -> Unit = {},
+    ): Boolean? {
+        val active = try {
+            keepMobile.getBunkerConfig()
+        } catch (e: Exception) {
+            stop()
+            if (attempt < MAX_START_RETRIES) return true
+            if (BuildConfig.DEBUG) Log.e(TAG, "Bunker config unreadable at start: ${e::class.simpleName}")
+            _status.value = BunkerStatus.ERROR
+            stopSelf()
+            return false
+        }
+        if (active.enabled && active.account.equals(account, ignoreCase = true)) return null
+        // Before any state moves to the next account, so the old server never sees it.
+        stop()
+        // As on an account switch: what the old account's server approved is not saved under
+        // the new one, and its clients do not pass the new one's request gate.
+        everyClientRevokedAt.accumulateAndGet(revokeGeneration.incrementAndGet(), ::maxOf)
+        pendingAuthSaves.clear()
+        authorizedClientsCache.clear()
+        _bunkerUrl.value = null
+        val next = active.account
+        if (!active.enabled || next == null) {
+            serving = false
+            _status.value = BunkerStatus.STOPPED
+            stopSelf()
+            return false
+        }
+        servingAccount = next
+        active.authorizedClients.forEach { authorizedClientsCache.add(it.lowercase()) }
+        return true
     }
 
     private suspend fun awaitStartSettled(handler: BunkerHandler): BunkerStatus =
@@ -1011,12 +1103,8 @@ class BunkerService : Service() {
         }
     }
 
-    private fun authorizeClient(
-        pubkey: String,
-        generation: Long,
-        name: String? = null,
-        relays: List<String> = emptyList(),
-    ) {
+    /** Lists [pubkey] under [account], the account whose server approved its connect. */
+    private fun authorizeClient(pubkey: String, generation: Long, account: String) {
         val pk = pubkey.lowercase()
         if (!HEX_PUBKEY_REGEX.matches(pk)) {
             if (BuildConfig.DEBUG) Log.w(TAG, "Invalid pubkey in authorizeClient")
@@ -1029,7 +1117,7 @@ class BunkerService : Service() {
                 var accepted = false
                 var full = false
                 runCatching {
-                    BunkerConfigStore.update(mobile) { config ->
+                    BunkerConfigStore.update(mobile, account) { config ->
                         // A refused save runs this again on a fresh read, so only the last run counts.
                         accepted = false
                         full = false
@@ -1056,9 +1144,6 @@ class BunkerService : Service() {
                 if (!accepted) {
                     if (BuildConfig.DEBUG) Log.w(TAG, "Ignoring connect from revoked client")
                     return@launch
-                }
-                if (name != null) {
-                    runCatching { Nip46ClientStore.saveClient(this@BunkerService, pk, sanitizeDisplayName(name), relays) }
                 }
             } finally {
                 pendingAuthSaves.remove(pk)

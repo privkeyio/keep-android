@@ -34,8 +34,8 @@ internal class NostrconnectRevokeState(
  * [NostrconnectOutcome.ALREADY_ACCEPTING] when another call holds it. Under that lock the read
  * comes before a revoke starts, which then counts, or after it finished, engine revoke included.
  * Runs [accept] (the core call), then under [withLock] again reads the listed clients with
- * [readClients] and admits [pk] into [cache] and names it with [saveName] only while no revoke
- * covering it came since the read. An unreadable config falls back to the generation, which
+ * [readClients] and admits [pk] into [cache] only while no revoke covering it came since the
+ * read. The core records its name and relays with the accept. An unreadable config falls back to the generation, which
  * every revoke moves. Drops only the hold it added.
  *
  * A failed core call is judged against the generation read before the lock as well, since one
@@ -51,7 +51,6 @@ internal suspend fun acceptAndAdmit(
     withLock: suspend (suspend () -> Unit) -> Unit,
     accept: suspend () -> Unit,
     readClients: suspend () -> List<String>,
-    saveName: suspend () -> Unit,
 ): NostrconnectOutcome {
     val hold = Any()
     try {
@@ -82,8 +81,6 @@ internal suspend fun acceptAndAdmit(
             }
             if (admitsNostrconnectClient(clients, pk, generation, revokes.everyClientRevokedAt(), revokes.clientRevokedAt(pk))) {
                 cache.add(pk)
-                // Under the lock, so a revoke cannot land between the admission and the name.
-                saveName()
                 outcome = NostrconnectOutcome.CONNECTED
             }
         }

@@ -76,8 +76,9 @@ import java.security.SecureRandom
  * It imports a throwaway nsec as a temporary account (the fixture share is 2-of-3
  * and cannot sign alone). The device's own state is saved to a file before anything
  * changes and restored after the run, or at the start of the next one if this run
- * was killed. Every run, and every recovery, ends with a fresh bunker key, under which
- * the core restores no grant made before it, so no test client keeps a way in.
+ * was killed. Test clients only ever pair with the test's own accounts, which every run
+ * and every recovery deletes, and the core erases a deleted account's bunker state, so no
+ * test client keeps a way in.
  */
 @RunWith(AndroidJUnit4::class)
 class BunkerRevokeE2ETest {
@@ -120,7 +121,7 @@ class BunkerRevokeE2ETest {
             mobile.saveBunkerConfig(BunkerConfigInfo(true, emptyList()))
             markers().edit().putBoolean(BunkerService.KEY_ROTATED_FOR_EARLIER_REVOKES, true).commit()
             // Fresh keys, so requests an earlier run left on the relay never reach this bunker.
-            runBlocking { BunkerService.rotateBunkerCredentials(mobile) }
+            runBlocking { BunkerService.rotateBunkerCredentials(mobile, mobile.getBunkerConfig().account) }
             compose.setContent { KeepAndroidTheme { Host(mobile) } }
 
             // A secret-matched connect, and a sign the user approves with "always".
@@ -188,7 +189,7 @@ class BunkerRevokeE2ETest {
             assertRefused("a client refused at the cap must not sign", cappedSign, stranger.pubkey, capped, reason = "Permission denied")
             assertNull("a client refused at the cap must not be asked about", resumedApproval(stranger.pubkey))
             assertEquals("a client refused at the cap must not be listed", full, mobile.getBunkerConfig().authorizedClients)
-            assertNull("a client refused at the cap must not be stored", Nip46ClientStore.getClient(context, stranger.pubkey))
+            assertTrue("a client refused at the cap must not be stored", BunkerService.listedClients(mobile).second.none { it.pubkey == stranger.pubkey })
             mobile.saveBunkerConfig(BunkerConfigInfo(true, listed))
 
             // Revoke from the Bunker screen while the bunker is stopped.
@@ -221,7 +222,7 @@ class BunkerRevokeE2ETest {
             val asked = System.currentTimeMillis()
             val late = probeAsync("sign", c5.secret, url3, "1", "90")
             val requestId = awaitApprovalPrompt(c5.pubkey)
-            runBlocking { BunkerService.revokeClients(context, mobile, listOf(c5.pubkey)) }
+            runBlocking { BunkerService.revokeClients(context, mobile, mobile.getBunkerConfig().account, listOf(c5.pubkey)) }
             respond(requestId, c5.pubkey)
             assertNotSigned("an approval given after the revoke must not sign", awaitProbe(late), c5.pubkey, asked)
             val url3b = awaitRunning(previous = url3)
@@ -240,7 +241,7 @@ class BunkerRevokeE2ETest {
             val url4 = awaitRunning(previous = url3b)
             assertSecretReplaced(url3b, url4)
             assertFalse(c6.pubkey in mobile.getBunkerConfig().authorizedClients)
-            assertNull("the client's stored entry must go", Nip46ClientStore.getClient(context, c6.pubkey))
+            assertTrue("the client's listing must go", BunkerService.listedClients(mobile).second.none { it.pubkey == c6.pubkey })
             assertDead(url3b, url4)
 
             // Revoke All from the Bunker screen while the bunker is running.
@@ -261,12 +262,13 @@ class BunkerRevokeE2ETest {
             assertRefused("Revoke All must take every remembered grant", settled("sign", c2.secret, url5, "1", "15"), c2.pubkey, revokedAll)
             for (c in listOf(c7, c8)) {
                 assertFalse(c.pubkey in mobile.getBunkerConfig().authorizedClients)
-                assertNull("the client's stored entry must go", Nip46ClientStore.getClient(context, c.pubkey))
+                assertTrue("the client's listing must go", BunkerService.listedClients(mobile).second.none { it.pubkey == c.pubkey })
             }
             assertDead(url4, url5)
 
-            // Account switch: the previous account's clients, and their remembered grants,
-            // must not act as the new account.
+            // Account switch: each account keeps its own bunker, clients and grants. The
+            // previous account's clients must not act as the new one, and work again once the
+            // user switches back.
             run {
                 val c9 = newClient()
                 assertOk(settled("connect", c9.secret, url5))
@@ -274,37 +276,20 @@ class BunkerRevokeE2ETest {
                 val remembered = probeAsync("sign", c9.secret, url5, "1", "90")
                 approve(c9.pubkey)
                 assertOk(awaitProbe(remembered))
-                // The app's own stop: a reset that fails wipes nothing. It also stops the
-                // bunker, which then serves again so the switch below has one to halt.
-                assertStoppedSwitchWipesNothing()
-                BunkerService.start(context)
-                assertEquals(url5, awaitRunning(previous = null))
                 val throwaway = THROWAWAY_GROUP
-                // The delete below must only ever be tried on the test's own account.
                 check(storage.getActiveShareKey() == throwaway) { "the throwaway account is not the active one" }
-                var resetAsked = false
-                val failingReset: suspend (Boolean) -> Boolean = { stop -> resetAsked = resetAsked || stop; false }
-                // A delete or a switch must stop when the bunker cannot be reset, wiping nothing.
-                withAccountActions(mobile, storage, failingReset) { actions, done -> actions.deleteAccount(account(storage, throwaway), done) }
-                assertTrue("the delete must ask to stop on a failed bunker reset", resetAsked)
-                assertTrue("a failed bunker reset must stop the delete", storage.listAllShares().any { it.toAccountInfo().groupPubkeyHex == throwaway })
-                assertEquals(throwaway, storage.getActiveShareKey())
-                resetAsked = false
-                withAccountActions(mobile, storage, failingReset) { actions, done -> actions.switchAccount(account(storage, secondAccount), done) }
-                assertTrue("the switch must ask to stop on a failed bunker reset", resetAsked)
-                assertEquals("a failed bunker reset must stop the switch", throwaway, storage.getActiveShareKey())
-                // The app's own switch, in its own order: reset, wipe, then activate.
-                withAccountActions(mobile, storage, { stop -> app.onAccountSwitched(stop) }) { actions, done ->
-                    actions.switchAccount(account(storage, secondAccount), done)
-                }
+                withAccountActions(mobile, storage) { actions, done -> actions.switchAccount(account(storage, secondAccount), done) }
                 assertEquals("the switch must activate the new account", secondAccount, storage.getActiveShareKey())
+                awaitTrue("the switch stops the previous account's bunker") { BunkerService.current() == null }
+                assertNull("the previous account's URL is not shown under the new one", BunkerService.bunkerUrl.value)
                 FrostSignTestSupport.initializeWithDecryptContext(mobile, storage, "bunker-e2e-switch-init")
-                val afterSwitch = mobile.getBunkerConfig()
-                assertFalse("the switch turns the bunker off", afterSwitch.enabled)
-                assertTrue("the switch drops the previous account's clients", afterSwitch.authorizedClients.isEmpty())
-                assertNull(Nip46ClientStore.getClient(context, c9.pubkey))
-                // The user turns the bunker back on under the new account.
-                mobile.saveBunkerConfig(BunkerConfigInfo(true, emptyList()))
+                val second = mobile.getBunkerConfig()
+                assertEquals(secondAccount, second.account)
+                assertFalse("the new account's bunker starts off", second.enabled)
+                assertTrue("the new account lists none of the previous account's clients", second.authorizedClients.isEmpty())
+                assertTrue(BunkerService.listedClients(mobile).second.none { it.pubkey == c9.pubkey })
+                // The user turns the bunker on under the new account, which has its own key and secret.
+                mobile.saveBunkerConfig(second.copy(enabled = true))
                 BunkerService.start(context)
                 val url6 = awaitRunning(previous = null)
                 assertRotated(url5, url6)
@@ -313,61 +298,43 @@ class BunkerRevokeE2ETest {
                     "a grant remembered under the previous account must not sign as the new one",
                     settled("sign", c9.secret, url6, "1", "15"), c9.pubkey, switched, reason = "Permission denied",
                 )
-                assertFalse("the mark is cleared once the grants are revoked", markers().getBoolean(BunkerService.KEY_REVOKE_ALL_ON_START, false))
-                // And it stays revoked: a later start must not restore it.
-                stopService()
-                BunkerService.start(context)
-                assertEquals(url6, awaitRunning(previous = null))
-                val restarted = System.currentTimeMillis()
-                assertRefused(
-                    "a revoked grant must stay revoked across restarts",
-                    settled("sign", c9.secret, url6, "1", "15"), c9.pubkey, restarted, reason = "Permission denied",
-                )
                 assertDead(url5, url6)
 
-                // Import over the active account: the core switches as it stores, so the mark
-                // that revokes the previous account's grants is saved before the store runs.
-                val c10 = newClient()
-                assertOk(settled("connect", c10.secret, url6))
-                awaitAuthorized(mobile, c10)
-                val rememberedHere = probeAsync("sign", c10.secret, url6, "1", "90")
-                approve(c10.pubkey)
-                assertOk(awaitProbe(rememberedHere))
-                val active = storage.getActiveShareKey()
-                val (thirdNsec, thirdAccount) = newTestAccount()
-                val realReset: suspend (Boolean) -> Boolean = { stop -> app.onAccountSwitched(stop) }
-                importThroughActions(mobile, storage, thirdNsec, realReset) { throw IllegalStateException("bunker-e2e: the mark fails") }
-                assertFalse(
-                    "an import must not run when the mark cannot be saved",
-                    storage.listAllShares().any { it.toAccountInfo().groupPubkeyHex == thirdAccount },
-                )
-                assertEquals(active, storage.getActiveShareKey())
-                // An import that stores nothing withdraws its mark, and the grants stay.
-                var savedAhead = false
-                importThroughActions(mobile, storage, "nsec1bunkere2einvalid", realReset) {
-                    BunkerService.markRevokeAllAhead(context).also { savedAhead = markers().getBoolean(BunkerService.KEY_REVOKE_ALL_ON_START, false) }
+                // Back to the first account: its bunker comes back on its own once its node is
+                // built, with its URL, its clients and their remembered grants.
+                withAccountActions(mobile, storage) { actions, done -> actions.switchAccount(account(storage, throwaway), done) }
+                assertEquals(throwaway, storage.getActiveShareKey())
+                awaitTrue("the switch stops the second account's bunker") { BunkerService.current() == null }
+                FrostSignTestSupport.initializeWithDecryptContext(mobile, storage, "bunker-e2e-switch-back-init")
+                BunkerService.startAfterNodeBuilt(context, mobile)
+                val first = mobile.getBunkerConfig()
+                assertTrue("the first account's bunker stays on", first.enabled)
+                assertTrue("the first account keeps its clients", c9.pubkey in first.authorizedClients)
+                assertEquals("the first account keeps its URL", url5, awaitRunning(previous = null))
+                assertOk(settled("sign", c9.secret, url5, "1", "30"))
+                assertDead(url6, url5)
+
+                // A start that raced a switch leaves the service bound to the account the
+                // switch left. The core moves to the second account, whose bunker is off, with
+                // no halt from the app: a restart must not serve it.
+                switchAccount(mobile, storage, secondAccount)
+                mobile.saveBunkerConfig(mobile.getBunkerConfig().copy(enabled = false))
+                FrostSignTestSupport.initializeWithDecryptContext(mobile, storage, "bunker-e2e-race-init")
+                BunkerService.restartAfterNodeDrop()
+                awaitTrue("a start for an account no longer active stops when the active one is off") {
+                    BunkerService.current() == null && BunkerService.status.value != BunkerStatus.RUNNING
                 }
-                assertTrue("the import must save the mark before it runs", savedAhead)
-                assertFalse("an import that changed nothing must withdraw its mark", markers().getBoolean(BunkerService.KEY_REVOKE_ALL_ON_START, false))
-                stopService()
-                BunkerService.start(context)
-                assertEquals("an import that changed nothing must not rotate the bunker", url6, awaitRunning(previous = null))
-                assertOk(settled("sign", c10.secret, url6, "1", "15"))
-                // A switching import whose reset then fails still revokes at the next start.
-                importThroughActions(mobile, storage, thirdNsec, onAccountSwitched = { false })
-                assertEquals("the import must activate the new account", thirdAccount, storage.getActiveShareKey())
-                assertTrue("the mark must be saved before the import switches", markers().getBoolean(BunkerService.KEY_REVOKE_ALL_ON_START, false))
-                FrostSignTestSupport.initializeWithDecryptContext(mobile, storage, "bunker-e2e-import-init")
-                stopService()
-                BunkerService.start(context)
-                val url7 = awaitRunning(previous = null)
-                assertRotated(url6, url7)
-                val imported = System.currentTimeMillis()
-                assertRefused(
-                    "a grant remembered under the account an import replaced must not sign as the new one",
-                    settled("sign", c10.secret, url7, "1", "15"), c10.pubkey, imported, reason = "Permission denied",
-                )
-                assertFalse("the mark is cleared once the grants are revoked", markers().getBoolean(BunkerService.KEY_REVOKE_ALL_ON_START, false))
+
+                // And back to the first, still on and still unhalted: the restart binds the
+                // service to it again, so its remembered grant passes the request gate.
+                mobile.saveBunkerConfig(mobile.getBunkerConfig().copy(enabled = true))
+                BunkerService.startAfterNodeBuilt(context, mobile)
+                assertEquals("the second account keeps its URL", url6, awaitRunning(previous = null))
+                switchAccount(mobile, storage, throwaway)
+                FrostSignTestSupport.initializeWithDecryptContext(mobile, storage, "bunker-e2e-race-back-init")
+                BunkerService.restartAfterNodeDrop()
+                assertEquals(url5, awaitRunning(previous = url6))
+                assertOk(settled("sign", c9.secret, url5, "1", "30"))
             }
             passed = true
         } finally {
@@ -385,7 +352,7 @@ class BunkerRevokeE2ETest {
         when (val current = screen) {
             Screen.None -> Unit
             is Screen.Bunker -> androidx.compose.runtime.key(current.generation) {
-                BunkerScreen(mobile, url, status, onToggleBunker = {}, onDismiss = {})
+                BunkerScreen(mobile, url, status, onToggleBunker = { _, _ -> }, onDismiss = {})
             }
             is Screen.Disconnect -> AppPermissionsScreen(
                 packageName = "nip46:${current.pubkey}",
@@ -396,9 +363,9 @@ class BunkerRevokeE2ETest {
     }
 
     /**
-     * Leaves no test client a way in: a fresh bunker key, under which the core restores no
-     * grant made before it, and the request files
-     * (which hold client secrets and URLs) deleted. Each step runs whatever happened before it.
+     * Leaves no test client a way in: the test accounts, whose bunker state the core erases
+     * with them, and the request files (which hold client secrets and URLs) deleted. Each
+     * step runs whatever happened before it.
      */
     private fun cleanUp(mobile: KeepMobile, storage: AndroidKeystoreStorage, saved: SavedState): List<String> {
         val failures = mutableListOf<String>()
@@ -407,7 +374,6 @@ class BunkerRevokeE2ETest {
             failures += "$name: $it"
         }
         step("stop the bunker") { stopService() }
-        step("rotate the bunker URL") { runBlocking { BunkerService.rotateBunkerCredentials(mobile) } }
         failures += saved.restore(context, mobile, storage, testAccounts)
         step("delete the request files") { check(!dir.exists() || dir.deleteRecursively()) }
         if (failures.isEmpty()) step("delete the saved state") { check(savedFile.delete() && (!clientsFile.exists() || clientsFile.delete())) }
@@ -425,7 +391,6 @@ class BunkerRevokeE2ETest {
             }
             // The killed run left the bunker enabled, so the app may have started it again.
             step("stop the bunker") { stopService() }
-            step("rotate the bunker URL") { runBlocking { BunkerService.rotateBunkerCredentials(mobile) } }
             val recorded = if (clientsFile.exists()) clientsFile.readLines().mapNotNull { line -> line.split(" ").takeIf { it.size == 2 } } else emptyList()
             failures += SavedState.readFrom(savedFile).restore(
                 context, mobile, storage,
@@ -461,36 +426,14 @@ class BunkerRevokeE2ETest {
         compose.waitUntil(60_000) { compose.onAllNodesWithText(label).fetchSemanticsNodes().isEmpty() }
     }
 
-    private fun assertStoppedSwitchWipesNothing() {
-        val log = EventLogStore.getInstance(Nip55Database.getInstance(context))
-        val sentinel = "bunker-e2e sentinel ${System.nanoTime()}"
-        runBlocking { log.log(EventLogCategory.BUNKER, EventLogLevel.INFO, "bunker-e2e", sentinel) }
-        val realReset = app.resetBunkerForSwitch
-        app.resetBunkerForSwitch = { _, _ -> throw IllegalStateException("bunker-e2e: the reset fails") }
-        val result = try {
-            runBlocking { app.onAccountSwitched(true) }
-        } finally {
-            app.resetBunkerForSwitch = realReset
-        }
-        assertFalse("a reset that fails must be reported", result)
-        val entries = runBlocking { log.getRecent(200) }
-        assertTrue("a stopped switch must wipe nothing", entries.any { it.message == sentinel })
-        assertTrue(
-            "a stopped switch must say so",
-            entries.any { it.level == EventLogLevel.ERROR.name && it.message.startsWith("The bunker was stopped and could not be reset") },
-        )
-    }
-
     private fun account(storage: AndroidKeystoreStorage, key: String) =
         storage.listAllShares().map { it.toAccountInfo() }.single { it.groupPubkeyHex == key }
 
-    // Runs one of the app's account actions, the biometric prompt answered with the cipher it
+    // Runs one of the app's account switches, the biometric prompt answered with the cipher it
     // was given, and waits for the action to dismiss.
     private fun withAccountActions(
         mobile: KeepMobile,
         storage: AndroidKeystoreStorage,
-        onAccountSwitched: suspend (Boolean) -> Boolean,
-        markBunkerRevokeAhead: () -> (Boolean) -> Unit = { BunkerService.markRevokeAllAhead(context) },
         action: (AccountActions, () -> Unit) -> Unit,
     ) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -502,30 +445,16 @@ class BunkerRevokeE2ETest {
                 coroutineScope = scope,
                 appContext = context,
                 onBiometricRequest = { _, _, cipher, onResult -> onResult(cipher) },
-                onAccountSwitched = onAccountSwitched,
+                onAccountSwitched = { app.onAccountSwitched() },
                 onAccountDeleted = {},
                 onLiveNodeDropped = {},
                 onStateChanged = {},
-                markBunkerRevokeAhead = markBunkerRevokeAhead,
             )
             storage.getActiveShareKey()?.let { actions.setCurrentRelays(mobile.getRelayConfig(it).frostRelays) }
             action(actions) { dismissed.complete(Unit) }
             runBlocking { withTimeout(60_000) { dismissed.await() } }
         } finally {
             scope.cancel()
-        }
-    }
-
-    // Runs the app's own import, waiting for it to finish either way.
-    private fun importThroughActions(
-        mobile: KeepMobile,
-        storage: AndroidKeystoreStorage,
-        nsec: String,
-        onAccountSwitched: suspend (Boolean) -> Boolean,
-        markBunkerRevokeAhead: () -> (Boolean) -> Unit = { BunkerService.markRevokeAllAhead(context) },
-    ) = withAccountActions(mobile, storage, onAccountSwitched, markBunkerRevokeAhead) { actions, done ->
-        actions.importNsec(nsec.toByteArray(), "bunker-e2e-import", storage.getCipherForEncryption()) { state ->
-            if (state is ImportState.Success || state is ImportState.Error) done()
         }
     }
 
@@ -576,7 +505,7 @@ class BunkerRevokeE2ETest {
     }
 
     private fun awaitStored(client: Client) =
-        awaitTrue("the client ${client.pubkey.take(8)} is stored") { Nip46ClientStore.getClient(context, client.pubkey) != null }
+        awaitTrue("the client ${client.pubkey.take(8)} is listed") { BunkerService.listedClients(app.getKeepMobile()!!).second.any { it.pubkey == client.pubkey } }
 
     private fun awaitAuthorized(mobile: KeepMobile, client: Client) =
         awaitTrue("the connect from ${client.pubkey.take(8)} is authorized") { client.pubkey in mobile.getBunkerConfig().authorizedClients }
@@ -727,7 +656,6 @@ class BunkerRevokeE2ETest {
             }
             step("relay config") { mobile.saveRelayConfig(null, relays) }
             proxy?.let { step("proxy config") { mobile.saveProxyConfig(it) } }
-            step("bunker config") { mobile.saveBunkerConfig(bunker) }
             step("denylist") { Nip46ClientStore.setDenylistForTest(context, denylist) }
             step("bunker markers") {
                 check(context.getSharedPreferences(BunkerService.BUNKER_MARKERS_PREFS, Context.MODE_PRIVATE)
@@ -737,6 +665,8 @@ class BunkerRevokeE2ETest {
                     .commit())
             }
             step("active account") { activeKey?.takeIf { it != THROWAWAY_GROUP && it !in testAccounts }?.let { switchAccount(mobile, storage, it) } }
+            // Once the device's own account is active again: a bunker config saves to the active one.
+            step("bunker config") { mobile.saveBunkerConfig(bunker) }
             step("throwaway account") { dropThrowawayAccount(mobile, storage, testAccounts) }
             testAccounts.forEach { key ->
                 step("test account ${key.take(8)}") { if (storedAccounts(storage).contains(key)) mobile.deleteShareByKey(key) }

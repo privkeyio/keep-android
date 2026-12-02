@@ -8,15 +8,12 @@ import androidx.annotation.VisibleForTesting
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import org.json.JSONArray
-import org.json.JSONObject
 
 object Nip46ClientStore {
 
     private const val PREFS_NAME = "keep_nip46_clients"
     private const val KEY_CLIENTS = "clients"
     private const val KEY_DENYLIST = "denylist"
-
-    private val lock = Any()
 
     @Volatile
     private var cachedPrefs: SharedPreferences? = null
@@ -38,48 +35,13 @@ object Nip46ClientStore {
         }
     }
 
-    fun saveClient(context: Context, pubkey: String, name: String, relays: List<String>) = synchronized(lock) {
-        val normalizedPubkey = pubkey.lowercase()
-        val clients = getClients(context).toMutableMap()
-        clients[normalizedPubkey] = Nip46ClientInfo(
-            pubkey = normalizedPubkey,
-            name = name,
-            relays = relays,
-            connectedAt = System.currentTimeMillis()
-        )
-        saveClients(context, clients)
-    }
-
-    fun getClients(context: Context): Map<String, Nip46ClientInfo> {
-        val stored = getPrefs(context).getString(KEY_CLIENTS, null) ?: return emptyMap()
-        return runCatching { parseClientsJson(stored) }.getOrDefault(emptyMap())
-    }
-
-    private fun parseClientsJson(stored: String): Map<String, Nip46ClientInfo> {
-        val json = JSONArray(stored)
-        val result = mutableMapOf<String, Nip46ClientInfo>()
-        for (i in 0 until json.length()) {
-            val obj = json.getJSONObject(i)
-            val pubkey = obj.getString("pubkey")
-            val relaysArray = obj.getJSONArray("relays")
-            val relays = (0 until relaysArray.length()).map { relaysArray.getString(it) }
-            result[pubkey] = Nip46ClientInfo(
-                pubkey = pubkey,
-                name = obj.optString("name", "Unknown"),
-                relays = relays,
-                connectedAt = obj.optLong("connectedAt", 0)
-            )
-        }
-        return result
-    }
-
-    fun getClient(context: Context, pubkey: String): Nip46ClientInfo? =
-        getClients(context)[pubkey.lowercase()]
-
-    fun removeClient(context: Context, pubkey: String) = synchronized(lock) {
-        val clients = getClients(context).toMutableMap()
-        clients.remove(pubkey.lowercase())
-        saveClients(context, clients)
+    /**
+     * Drops the client names versions before per-account bunker state kept here, device-wide.
+     * The core lists each account's clients now.
+     */
+    fun dropLegacyClients(context: Context) {
+        val prefs = getPrefs(context)
+        if (prefs.contains(KEY_CLIENTS)) prefs.edit().remove(KEY_CLIENTS).commit()
     }
 
     /**
@@ -103,24 +65,4 @@ object Nip46ClientStore {
     internal fun setDenylistForTest(context: Context, pubkeys: Set<String>) {
         getPrefs(context).edit().putString(KEY_DENYLIST, JSONArray(pubkeys.toList()).toString()).commit()
     }
-
-    private fun saveClients(context: Context, clients: Map<String, Nip46ClientInfo>) {
-        val json = JSONArray()
-        clients.values.forEach { client ->
-            json.put(JSONObject().apply {
-                put("pubkey", client.pubkey)
-                put("name", client.name)
-                put("relays", JSONArray(client.relays))
-                put("connectedAt", client.connectedAt)
-            })
-        }
-        getPrefs(context).edit().putString(KEY_CLIENTS, json.toString()).apply()
-    }
 }
-
-data class Nip46ClientInfo(
-    val pubkey: String,
-    val name: String,
-    val relays: List<String>,
-    val connectedAt: Long
-)
