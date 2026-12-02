@@ -17,10 +17,11 @@ KEYRING_SRC="${ROOT}/keys/privkeyio-signing-key.asc"
 
 REPO=privkeyio/keep-android
 
-# A signature on SHA256SUMS also vouches for the release tag, so refuse to sign
-# unless the published tag carries a release signer's GPG signature.
-git -C "$ROOT" fetch --quiet --no-tags --force "https://github.com/$REPO.git" "+refs/tags/$TAG:refs/tags/$TAG"
-"$ROOT/scripts/verify-release-tag.sh" "$TAG"
+# Refuse to sign unless the published tag carries a release signer's GPG
+# signature. It is fetched to a scratch ref so a tag that fails the check never
+# replaces the local one.
+git -C "$ROOT" fetch --quiet --no-tags --force "https://github.com/$REPO.git" "+refs/tags/$TAG:refs/verify/$TAG"
+"$ROOT/scripts/verify-release-tag.sh" "$TAG" "refs/verify/$TAG"
 
 WORK="$(mktemp -d)"
 # On failure keep $WORK: after `upload --clobber` deletes the old asset, the
