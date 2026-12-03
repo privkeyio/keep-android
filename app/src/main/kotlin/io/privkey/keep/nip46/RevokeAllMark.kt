@@ -9,7 +9,7 @@ import android.content.SharedPreferences
  * if no revoke set it again after the start read it.
  * *
  * A mark saved before the bunker was per account names none, and
- * [BunkerService.applyLegacyMarks] applies it.
+ * [BunkerService.adoptLegacyMarks] hands it to the core.
  *
  * Ceiling: a power cut can roll back a save that reported success, and the next start then
  * skips its revoke. The core records its own pending revokes first, so this covers only a

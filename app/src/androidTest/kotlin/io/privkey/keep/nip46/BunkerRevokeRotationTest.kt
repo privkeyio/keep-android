@@ -81,17 +81,15 @@ class BunkerRevokeRotationTest {
         assertEquals("other clients keep the bunker key", before.pubkey, after.pubkey)
     }
 
-    // BunkerService tells a turned-off bunker from other start failures by this message, so it
-    // must match what the core sends until the core has a typed error for it.
+    // BunkerService tells a turned-off bunker from other start failures by this error.
     @Test(timeout = 180_000L)
-    fun aTurnedOffBunkerIsRefusedWithTheMessageTheServiceMatches() {
+    fun aTurnedOffBunkerIsRefusedWithItsOwnError() {
         val mobile = setUpMobile()
         mobile.saveBunkerConfig(mobile.getBunkerConfig().copy(enabled = false))
         val refused = BunkerHandler(mobile).use { handler ->
             runCatching { handler.startBunker(listOf(FrostSignFixture.RELAY), RejectAll) }.exceptionOrNull()
         }
-        assertTrue("got $refused", refused is KeepMobileException.InitializationFailed)
-        assertEquals(BunkerService.TURNED_OFF, (refused as KeepMobileException.InitializationFailed).msg)
+        assertTrue("got $refused", refused is KeepMobileException.BunkerTurnedOff)
     }
 
     private fun setUpMobile(): KeepMobile {

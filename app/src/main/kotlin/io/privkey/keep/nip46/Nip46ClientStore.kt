@@ -45,10 +45,16 @@ object Nip46ClientStore {
     }
 
     /**
-     * Clients revoked by versions that kept a denylist. Nothing writes it now: the core
-     * replaces the connect secret on revoke. Read only by the one-time rotation for
-     * revokes made before that ([BunkerService.rotateOnceForEarlierRevokes]).
+     * Whether versions that kept a denylist revoked any client, which owes the one-time
+     * rotation for revokes made before revokes rotated ([BunkerService.adoptLegacyMarks]).
+     * A denylist that does not parse counts as one, so the rotation is not lost with it.
      */
+    fun hasEarlierRevokes(context: Context): Boolean {
+        val stored = getPrefs(context).getString(KEY_DENYLIST, null) ?: return false
+        return runCatching { JSONArray(stored).length() > 0 }.getOrDefault(true)
+    }
+
+    /** Clients revoked by versions that kept a denylist. Nothing writes it now. */
     fun getDenylist(context: Context): Set<String> {
         val stored = getPrefs(context).getString(KEY_DENYLIST, null) ?: return emptySet()
         return runCatching {
@@ -64,5 +70,10 @@ object Nip46ClientStore {
     @VisibleForTesting
     internal fun setDenylistForTest(context: Context, pubkeys: Set<String>) {
         getPrefs(context).edit().putString(KEY_DENYLIST, JSONArray(pubkeys.toList()).toString()).commit()
+    }
+
+    @VisibleForTesting
+    internal fun setRawDenylistForTest(context: Context, raw: String) {
+        getPrefs(context).edit().putString(KEY_DENYLIST, raw).commit()
     }
 }
