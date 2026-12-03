@@ -14,11 +14,13 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 KEYRING_SRC="$ROOT/keys/privkeyio-signing-key.asc"
 SIGNERS="${RELEASE_SIGNERS_FILE:-$ROOT/keys/release-signers.txt}"
 
-[ "$(git -C "$ROOT" cat-file -t "$REF" 2>/dev/null)" = tag ] \
+# Resolve the ref once, so every check below reads the same tag object.
+OID="$(git -C "$ROOT" rev-parse --verify --quiet "$REF" 2>/dev/null)" \
+  && [ "$(git -C "$ROOT" cat-file -t "$OID")" = tag ] \
   || { echo "error: $TAG is not an annotated tag" >&2; exit 1; }
 # The signature covers the name inside the tag object, not the ref, so a signed
 # old tag pushed under a new name must not pass as that release.
-OBJECT="$(git -C "$ROOT" cat-file tag "$REF")"
+OBJECT="$(git -C "$ROOT" cat-file tag "$OID")"
 NAME="$(printf '%s\n' "$OBJECT" | sed -n '1,/^$/s/^tag //p')"
 [ "$NAME" = "$TAG" ] \
   || { echo "error: $REF holds the signed tag '$NAME'" >&2; exit 1; }
@@ -34,7 +36,7 @@ export GNUPGHOME
 trap 'rm -rf "$GNUPGHOME"' EXIT
 gpg --batch --quiet --import "$KEYRING_SRC"
 
-STATUS="$(git -C "$ROOT" -c gpg.format=openpgp verify-tag --raw "$REF" 2>&1 || true)"
+STATUS="$(git -C "$ROOT" -c gpg.format=openpgp verify-tag --raw "$OID" 2>&1 || true)"
 FPR="$(printf '%s\n' "$STATUS" | awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" { print $NF; exit }')"
 if [ -z "$FPR" ] || ! printf '%s\n' "$STATUS" | grep -q '^\[GNUPG:\] GOODSIG ' \
   || printf '%s\n' "$STATUS" | grep -qE '^\[GNUPG:\] (BADSIG|ERRSIG|EXPSIG|EXPKEYSIG|REVKEYSIG) '; then

@@ -26,6 +26,7 @@ KEYRING_SRC="${ROOT}/keys/privkeyio-signing-key.asc"
 REPO=privkeyio/keep-android
 PINNED="${KEEP_RELEASE_SIGNERS:-${XDG_CONFIG_HOME:-$HOME/.config}/keep-android/release-signers.txt}"
 [ -s "$PINNED" ] || { echo "error: no pinned signer list at $PINNED" >&2; exit 1; }
+PINNED="$(realpath "$PINNED")"
 for tool in docker apksigcopier apksigner gh gpg; do
   command -v "$tool" >/dev/null || { echo "error: $tool not found on PATH" >&2; exit 1; }
 done
@@ -34,8 +35,11 @@ done
 # signature. It is fetched to a scratch ref so a tag that fails the check never
 # replaces the local one.
 git -C "$ROOT" fetch --quiet --no-tags --force "https://github.com/$REPO.git" "+refs/tags/$TAG:refs/verify/$TAG"
-RELEASE_SIGNERS_FILE="$PINNED" "$ROOT/scripts/verify-release-tag.sh" "$TAG" "refs/verify/$TAG"
-COMMIT="$(git -C "$ROOT" rev-parse "refs/verify/$TAG^{commit}")"
+# Check and build the tag object resolved here, not whatever the shared ref
+# points at later.
+TAG_OID="$(git -C "$ROOT" rev-parse --verify "refs/verify/$TAG")"
+RELEASE_SIGNERS_FILE="$PINNED" "$ROOT/scripts/verify-release-tag.sh" "$TAG" "$TAG_OID"
+COMMIT="$(git -C "$ROOT" rev-parse "$TAG_OID^{commit}")"
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
