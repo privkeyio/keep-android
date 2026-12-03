@@ -61,7 +61,7 @@ class CallerVerificationStore(context: Context) {
             sortedSignatureBytes.forEach { digest.update(it) }
             digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
         } catch (e: Exception) {
-            if (BuildConfig.DEBUG) Log.w("CallerVerificationStore", "Failed to get package signature", e)
+            if (BuildConfig.DEBUG) Log.w("CallerVerificationStore", "Failed to get package signature: ${e::class.simpleName}")
             null
         }
     }
