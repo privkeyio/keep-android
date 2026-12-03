@@ -540,6 +540,13 @@ class BunkerService : Service() {
             Nip46ClientStore.clearDenylist(context)
         }
 
+        // On the app's scope, which the service stopping right after does not cancel.
+        private fun logLegacyMarksNotApplied(context: Context) {
+            (context.applicationContext as? KeepMobileApp)?.logActivityEvent(
+                EventLogCategory.BUNKER, EventLogLevel.ERROR, "bunker", LEGACY_MARKS_NOT_APPLIED,
+            )
+        }
+
         /** Every account the marks were applied to has a new bunker URL, so its clients pair again. */
         private fun logLegacyRotation(context: Context, adopted: LegacyMarkAdoption) {
             if (adopted !is LegacyMarkAdoption.Applied || adopted.accounts.isEmpty()) return
@@ -918,7 +925,7 @@ class BunkerService : Service() {
                 // A plan that will not load is retried, and old settings that will not read
                 // have their own card.
                 if (e !is KeepMobileException.BunkerLegacyMarksUnreadable && e !is KeepMobileException.BunkerLegacyRecordUnreadable) {
-                    logActivity(EventLogCategory.BUNKER, EventLogLevel.ERROR, "bunker", LEGACY_MARKS_NOT_APPLIED)
+                    logLegacyMarksNotApplied(this)
                 }
                 throw e
             }
@@ -1046,7 +1053,7 @@ class BunkerService : Service() {
                 when (legacyMarksStartStep(failure, adopted, attempt)) {
                     LegacyMarksStartStep.RETRY -> return true
                     LegacyMarksStartStep.STUCK -> _legacyMarksStuck.value = true
-                    LegacyMarksStartStep.FAIL -> logActivity(EventLogCategory.BUNKER, EventLogLevel.ERROR, "bunker", LEGACY_MARKS_NOT_APPLIED)
+                    LegacyMarksStartStep.FAIL -> logLegacyMarksNotApplied(this)
                 }
             }
             if (BuildConfig.DEBUG) Log.e(TAG, "Failed to start bunker: ${failure::class.simpleName}")
