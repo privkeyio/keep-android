@@ -569,6 +569,20 @@ class BunkerService : Service() {
             retryLegacyMarks(context, keepMobile)
         }
 
+        internal enum class LegacyMarksStartStep { RETRY, STUCK, FAIL }
+
+        /**
+         * What a start refused over the marks from before per-account bunkers does next, with
+         * [failure] the error left once a pending plan's adopt ran ([adopted] when it returned).
+         * A plan that will not load can be a passing keystore fault, so it is retried before the
+         * user is offered the reset.
+         */
+        internal fun legacyMarksStartStep(failure: Exception, adopted: Boolean, attempt: Int): LegacyMarksStartStep = when {
+            attempt < MAX_START_RETRIES && (adopted || failure is KeepMobileException.BunkerLegacyMarksUnreadable) -> LegacyMarksStartStep.RETRY
+            failure is KeepMobileException.BunkerLegacyMarksUnreadable -> LegacyMarksStartStep.STUCK
+            else -> LegacyMarksStartStep.FAIL
+        }
+
         /** Starts the bunker again after [legacyMarksStuck], which the start sets again if the plan still will not load. */
         internal fun retryLegacyMarks(context: Context, keepMobile: io.privkey.keep.uniffi.KeepMobile) {
             if (startAfterNodeBuilt(context.applicationContext, keepMobile)) _legacyMarksStuck.value = false
@@ -1005,24 +1019,29 @@ class BunkerService : Service() {
             if (e is KeepMobileException.BunkerStoppedWhileStarting && !serving) {
                 return false
             }
-            // A plan of the marks from before per-account bunkers still names this account. The
-            // core finishes it whatever marks it is given.
             var failure: Exception = e
-            if (e is KeepMobileException.BunkerLegacyMarksPending) {
-                try {
-                    logLegacyRotation(this, BunkerHandler(keepMobile).use { it.adoptLegacyBunkerMarks(LegacyBunkerMarks(revokeAll = false, rotate = false)) })
-                    if (attempt < MAX_START_RETRIES) return true
-                } catch (adoptFailure: Exception) {
-                    failure = adoptFailure
+            if (e is KeepMobileException.BunkerLegacyMarksPending || e is KeepMobileException.BunkerLegacyMarksUnreadable) {
+                // A plan of the marks from before per-account bunkers still names this account.
+                // The core finishes it whatever marks it is given.
+                var adopted = false
+                if (e is KeepMobileException.BunkerLegacyMarksPending) {
+                    try {
+                        logLegacyRotation(this, BunkerHandler(keepMobile).use { it.adoptLegacyBunkerMarks(LegacyBunkerMarks(revokeAll = false, rotate = false)) })
+                        adopted = true
+                    } catch (adoptFailure: Exception) {
+                        failure = adoptFailure
+                    }
+                }
+                when (legacyMarksStartStep(failure, adopted, attempt)) {
+                    LegacyMarksStartStep.RETRY -> return true
+                    LegacyMarksStartStep.STUCK -> _legacyMarksStuck.value = true
+                    LegacyMarksStartStep.FAIL -> logActivity(
+                        EventLogCategory.BUNKER, EventLogLevel.ERROR, "bunker",
+                        "not started: revokes from an earlier version are not applied yet; turn the bunker on to try again",
+                    )
                 }
             }
-            // The plan will not load, which can be a passing keystore fault: retried before the
-            // user is offered the reset.
-            if (failure is KeepMobileException.BunkerLegacyMarksUnreadable) {
-                if (attempt < MAX_START_RETRIES) return true
-                _legacyMarksStuck.value = true
-            }
-            if (BuildConfig.DEBUG) Log.e(TAG, "Failed to start bunker: ${e::class.simpleName}")
+            if (BuildConfig.DEBUG) Log.e(TAG, "Failed to start bunker: ${failure::class.simpleName}")
             _status.value = BunkerStatus.ERROR
             stopSelf()
             return false
