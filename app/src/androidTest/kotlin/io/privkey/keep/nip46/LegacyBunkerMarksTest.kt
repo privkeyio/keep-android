@@ -113,7 +113,7 @@ class LegacyBunkerMarksTest {
         activate(other)
         assertEquals(owner, BunkerHandler(mobile).use { it.legacyBunkerOwner() })
 
-        assertFalse("this start's account was not rotated", BunkerService.adoptLegacyMarks(context, mobile, other))
+        BunkerService.adoptLegacyMarks(context, mobile)
         assertMarksDropped()
         assertNull(BunkerHandler(mobile).use { it.legacyBunkerOwner() })
         activate(owner)
@@ -125,10 +125,10 @@ class LegacyBunkerMarksTest {
     @Test
     fun theOwnersOwnStartIsRotated() {
         storeLegacyConfig()
-        val owner = import(OWNER_NSEC, "legacy-marks-own")
+        import(OWNER_NSEC, "legacy-marks-own")
         assertEquals(listOf(CLIENT), mobile.getBunkerConfig().authorizedClients)
 
-        assertTrue(BunkerService.adoptLegacyMarks(context, mobile, owner))
+        BunkerService.adoptLegacyMarks(context, mobile)
         assertTrue(mobile.getBunkerConfig().authorizedClients.isEmpty())
         assertMarksDropped()
     }
@@ -139,9 +139,9 @@ class LegacyBunkerMarksTest {
     fun oldSettingsThatWillNotReadKeepTheMarks() {
         storeLegacyConfig()
         storeUnloadable(CONFIG_KEY)
-        val account = import(OWNER_NSEC, "legacy-marks-unreadable")
+        import(OWNER_NSEC, "legacy-marks-unreadable")
 
-        assertThrows(KeepMobileException::class.java) { BunkerService.adoptLegacyMarks(context, mobile, account) }
+        assertThrows(KeepMobileException::class.java) { BunkerService.adoptLegacyMarks(context, mobile) }
         assertMarksKept()
     }
 
@@ -149,16 +149,15 @@ class LegacyBunkerMarksTest {
     // it with a revoke of every account, after which nothing is left to apply.
     @Test
     fun aPlanThatWillNotLoadKeepsTheMarksUntilTheUserResets() {
-        val account = import(OWNER_NSEC, "legacy-marks-plan")
+        import(OWNER_NSEC, "legacy-marks-plan")
         assertFalse(mobile.getBunkerConfig().enabled)
         storeUnloadable(PLAN_KEY)
 
-        assertThrows(KeepMobileException::class.java) { BunkerService.adoptLegacyMarks(context, mobile, account) }
+        assertThrows(KeepMobileException.BunkerLegacyMarksUnreadable::class.java) { BunkerService.adoptLegacyMarks(context, mobile) }
         assertMarksKept()
 
         BunkerService.resetLegacyMarks(context, mobile)
-        assertFalse(BunkerService.legacyMarksStuck.value)
-        assertFalse(BunkerService.adoptLegacyMarks(context, mobile, account))
+        BunkerService.adoptLegacyMarks(context, mobile)
         assertMarksDropped()
         assertEquals(LegacyMarkAdoption.NothingToApply, adoptAgain())
     }
@@ -170,12 +169,24 @@ class LegacyBunkerMarksTest {
         assertMarksKept()
     }
 
+    // A denylist that does not parse may have held revoked clients, so the rotation stays owed.
+    @Test
+    fun aDenylistThatWillNotParseStillOwesTheRotation() {
+        assertTrue(Nip46ClientStore.hasEarlierRevokes(context))
+        Nip46ClientStore.setRawDenylistForTest(context, "not json")
+        assertTrue(Nip46ClientStore.hasEarlierRevokes(context))
+        Nip46ClientStore.setDenylistForTest(context, emptySet())
+        assertFalse(Nip46ClientStore.hasEarlierRevokes(context))
+        Nip46ClientStore.clearDenylist(context)
+        assertFalse(Nip46ClientStore.hasEarlierRevokes(context))
+    }
+
     @Test
     fun withNoOldSettingsTheMarksGoUnapplied() {
-        val account = import(OWNER_NSEC, "legacy-marks-none")
+        import(OWNER_NSEC, "legacy-marks-none")
         assertNull(BunkerHandler(mobile).use { it.legacyBunkerOwner() })
 
-        assertFalse(BunkerService.adoptLegacyMarks(context, mobile, account))
+        BunkerService.adoptLegacyMarks(context, mobile)
         assertMarksDropped()
     }
 

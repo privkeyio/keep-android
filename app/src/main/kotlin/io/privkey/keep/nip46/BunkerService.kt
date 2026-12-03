@@ -519,51 +519,59 @@ class BunkerService : Service() {
          * revoke-all mark a revoke set when its core revoke failed, and a rotation owed to every
          * client revoked before revokes rotated the URL. The core stores them as a plan over the
          * accounts they apply to and applies it, and they are dropped here once it holds them.
-         * Throws, keeping them, while it cannot take them. Returns whether [account] was rotated
-         * for them on this call. Can go once no supported upgrade starts from a version before
-         * per-account bunkers.
+         * Throws, keeping them, while it cannot take them. Can go once no supported upgrade
+         * starts from a version before per-account bunkers.
          */
-        internal fun adoptLegacyMarks(context: Context, keepMobile: io.privkey.keep.uniffi.KeepMobile, account: String): Boolean {
+        internal fun adoptLegacyMarks(context: Context, keepMobile: io.privkey.keep.uniffi.KeepMobile) {
             val markers = markers(context.applicationContext)
             val marks = LegacyBunkerMarks(
                 revokeAll = markers.getBoolean(KEY_REVOKE_ALL_ON_START, false),
                 rotate = !markers.getBoolean(KEY_ROTATED_FOR_EARLIER_REVOKES, false) &&
-                    Nip46ClientStore.getDenylist(context).isNotEmpty(),
+                    Nip46ClientStore.hasEarlierRevokes(context),
             )
-            if (!marks.revokeAll && !marks.rotate) return false
+            if (!marks.revokeAll && !marks.rotate) return
             val adopted = BunkerHandler(keepMobile).use { it.adoptLegacyBunkerMarks(marks) }
+            logLegacyRotation(context, adopted)
             check(markers.edit().remove(KEY_REVOKE_ALL_ON_START).putBoolean(KEY_ROTATED_FOR_EARLIER_REVOKES, true).commit()) {
                 "could not drop the marks from before per-account bunkers"
             }
             Nip46ClientStore.clearDenylist(context)
-            return marks.rotate && adopted is LegacyMarkAdoption.Applied &&
-                adopted.accounts.any { it.equals(account, ignoreCase = true) }
+        }
+
+        /** Every account the marks were applied to has a new bunker URL, so its clients pair again. */
+        private fun logLegacyRotation(context: Context, adopted: LegacyMarkAdoption) {
+            if (adopted !is LegacyMarkAdoption.Applied || adopted.accounts.isEmpty()) return
+            (context.applicationContext as? KeepMobileApp)?.logActivityEvent(
+                EventLogCategory.BUNKER, EventLogLevel.WARN, "bunker",
+                "URL rotated because a client was revoked before this version; pair clients again",
+            )
         }
 
         /**
-         * Set when a start could not apply the marks from before per-account bunkers, which
-         * keeps the bunker off until they apply or the user resets the connections.
+         * Set when the plan of the marks from before per-account bunkers still would not load
+         * after a start's retries, which keeps the bunker off until it loads or the user resets
+         * the connections.
          */
         private val _legacyMarksStuck = MutableStateFlow(false)
         val legacyMarksStuck: StateFlow<Boolean> = _legacyMarksStuck.asStateFlow()
 
         /**
          * The user's way out when the plan of those marks will not load: every account held is
-         * revoked and rotated instead. A plan that loads, or none, is left to the start.
+         * revoked and rotated instead. A plan that loads again by then, or is gone, is left to
+         * the start.
          */
         internal fun resetLegacyMarks(context: Context, keepMobile: io.privkey.keep.uniffi.KeepMobile) {
             try {
-                BunkerHandler(keepMobile).use { it.resetUnreadableLegacyMarks() }
+                logLegacyRotation(context, BunkerHandler(keepMobile).use { it.resetUnreadableLegacyMarks() })
             } catch (_: KeepMobileException.StorageNotFound) {
             } catch (_: KeepMobileException.InvalidInput) {
             }
             retryLegacyMarks(context, keepMobile)
         }
 
-        /** Starts the bunker again after [legacyMarksStuck], which the start sets again if they still fail. */
+        /** Starts the bunker again after [legacyMarksStuck], which the start sets again if the plan still will not load. */
         internal fun retryLegacyMarks(context: Context, keepMobile: io.privkey.keep.uniffi.KeepMobile) {
-            _legacyMarksStuck.value = false
-            startAfterNodeBuilt(context.applicationContext, keepMobile)
+            if (startAfterNodeBuilt(context.applicationContext, keepMobile)) _legacyMarksStuck.value = false
         }
 
         /**
@@ -576,13 +584,14 @@ class BunkerService : Service() {
             current()?.restartIfServing()
         }
 
-        /** Starts an enabled bunker that is not running once the core has a node to serve. */
-        internal fun startAfterNodeBuilt(context: Context, keepMobile: io.privkey.keep.uniffi.KeepMobile) {
+        /** Starts an enabled bunker that is not running once the core has a node to serve. Returns whether it did. */
+        internal fun startAfterNodeBuilt(context: Context, keepMobile: io.privkey.keep.uniffi.KeepMobile): Boolean {
             // A live service's own start, and its retries, own the bunker.
-            if (current()?.serving == true) return
-            if (!runCatching { keepMobile.getBunkerConfig().enabled }.getOrDefault(false)) return
-            runCatching { start(context) }
+            if (current()?.serving == true) return false
+            if (!runCatching { keepMobile.getBunkerConfig().enabled }.getOrDefault(false)) return false
+            return runCatching { start(context) }
                 .onFailure { if (BuildConfig.DEBUG) Log.w(TAG, "Could not start the bunker after a node build: ${it::class.simpleName}") }
+                .isSuccess
         }
 
         fun start(context: Context) {
@@ -887,12 +896,7 @@ class BunkerService : Service() {
             bunkerHandler?.let { runCatching { it.stopBunker() } }
             val account = servingAccount ?: return false
             checkServingAccount(keepMobile, account, attempt)?.let { return it }
-            val rotatedForEarlierRevokes = try {
-                adoptLegacyMarks(this, keepMobile, account)
-            } catch (e: Exception) {
-                if (e !is KeepMobileException.BunkerLegacyRecordUnreadable) _legacyMarksStuck.value = true
-                throw e
-            }
+            adoptLegacyMarks(this, keepMobile)
             // After a revoke whose core revoke failed, before anything serves: retries the
             // rotation, and keeps the old URL dead while the old grants are loaded.
             if (revokeAllMark(this).isSet(account)) {
@@ -906,9 +910,6 @@ class BunkerService : Service() {
                 authorizedClientsCache.clear()
             }
             authorizedClientsCache.retainAll(runCatching { keepMobile.getBunkerConfig().authorizedClients.map { it.lowercase() }.toSet() }.getOrDefault(emptySet()))
-            if (rotatedForEarlierRevokes) {
-                logActivity(EventLogCategory.BUNKER, EventLogLevel.WARN, "bunker", "URL rotated because a client was revoked before this version; pair clients again")
-            }
             val handler = BunkerHandler(keepMobile)
             bunkerHandler = handler
             val generation = revokeGeneration.get()
@@ -1006,11 +1007,19 @@ class BunkerService : Service() {
             }
             // A plan of the marks from before per-account bunkers still names this account. The
             // core finishes it whatever marks it is given.
+            var failure: Exception = e
             if (e is KeepMobileException.BunkerLegacyMarksPending) {
-                val adopted = runCatching {
-                    BunkerHandler(keepMobile).use { it.adoptLegacyBunkerMarks(LegacyBunkerMarks(revokeAll = false, rotate = false)) }
+                try {
+                    logLegacyRotation(this, BunkerHandler(keepMobile).use { it.adoptLegacyBunkerMarks(LegacyBunkerMarks(revokeAll = false, rotate = false)) })
+                    if (attempt < MAX_START_RETRIES) return true
+                } catch (adoptFailure: Exception) {
+                    failure = adoptFailure
                 }
-                if (adopted.isSuccess && attempt < MAX_START_RETRIES) return true
+            }
+            // The plan will not load, which can be a passing keystore fault: retried before the
+            // user is offered the reset.
+            if (failure is KeepMobileException.BunkerLegacyMarksUnreadable) {
+                if (attempt < MAX_START_RETRIES) return true
                 _legacyMarksStuck.value = true
             }
             if (BuildConfig.DEBUG) Log.e(TAG, "Failed to start bunker: ${e::class.simpleName}")
