@@ -10,6 +10,8 @@ import io.privkey.keep.storage.KeystoreEncryptedPrefs
 import io.privkey.keep.uniffi.BunkerHandler
 import io.privkey.keep.uniffi.KeepMobile
 import io.privkey.keep.uniffi.KeepMobileException
+import io.privkey.keep.uniffi.LegacyBunkerMarks
+import io.privkey.keep.uniffi.LegacyMarkAdoption
 import io.privkey.keep.uniffi.ShareMetadataInfo
 import org.json.JSONArray
 import org.json.JSONObject
@@ -26,9 +28,9 @@ import java.io.File
 import java.security.KeyStore
 
 /**
- * The marks from before the bunker was per account go to the account the core moved the old
- * bunker settings to, not to whichever account starts first, and are dropped when there is no
- * such account.
+ * The marks from before the bunker was per account are handed to the core, which applies them to
+ * the account it moved the old bunker settings to, not to whichever account starts first, and
+ * are dropped here once it holds them.
  */
 @RunWith(AndroidJUnit4::class)
 class LegacyBunkerMarksTest {
@@ -75,87 +77,97 @@ class LegacyBunkerMarksTest {
             mobile.setActiveShare(account)
         }
 
-    @Test
-    fun theMarksWaitForTheAccountTheOldSettingsMovedTo() {
+    private fun storeLegacyConfig() {
         val json = JSONObject().put("enabled", true).put("authorized_clients", JSONArray(listOf(CLIENT)))
         storage.storeShareByKey(CONFIG_KEY, json.toString().toByteArray(), ShareMetadataInfo("bunker_config", 0u, 0u, 0u, ByteArray(0), false))
+    }
+
+    // Stored, then made undecryptable, so it is there but will not load.
+    private fun storeUnloadable(key: String) {
+        storage.storeShareByKey(key, "{}".toByteArray(), ShareMetadataInfo("bunker_config", 0u, 0u, 0u, ByteArray(0), false))
+        val prefs = KeystoreEncryptedPrefs.create(context, storage.sharePrefsNameFor(key))
+        check(prefs.edit().putString(SHARE_DATA, Base64.encodeToString(ByteArray(64) { 7 }, Base64.NO_WRAP)).commit())
+    }
+
+    private fun assertMarksDropped() {
+        assertFalse(markers.contains(BunkerService.KEY_REVOKE_ALL_ON_START))
+        assertTrue(markers.getBoolean(BunkerService.KEY_ROTATED_FOR_EARLIER_REVOKES, false))
+        assertTrue(Nip46ClientStore.getDenylist(context).isEmpty())
+    }
+
+    private fun assertMarksKept() {
+        assertTrue(markers.getBoolean(BunkerService.KEY_REVOKE_ALL_ON_START, false))
+        assertFalse(markers.contains(BunkerService.KEY_ROTATED_FOR_EARLIER_REVOKES))
+        assertEquals(setOf(REVOKED), Nip46ClientStore.getDenylist(context))
+    }
+
+    private fun adoptAgain(): LegacyMarkAdoption =
+        BunkerHandler(mobile).use { it.adoptLegacyBunkerMarks(LegacyBunkerMarks(revokeAll = true, rotate = true)) }
+
+    @Test
+    fun theMarksGoToTheAccountTheOldSettingsMovedToWhicheverStarts() {
+        storeLegacyConfig()
         val owner = import(OWNER_NSEC, "legacy-marks-owner")
         assertEquals("the old settings move to the only account", listOf(CLIENT), mobile.getBunkerConfig().authorizedClients)
         val other = import(OTHER_NSEC, "legacy-marks-other")
         activate(other)
         assertEquals(owner, BunkerHandler(mobile).use { it.legacyBunkerOwner() })
 
-        assertFalse(BunkerService.applyLegacyMarks(context, mobile, other, storage::heldAccountKeys))
-        assertTrue("another account's start leaves the revoke-all mark", markers.getBoolean(BunkerService.KEY_REVOKE_ALL_ON_START, false))
-        assertEquals(setOf(REVOKED), Nip46ClientStore.getDenylist(context))
-
-        activate(owner)
-        assertEquals(listOf(CLIENT), mobile.getBunkerConfig().authorizedClients)
-        assertTrue("the owner's start rotates for the earlier revokes", BunkerService.applyLegacyMarks(context, mobile, owner, storage::heldAccountKeys))
-        assertTrue("and revokes every client the old settings held", mobile.getBunkerConfig().authorizedClients.isEmpty())
-        assertFalse(markers.contains(BunkerService.KEY_REVOKE_ALL_ON_START))
-        assertTrue(markers.getBoolean(BunkerService.KEY_ROTATED_FOR_EARLIER_REVOKES, false))
-        assertTrue(Nip46ClientStore.getDenylist(context).isEmpty())
+        assertFalse("this start's account was not rotated", BunkerService.adoptLegacyMarks(context, mobile, other))
+        assertMarksDropped()
         assertNull(BunkerHandler(mobile).use { it.legacyBunkerOwner() })
+        activate(owner)
+        assertTrue("the owner's clients are revoked", mobile.getBunkerConfig().authorizedClients.isEmpty())
+        // Marks a power loss brings back find nothing left to apply them to.
+        assertEquals(LegacyMarkAdoption.NothingToApply, adoptAgain())
+    }
+
+    @Test
+    fun theOwnersOwnStartIsRotated() {
+        storeLegacyConfig()
+        val owner = import(OWNER_NSEC, "legacy-marks-own")
+        assertEquals(listOf(CLIENT), mobile.getBunkerConfig().authorizedClients)
+
+        assertTrue(BunkerService.adoptLegacyMarks(context, mobile, owner))
+        assertTrue(mobile.getBunkerConfig().authorizedClients.isEmpty())
+        assertMarksDropped()
     }
 
     // The old settings are there but will not decrypt, so they cannot move: the marks stay, and
     // the start fails rather than serve what the old settings held.
     @Test
     fun oldSettingsThatWillNotReadKeepTheMarks() {
-        val json = JSONObject().put("enabled", true).put("authorized_clients", JSONArray(listOf(CLIENT)))
-        storage.storeShareByKey(CONFIG_KEY, json.toString().toByteArray(), ShareMetadataInfo("bunker_config", 0u, 0u, 0u, ByteArray(0), false))
-        val prefs = KeystoreEncryptedPrefs.create(context, storage.sharePrefsNameFor(CONFIG_KEY))
-        check(prefs.edit().putString(SHARE_DATA, Base64.encodeToString(ByteArray(64) { 7 }, Base64.NO_WRAP)).commit())
+        storeLegacyConfig()
+        storeUnloadable(CONFIG_KEY)
         val account = import(OWNER_NSEC, "legacy-marks-unreadable")
 
-        assertThrows(KeepMobileException::class.java) { BunkerService.applyLegacyMarks(context, mobile, account, storage::heldAccountKeys) }
-        assertTrue(markers.getBoolean(BunkerService.KEY_REVOKE_ALL_ON_START, false))
-        assertFalse(markers.contains(BunkerService.KEY_ROTATED_FOR_EARLIER_REVOKES))
-        assertEquals(setOf(REVOKED), Nip46ClientStore.getDenylist(context))
+        assertThrows(KeepMobileException::class.java) { BunkerService.adoptLegacyMarks(context, mobile, account) }
+        assertMarksKept()
     }
 
-    // The old settings moved, but the core lost to which account: every account the device
-    // held, set-aside ones included, takes a revoke-all mark for its next start.
+    // A plan the core stored that will not load keeps the marks, and the user's reset replaces
+    // it with a revoke of every account, after which nothing is left to apply.
     @Test
-    fun whenTheOwnerIsLostEveryAccountIsMarked() {
-        val owner = import(OWNER_NSEC, "legacy-marks-lost-a")
-        val other = import(OTHER_NSEC, "legacy-marks-lost-b")
-        storage.storeShareByKey(OWNER_KEY, "not json".toByteArray(), ShareMetadataInfo("bunker_legacy_owner", 0u, 0u, 0u, ByteArray(0), false))
-        assertThrows(KeepMobileException.BunkerLegacyOwnerUnreadable::class.java) { BunkerHandler(mobile).use { it.legacyBunkerOwner() } }
-        check(markers.edit().remove(BunkerService.KEY_REVOKE_ALL_ACCOUNTS).commit())
-        storage.quarantineShareByKey(owner)
-        assertEquals("a set-aside share counts as held", setOf(other, owner), storage.heldAccountKeys())
+    fun aPlanThatWillNotLoadKeepsTheMarksUntilTheUserResets() {
+        val account = import(OWNER_NSEC, "legacy-marks-plan")
+        assertFalse(mobile.getBunkerConfig().enabled)
+        storeUnloadable(PLAN_KEY)
 
-        assertTrue(BunkerService.applyLegacyMarks(context, mobile, other, storage::heldAccountKeys))
-        for (account in listOf(owner, other)) assertTrue(account, RevokeAllMark(markers).isSet(account))
-        assertFalse(RevokeAllMark(markers).isSet(NOT_HELD))
-        assertFalse(markers.contains(BunkerService.KEY_REVOKE_ALL_ON_START))
-        assertTrue(Nip46ClientStore.getDenylist(context).isEmpty())
-        assertThrows("the unreadable owner record stays", KeepMobileException.BunkerLegacyOwnerUnreadable::class.java) {
-            BunkerHandler(mobile).use { it.legacyBunkerOwner() }
-        }
-        assertFalse("with the marks dropped there is nothing left to apply", BunkerService.applyLegacyMarks(context, mobile, other, storage::heldAccountKeys))
+        assertThrows(KeepMobileException::class.java) { BunkerService.adoptLegacyMarks(context, mobile, account) }
+        assertMarksKept()
 
-        // A power loss that rolls the marker file back to before the start brings the old mark
-        // back and loses the per-account ones; the next start marks every account again.
-        check(markers.edit().clear().putBoolean(BunkerService.KEY_REVOKE_ALL_ON_START, true).commit())
-        assertTrue(BunkerService.applyLegacyMarks(context, mobile, other, storage::heldAccountKeys))
-        for (account in listOf(owner, other)) assertTrue(account, RevokeAllMark(markers).isSet(account))
+        BunkerService.resetLegacyMarks(context, mobile)
+        assertFalse(BunkerService.legacyMarksStuck.value)
+        assertFalse(BunkerService.adoptLegacyMarks(context, mobile, account))
+        assertMarksDropped()
+        assertEquals(LegacyMarkAdoption.NothingToApply, adoptAgain())
     }
 
-    // A held list that cannot be read keeps everything for a later start.
     @Test
-    fun whenTheOwnerIsLostAndTheAccountsCannotBeReadTheMarksStay() {
-        val account = import(OWNER_NSEC, "legacy-marks-lost-unread")
-        storage.storeShareByKey(OWNER_KEY, "not json".toByteArray(), ShareMetadataInfo("bunker_legacy_owner", 0u, 0u, 0u, ByteArray(0), false))
-
-        assertThrows(IllegalStateException::class.java) {
-            BunkerService.applyLegacyMarks(context, mobile, account) { throw IllegalStateException("registry unreadable") }
-        }
-        assertTrue(markers.getBoolean(BunkerService.KEY_REVOKE_ALL_ON_START, false))
-        assertEquals(setOf(REVOKED), Nip46ClientStore.getDenylist(context))
-        assertThrows(KeepMobileException.BunkerLegacyOwnerUnreadable::class.java) { BunkerHandler(mobile).use { it.legacyBunkerOwner() } }
+    fun aResetWithNoPlanChangesNothing() {
+        import(OWNER_NSEC, "legacy-marks-no-plan")
+        BunkerService.resetLegacyMarks(context, mobile)
+        assertMarksKept()
     }
 
     @Test
@@ -163,9 +175,8 @@ class LegacyBunkerMarksTest {
         val account = import(OWNER_NSEC, "legacy-marks-none")
         assertNull(BunkerHandler(mobile).use { it.legacyBunkerOwner() })
 
-        assertFalse(BunkerService.applyLegacyMarks(context, mobile, account, storage::heldAccountKeys))
-        assertFalse(markers.contains(BunkerService.KEY_REVOKE_ALL_ON_START))
-        assertTrue(Nip46ClientStore.getDenylist(context).isEmpty())
+        assertFalse(BunkerService.adoptLegacyMarks(context, mobile, account))
+        assertMarksDropped()
     }
 
     private companion object {
@@ -173,8 +184,7 @@ class LegacyBunkerMarksTest {
         const val ALIAS = "keep_frost_share$SUFFIX"
         const val CONFIG_KEY = "__keep_bunker_config_v1"
         const val SHARE_DATA = "share_data"
-        const val OWNER_KEY = "__keep_bunker_legacy_owner_v1"
-        val NOT_HELD = "12".repeat(32)
+        const val PLAN_KEY = "__keep_bunker_legacy_marks_pending_v1"
         val CLIENT = "ab".repeat(32)
         val REVOKED = "cd".repeat(32)
         // The two NIP-19 test vector keys: public, used only in this test's own storage.

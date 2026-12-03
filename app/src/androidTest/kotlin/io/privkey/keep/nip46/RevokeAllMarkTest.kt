@@ -90,8 +90,8 @@ class RevokeAllMarkTest {
         assertFalse(revoked)
     }
 
-    // That one names no account, so it waits for the account the core moved the old bunker
-    // settings to (BunkerService.applyLegacyMarks) rather than going to whichever starts.
+    // That one names no account, so the core applies it to the accounts it names
+    // (BunkerService.adoptLegacyMarks) rather than it going to whichever starts.
     @Test
     fun aMarkFromBeforeAccountsIsLeftToTheLegacyOwner() {
         prefs.edit().putBoolean(BunkerService.KEY_REVOKE_ALL_ON_START, true).commit()

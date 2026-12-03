@@ -129,6 +129,8 @@ fun BunkerScreen(
     // The bunker settings from before per-account state will not load, which holds the bunker back.
     var legacyUnreadable by remember { mutableStateOf(false) }
     var confirmDiscard by remember { mutableStateOf(false) }
+    val legacyMarksStuck by BunkerService.legacyMarksStuck.collectAsState()
+    var confirmReset by remember { mutableStateOf(false) }
     var showAddDialog by remember { mutableStateOf(false) }
     var showRevokeAllDialog by remember { mutableStateOf(false) }
     var pendingRevoke by remember { mutableStateOf<String?>(null) }
@@ -148,6 +150,7 @@ fun BunkerScreen(
     val toastRotateUrlFailed = stringResource(R.string.connections_bunker_toast_rotate_url_failed)
     val toastDiscardFailed = stringResource(R.string.connections_bunker_legacy_discard_failed)
     val discardAuthTitle = stringResource(R.string.connections_bunker_legacy_discard_auth)
+    val toastResetFailed = stringResource(R.string.connections_bunker_legacy_marks_reset_failed)
 
     // On every resume, not once: a client connected from a scanned code or a link is listed
     // when the approval screen closes.
@@ -244,6 +247,16 @@ fun BunkerScreen(
             LegacyRecordUnreadableCard(
                 onRetry = { scope.launch { loadBunkerConfig() } },
                 onDiscard = { confirmDiscard = true },
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+
+        if (legacyMarksStuck) {
+            LegacyMarksStuckCard(
+                onRetry = {
+                    scope.launch { withContext(Dispatchers.IO) { BunkerService.retryLegacyMarks(context, keepMobile) } }
+                },
+                onReset = { confirmReset = true },
             )
             Spacer(modifier = Modifier.height(16.dp))
         }
@@ -430,6 +443,30 @@ fun BunkerScreen(
             },
             dismissButton = {
                 TextButton(onClick = { confirmDiscard = false }) { Text(stringResource(R.string.common_cancel)) }
+            }
+        )
+    }
+
+    if (confirmReset && legacyMarksStuck) {
+        AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            title = { Text(stringResource(R.string.connections_bunker_legacy_marks_reset_title)) },
+            text = { Text(stringResource(R.string.connections_bunker_legacy_marks_reset_message)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmReset = false
+                    scope.launch {
+                        runCatching {
+                            withContext(NonCancellable + Dispatchers.IO) { BunkerService.resetLegacyMarks(context, keepMobile) }
+                        }.onFailure {
+                            if (it is CancellationException) throw it
+                            Toast.makeText(context, toastResetFailed, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }) { Text(stringResource(R.string.connections_bunker_legacy_marks_reset_confirm)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmReset = false }) { Text(stringResource(R.string.common_cancel)) }
             }
         )
     }
@@ -865,6 +902,27 @@ private fun LegacyRecordUnreadableCard(onRetry: () -> Unit, onDiscard: () -> Uni
             Spacer(modifier = Modifier.height(8.dp))
             Button(onClick = onDiscard, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.connections_bunker_legacy_discard_button))
+            }
+        }
+    }
+}
+
+@Composable
+private fun LegacyMarksStuckCard(onRetry: () -> Unit, onReset: () -> Unit) {
+    KeepCard {
+        Column {
+            Text(
+                stringResource(R.string.connections_bunker_legacy_marks_stuck),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedButton(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.connections_bunker_legacy_retry))
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Button(onClick = onReset, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.connections_bunker_legacy_marks_reset_button))
             }
         }
     }
