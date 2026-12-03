@@ -250,13 +250,13 @@ class Nip55Activity : FragmentActivity() {
             if (nonceResult is CallerVerificationStore.NonceResult.Valid) {
                 val directCaller = callingActivity?.packageName
                 if (directCaller != null && directCaller != nonceResult.packageName) {
-                    if (BuildConfig.DEBUG) Log.w(TAG, "Nonce package mismatch: nonce=${nonceResult.packageName}, caller=$directCaller")
+                    if (BuildConfig.DEBUG) Log.w(TAG, "Nonce package mismatch")
                     clearCallerState()
                     return
                 }
                 val result = verificationStore.verifyOrTrust(nonceResult.packageName)
                 if (result is CallerVerificationStore.VerificationResult.SignatureMismatch) {
-                    if (BuildConfig.DEBUG) Log.w(TAG, "Signature mismatch for ${nonceResult.packageName}")
+                    if (BuildConfig.DEBUG) Log.w(TAG, "Signature mismatch for the nonce's package")
                     clearCallerState()
                 } else {
                     isNotificationOriginated = true
@@ -271,7 +271,7 @@ class Nip55Activity : FragmentActivity() {
         if (directCallerPackage != null && verificationStore != null) {
             val result = verificationStore.verifyOrTrust(directCallerPackage)
             if (result is CallerVerificationStore.VerificationResult.SignatureMismatch) {
-                if (BuildConfig.DEBUG) Log.w(TAG, "Signature mismatch for $directCallerPackage")
+                if (BuildConfig.DEBUG) Log.w(TAG, "Signature mismatch for the calling package")
                 clearCallerState()
             } else {
                 applyVerificationResult(directCallerPackage, result)
