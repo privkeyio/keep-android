@@ -462,6 +462,7 @@ fun BunkerScreen(
                             if (it is CancellationException) throw it
                             Toast.makeText(context, toastResetFailed, Toast.LENGTH_LONG).show()
                         }
+                        loadBunkerConfig()
                     }
                 }) { Text(stringResource(R.string.connections_bunker_legacy_marks_reset_confirm)) }
             },

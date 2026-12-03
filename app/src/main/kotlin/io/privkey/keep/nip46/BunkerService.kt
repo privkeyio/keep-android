@@ -122,6 +122,8 @@ class BunkerService : Service() {
         private const val MAX_CONCURRENT_PER_CLIENT = 3
         private const val MAX_START_RETRIES = 5
         private const val START_RETRY_DELAY_MS = 2_000L
+        private const val LEGACY_MARKS_NOT_APPLIED =
+            "not started: revokes from an earlier version are not applied yet; turn the bunker on to try again"
         private const val APPROVAL_CHANNEL_ID = "keep_bunker_approvals"
         private const val APPROVAL_NOTIFICATION_ID_BASE = 0x4E46
 
@@ -910,7 +912,16 @@ class BunkerService : Service() {
             bunkerHandler?.let { runCatching { it.stopBunker() } }
             val account = servingAccount ?: return false
             checkServingAccount(keepMobile, account, attempt)?.let { return it }
-            adoptLegacyMarks(this, keepMobile)
+            try {
+                adoptLegacyMarks(this, keepMobile)
+            } catch (e: Exception) {
+                // A plan that will not load is retried, and old settings that will not read
+                // have their own card.
+                if (e !is KeepMobileException.BunkerLegacyMarksUnreadable && e !is KeepMobileException.BunkerLegacyRecordUnreadable) {
+                    logActivity(EventLogCategory.BUNKER, EventLogLevel.ERROR, "bunker", LEGACY_MARKS_NOT_APPLIED)
+                }
+                throw e
+            }
             // After a revoke whose core revoke failed, before anything serves: retries the
             // rotation, and keeps the old URL dead while the old grants are loaded.
             if (revokeAllMark(this).isSet(account)) {
@@ -1035,10 +1046,7 @@ class BunkerService : Service() {
                 when (legacyMarksStartStep(failure, adopted, attempt)) {
                     LegacyMarksStartStep.RETRY -> return true
                     LegacyMarksStartStep.STUCK -> _legacyMarksStuck.value = true
-                    LegacyMarksStartStep.FAIL -> logActivity(
-                        EventLogCategory.BUNKER, EventLogLevel.ERROR, "bunker",
-                        "not started: revokes from an earlier version are not applied yet; turn the bunker on to try again",
-                    )
+                    LegacyMarksStartStep.FAIL -> logActivity(EventLogCategory.BUNKER, EventLogLevel.ERROR, "bunker", LEGACY_MARKS_NOT_APPLIED)
                 }
             }
             if (BuildConfig.DEBUG) Log.e(TAG, "Failed to start bunker: ${failure::class.simpleName}")
