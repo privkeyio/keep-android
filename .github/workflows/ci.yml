@@ -222,13 +222,18 @@ jobs:
           # The bunker revoke e2e runs last, against privkeyio's hosted wisp relay: the
           # app refuses loopback and private relays, so a local one would need a test
           # bypass. connectedDebugAndroidTest uninstalls the app, so it is reinstalled.
+          # The emulator has no biometric, so the e2e cannot create the app's usual
+          # biometric-bound key. FrostSignHandlerVerifyTest creates that key without
+          # auth and imports the fixture share, as the harness README describes. It then
+          # fails at its peer wait, which am instrument does not turn into an exit code.
           script: |
             ./gradlew assembleDebug assembleDebugAndroidTest --no-daemon
             testharness/nip55queryclient/build.sh
             adb install -r testharness/nip55queryclient/out/queryclient.apk
             ./gradlew connectedDebugAndroidTest --no-daemon -Pandroid.testInstrumentationRunnerArguments.crossProcessManual=1
             ./gradlew installDebug installDebugAndroidTest --no-daemon
-            BUNKER_RELAY=wss://relay1.privkey.io testharness/nip46probe/run-revoke-e2e.sh
+            adb shell am instrument -w -e frostSignManual 1 -e class io.privkey.keep.nip55.FrostSignHandlerVerifyTest io.privkey.keep.test/androidx.test.runner.AndroidJUnitRunner
+            BUNKER_RELAY=wss://relay1.privkey.io PROBE_LOG=app/build/outputs/nip46probe.log testharness/nip46probe/run-revoke-e2e.sh
 
       # The console log names the failing task but not the failing test, and the
       # emulator's build dir does not survive the job, so a red run is otherwise
@@ -243,5 +248,6 @@ jobs:
           path: |
             app/build/reports/androidTests/**
             app/build/outputs/androidTest-results/**
+            app/build/outputs/nip46probe.log
           if-no-files-found: warn
           retention-days: 7

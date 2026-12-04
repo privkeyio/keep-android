@@ -668,7 +668,8 @@ class BunkerRevokeE2ETest {
             }
             step("active account") { activeKey?.takeIf { it != THROWAWAY_GROUP && it !in testAccounts }?.let { switchAccount(mobile, storage, it) } }
             // Once the device's own account is active again: a bunker config saves to the active one.
-            step("bunker config") { mobile.saveBunkerConfig(bunker) }
+            // With no account active before the run there is none to save it to.
+            if (activeKey != null) step("bunker config") { mobile.saveBunkerConfig(bunker) }
             step("throwaway account") { dropThrowawayAccount(mobile, storage, testAccounts) }
             testAccounts.forEach { key ->
                 step("test account ${key.take(8)}") { if (storedAccounts(storage).contains(key)) mobile.deleteShareByKey(key) }
