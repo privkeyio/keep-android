@@ -65,7 +65,9 @@ import java.util.UUID
 import javax.crypto.Cipher
 
 private const val TAG = "KeepMobileApp"
-private val DEFAULT_NODE_RELAYS = listOf("wss://relay.damus.io", "wss://nos.lol", "wss://relay.primal.net")
+// Used only when the saved FROST relay list is empty or unreadable. coracle carries
+// FROST's kind-24242 events and is keep-core's default; nos.lol carries them too.
+private val DEFAULT_NODE_RELAYS = listOf("wss://bucket.coracle.social", "wss://nos.lol")
 private const val EVENT_LOG_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
 
 class KeepMobileApp : Application() {
