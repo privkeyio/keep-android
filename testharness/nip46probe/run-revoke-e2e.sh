@@ -2,13 +2,15 @@
 # Runs BunkerRevokeE2ETest on the connected device and serves the probe requests it
 # writes to the app's files/bunker-e2e directory. Expects the debug app and its test
 # APK to be installed (./gradlew installDebug installDebugAndroidTest). Set
-# BUNKER_RELAY to run the bunker on a relay other than the fixture relay.
+# BUNKER_RELAY to run the bunker, and the nodes the test builds, on a relay
+# other than the fixture relay, and PROBE_LOG to keep the probe's diagnostics
+# at a path of your choice.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 pkg=io.privkey.keep
 log="$(mktemp)"
-probe_log="$log.probe"
+probe_log="${PROBE_LOG:-$log.probe}"
 
 cargo build --release --quiet --manifest-path "$here/Cargo.toml"
 probe="$here/target/release/nip46probe"
