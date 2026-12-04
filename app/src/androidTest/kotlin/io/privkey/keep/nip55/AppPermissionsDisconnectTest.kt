@@ -51,8 +51,10 @@ class AppPermissionsDisconnectTest {
             }
         }
         compose.onNodeWithText("Disconnect Client").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Auto-disconnect after").assertDoesNotExist()
 
         state = state.copy(isLoading = false, nip46Account = "b".repeat(64))
         compose.onNodeWithText("Disconnect Client").performScrollTo().assertIsEnabled()
+        compose.onNodeWithText("Auto-disconnect after").assertExists()
     }
 }
