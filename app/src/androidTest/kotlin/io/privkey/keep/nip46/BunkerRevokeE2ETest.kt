@@ -336,6 +336,16 @@ class BunkerRevokeE2ETest {
                 BunkerService.restartAfterNodeDrop()
                 assertEquals(url5, awaitRunning(previous = url6))
                 assertOk(settled("sign", c9.secret, url5, "1", "30"))
+
+                // A revoke of every client an earlier version of the app saved, when its core
+                // recorded none ahead, is handed to the core at the account's next start.
+                stopService()
+                check(markers().edit().putStringSet(BunkerService.KEY_REVOKE_ALL_ACCOUNTS, setOf(throwaway)).commit())
+                BunkerService.start(context)
+                val url7 = awaitRunning(previous = null)
+                val handedOver = System.currentTimeMillis()
+                assertRefused("a revoke an earlier version owed must take the remembered grant", settled("sign", c9.secret, url7, "1", "15"), c9.pubkey, handedOver)
+                assertTrue("the saved mark goes once the core revoked", BunkerService.earlierRevokeAllAccounts(context).isEmpty())
             }
             passed = true
         } finally {
@@ -669,6 +679,7 @@ class BunkerRevokeE2ETest {
             // Once the device's own account is active again: a bunker config saves to the active one.
             step("bunker config") { mobile.saveBunkerConfig(bunker) }
             step("throwaway account") { dropThrowawayAccount(mobile, storage, testAccounts) }
+            step("revoke mark") { BunkerService.dropEarlierRevokeAll(context, THROWAWAY_GROUP) }
             testAccounts.forEach { key ->
                 step("test account ${key.take(8)}") { if (storedAccounts(storage).contains(key)) mobile.deleteShareByKey(key) }
             }

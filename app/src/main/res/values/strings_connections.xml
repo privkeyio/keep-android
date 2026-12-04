@@ -129,6 +129,7 @@
     <string name="connections_bunker_legacy_discard_auth_subtitle">Authenticate to discard the old bunker settings</string>
     <string name="connections_bunker_legacy_discard_failed">The old bunker settings could not be discarded. Try again.</string>
     <string name="connections_bunker_legacy_marks_stuck">Revokes made in an earlier version of Keep could not be applied, so the bunker cannot run. If this keeps happening after a retry, reset the bunker connections.</string>
+    <string name="connections_bunker_owed_revokes_stuck">Revokes Keep still has to apply could not be read, so the bunker cannot run. If this keeps happening after a retry, reset the bunker connections.</string>
     <string name="connections_bunker_legacy_marks_reset_button">Reset bunker connections</string>
     <string name="connections_bunker_legacy_marks_reset_title">Reset bunker connections?</string>
     <string name="connections_bunker_legacy_marks_reset_message">Every app paired through the bunker, on every account on this device, is disconnected. Each account\'s bunker gets a new URL, and each app has to be paired again.</string>
