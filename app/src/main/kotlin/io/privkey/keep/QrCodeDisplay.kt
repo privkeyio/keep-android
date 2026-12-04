@@ -303,7 +303,7 @@ fun AnimatedQrCodeDisplay(
         bitmaps = generated
     }
 
-    // Released only once the UI has moved off these bitmaps, so no draw can reach a recycled one.
+    // Zeroed once the UI has moved off these bitmaps.
     DisposableEffect(bitmaps) {
         val shown = bitmaps
         onDispose { shown.forEach { it.wipe() } }
@@ -354,10 +354,12 @@ fun AnimatedQrCodeDisplay(
     )
 }
 
+// A mutable bitmap is only zeroed and left for the collector to free, about 360 KB of native
+// memory each until then. A layer was seen recording a draw of a bitmap already wiped, which a
+// recycled bitmap crashes and a zeroed one draws blank. Recycle again once that draw is explained.
 internal fun Bitmap.wipe() {
     if (isRecycled) return
-    if (isMutable) eraseColor(0)
-    recycle()
+    if (isMutable) eraseColor(0) else recycle()
 }
 
 // withContext returns only after its block finishes, so a cancelled caller still sees and wipes what was made.
