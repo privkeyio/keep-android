@@ -48,7 +48,7 @@ private suspend fun readOverrideOrdinal(
     ?.toSignPolicy()
     ?.ordinal
 
-private data class AppState(
+internal data class AppState(
     val label: String? = null,
     val icon: Drawable? = null,
     val isVerified: Boolean = true,
@@ -222,7 +222,7 @@ private fun RevokeAllPermissionsDialog(
 }
 
 @Composable
-private fun AppPermissionsListContent(
+internal fun AppPermissionsListContent(
     padding: PaddingValues,
     packageName: String,
     appState: AppState,
@@ -258,42 +258,45 @@ private fun AppPermissionsListContent(
             )
         }
 
-        item {
-            AppExpirySelector(
-                currentExpiry = appSettings?.expiresAt,
-                expanded = expiryDropdownExpanded,
-                onExpandedChange = onExpiryDropdownExpandedChange,
-                onDurationSelected = { duration ->
-                    coroutineScope.launch {
-                        val renewed = try {
-                            withContext(Dispatchers.IO) {
-                                permissionStore.setAppExpiry(
-                                    packageName,
-                                    duration,
-                                    signPolicyStore,
-                                    (context.applicationContext as? KeepMobileApp)?.getAutoSigningSafeguards()
+        // Its result copies the state it started from, so not before that state has loaded.
+        if (!appState.isLoading) {
+            item {
+                AppExpirySelector(
+                    currentExpiry = appSettings?.expiresAt,
+                    expanded = expiryDropdownExpanded,
+                    onExpandedChange = onExpiryDropdownExpandedChange,
+                    onDurationSelected = { duration ->
+                        coroutineScope.launch {
+                            val renewed = try {
+                                withContext(Dispatchers.IO) {
+                                    permissionStore.setAppExpiry(
+                                        packageName,
+                                        duration,
+                                        signPolicyStore,
+                                        (context.applicationContext as? KeepMobileApp)?.getAutoSigningSafeguards()
+                                    )
+                                }
+                            } catch (e: Exception) {
+                                if (e is CancellationException) throw e
+                                if (BuildConfig.DEBUG) Log.e("AppPermissions", "Failed to update expiry", e)
+                                false
+                            }
+                            if (!renewed) Toast.makeText(context, toastExpiryError, Toast.LENGTH_SHORT).show()
+                            val (settings, permissions, override) = withContext(Dispatchers.IO) {
+                                Triple(
+                                    permissionStore.getAppSettings(packageName),
+                                    runCatching { permissionStore.getPermissionsForCaller(packageName) }
+                                        .getOrDefault(appState.permissions),
+                                    runCatching { readOverrideOrdinal(signPolicyStore, permissionStore, packageName) }
+                                        .getOrNull()
                                 )
                             }
-                        } catch (e: Exception) {
-                            if (e is CancellationException) throw e
-                            if (BuildConfig.DEBUG) Log.e("AppPermissions", "Failed to update expiry", e)
-                            false
+                            onAppSettingsChange(settings)
+                            onAppStateChange(appState.copy(permissions = permissions, signPolicyOverride = override))
                         }
-                        if (!renewed) Toast.makeText(context, toastExpiryError, Toast.LENGTH_SHORT).show()
-                        val (settings, permissions, override) = withContext(Dispatchers.IO) {
-                            Triple(
-                                permissionStore.getAppSettings(packageName),
-                                runCatching { permissionStore.getPermissionsForCaller(packageName) }
-                                    .getOrDefault(appState.permissions),
-                                runCatching { readOverrideOrdinal(signPolicyStore, permissionStore, packageName) }
-                                    .getOrNull()
-                            )
-                        }
-                        onAppSettingsChange(settings)
-                        onAppStateChange(appState.copy(permissions = permissions, signPolicyOverride = override))
                     }
-                }
-            )
+                )
+            }
         }
 
         if (signPolicyStore != null && !appState.isLoading) {
@@ -423,6 +426,8 @@ private fun AppPermissionsListContent(
             Spacer(modifier = Modifier.height(8.dp))
             Button(
                 onClick = onShowRevokeAllDialog,
+                // A bunker client's revoke names the account the load finds, so not before it.
+                enabled = !appState.isLoading,
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
             ) {

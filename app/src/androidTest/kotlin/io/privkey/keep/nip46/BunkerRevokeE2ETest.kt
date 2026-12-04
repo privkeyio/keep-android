@@ -11,6 +11,7 @@ import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -235,7 +236,7 @@ class BunkerRevokeE2ETest {
             awaitAuthorized(mobile, c6)
             awaitStored(c6)
             screen = Screen.Disconnect(c6.pubkey)
-            compose.waitUntil(30_000) { compose.onAllNodesWithText("Disconnect Client").fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(30_000) { compose.onAllNodes(hasText("Disconnect Client") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Disconnect Client").performScrollTo().performClick()
             compose.onNodeWithText("Disconnect").performClick()
             val url4 = awaitRunning(previous = url3b)
