@@ -119,7 +119,7 @@ jobs:
 
   instrumented-tests:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       contents: read
     if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)
@@ -159,7 +159,9 @@ jobs:
       - name: Cache Rust
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: keep/keep-mobile
+          workspaces: |
+            keep/keep-mobile
+            testharness/nip46probe
 
       # See aarch64 job for rationale.
       - name: Cache Rust build outputs
@@ -217,11 +219,16 @@ jobs:
           # The NIP-55 cross-process tests need the harness client installed as a
           # separate app. It is built after the app so the build-tools Gradle fetched
           # are on disk, and the flag makes a missing client fail the run, not skip.
+          # The bunker revoke e2e runs last, against privkeyio's hosted wisp relay: the
+          # app refuses loopback and private relays, so a local one would need a test
+          # bypass. connectedDebugAndroidTest uninstalls the app, so it is reinstalled.
           script: |
             ./gradlew assembleDebug assembleDebugAndroidTest --no-daemon
             testharness/nip55queryclient/build.sh
             adb install -r testharness/nip55queryclient/out/queryclient.apk
             ./gradlew connectedDebugAndroidTest --no-daemon -Pandroid.testInstrumentationRunnerArguments.crossProcessManual=1
+            ./gradlew installDebug installDebugAndroidTest --no-daemon
+            BUNKER_RELAY=wss://relay1.privkey.io testharness/nip46probe/run-revoke-e2e.sh
 
       # The console log names the failing task but not the failing test, and the
       # emulator's build dir does not survive the job, so a red run is otherwise

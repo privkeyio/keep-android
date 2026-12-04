@@ -2,7 +2,8 @@
 # Runs BunkerRevokeE2ETest on the connected device and serves the probe requests it
 # writes to the app's files/bunker-e2e directory. Expects the debug app and its test
 # APK to be installed (./gradlew installDebug installDebugAndroidTest). Set
-# BUNKER_RELAY to run the bunker on a relay other than the fixture relay.
+# BUNKER_RELAY to run the bunker, and the nodes the test builds, on a relay
+# other than the fixture relay.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"

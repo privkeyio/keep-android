@@ -43,9 +43,10 @@ object FrostSignTestSupport {
         mobile: KeepMobile,
         storage: AndroidKeystoreStorage,
         requestId: String,
+        relay: String = FrostSignFixture.RELAY,
     ) {
         withCipher(storage, requestId, requireNotNull(storage.getCipherForDecryption()) { "decryption cipher must not be null" }) {
-            mobile.initialize(listOf(FrostSignFixture.RELAY))
+            mobile.initialize(listOf(relay))
         }
     }
 

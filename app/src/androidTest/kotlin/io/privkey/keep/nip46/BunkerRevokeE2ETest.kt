@@ -88,6 +88,8 @@ class BunkerRevokeE2ETest {
     val compose = createComposeRule()
 
     private val context: Context get() = InstrumentationRegistry.getInstrumentation().targetContext
+    // The relay the bunker and every node of this run use; the fixture relay unless the harness names one.
+    private val relay: String get() = InstrumentationRegistry.getArguments().getString(RELAY_ARG) ?: FrostSignFixture.RELAY
     private val app: KeepMobileApp get() = context.applicationContext as KeepMobileApp
     private val dir by lazy { File(context.filesDir, "bunker-e2e") }
     private val savedFile by lazy { File(context.filesDir, "bunker-e2e-saved.json") }
@@ -117,8 +119,7 @@ class BunkerRevokeE2ETest {
         try {
             val secondAccount = importSecondAccount(mobile, storage)
             importThrowawayAccount(mobile, storage)
-            val bunkerRelay = InstrumentationRegistry.getArguments().getString(RELAY_ARG) ?: FrostSignFixture.RELAY
-            mobile.saveRelayConfig(null, RelayConfigInfo(saved.relays.frostRelays, saved.relays.profileRelays, listOf(bunkerRelay)))
+            mobile.saveRelayConfig(null, RelayConfigInfo(saved.relays.frostRelays, saved.relays.profileRelays, listOf(relay)))
             mobile.saveBunkerConfig(BunkerConfigInfo(true, emptyList()))
             markers().edit().putBoolean(BunkerService.KEY_ROTATED_FOR_EARLIER_REVOKES, true).commit()
             // Fresh keys, so requests an earlier run left on the relay never reach this bunker.
@@ -166,11 +167,11 @@ class BunkerRevokeE2ETest {
             val proxy = checkNotNull(saved.proxy)
             try {
                 app.saveProxyConfig(ProxyConfigInfo(false, (proxy.port.toInt() % 65_000 + 1).toUShort()))
-                FrostSignTestSupport.initializeWithDecryptContext(mobile, storage, "bunker-e2e-proxy-init")
+                FrostSignTestSupport.initializeWithDecryptContext(mobile, storage, "bunker-e2e-proxy-init", relay)
                 assertOk(settled("sign", c1.secret, url1, "1", "30"))
             } finally {
                 app.saveProxyConfig(proxy)
-                FrostSignTestSupport.initializeWithDecryptContext(mobile, storage, "bunker-e2e-proxy-restore")
+                FrostSignTestSupport.initializeWithDecryptContext(mobile, storage, "bunker-e2e-proxy-restore", relay)
             }
             assertOk(settled("sign", c1.secret, url1, "1", "30"))
 
@@ -283,7 +284,7 @@ class BunkerRevokeE2ETest {
                 assertEquals("the switch must activate the new account", secondAccount, storage.getActiveShareKey())
                 awaitTrue("the switch stops the previous account's bunker") { BunkerService.current() == null }
                 assertNull("the previous account's URL is not shown under the new one", BunkerService.bunkerUrl.value)
-                FrostSignTestSupport.initializeWithDecryptContext(mobile, storage, "bunker-e2e-switch-init")
+                FrostSignTestSupport.initializeWithDecryptContext(mobile, storage, "bunker-e2e-switch-init", relay)
                 val second = mobile.getBunkerConfig()
                 assertEquals(secondAccount, second.account)
                 assertFalse("the new account's bunker starts off", second.enabled)
@@ -306,7 +307,7 @@ class BunkerRevokeE2ETest {
                 withAccountActions(mobile, storage) { actions, done -> actions.switchAccount(account(storage, throwaway), done) }
                 assertEquals(throwaway, storage.getActiveShareKey())
                 awaitTrue("the switch stops the second account's bunker") { BunkerService.current() == null }
-                FrostSignTestSupport.initializeWithDecryptContext(mobile, storage, "bunker-e2e-switch-back-init")
+                FrostSignTestSupport.initializeWithDecryptContext(mobile, storage, "bunker-e2e-switch-back-init", relay)
                 BunkerService.startAfterNodeBuilt(context, mobile)
                 val first = mobile.getBunkerConfig()
                 assertTrue("the first account's bunker stays on", first.enabled)
@@ -320,7 +321,7 @@ class BunkerRevokeE2ETest {
                 // no halt from the app: a restart must not serve it.
                 switchAccount(mobile, storage, secondAccount)
                 mobile.saveBunkerConfig(mobile.getBunkerConfig().copy(enabled = false))
-                FrostSignTestSupport.initializeWithDecryptContext(mobile, storage, "bunker-e2e-race-init")
+                FrostSignTestSupport.initializeWithDecryptContext(mobile, storage, "bunker-e2e-race-init", relay)
                 BunkerService.restartAfterNodeDrop()
                 awaitTrue("a start for an account no longer active stops when the active one is off") {
                     BunkerService.current() == null && BunkerService.status.value != BunkerStatus.RUNNING
@@ -332,7 +333,7 @@ class BunkerRevokeE2ETest {
                 BunkerService.startAfterNodeBuilt(context, mobile)
                 assertEquals("the second account keeps its URL", url6, awaitRunning(previous = null))
                 switchAccount(mobile, storage, throwaway)
-                FrostSignTestSupport.initializeWithDecryptContext(mobile, storage, "bunker-e2e-race-back-init")
+                FrostSignTestSupport.initializeWithDecryptContext(mobile, storage, "bunker-e2e-race-back-init", relay)
                 BunkerService.restartAfterNodeDrop()
                 assertEquals(url5, awaitRunning(previous = url6))
                 assertOk(settled("sign", c9.secret, url5, "1", "30"))
@@ -488,7 +489,7 @@ class BunkerRevokeE2ETest {
         }
         check(info.groupPubkey == THROWAWAY_GROUP) { "unexpected throwaway key ${info.groupPubkey}" }
         if (storage.getActiveShareKey() != THROWAWAY_GROUP) switchAccount(mobile, storage, THROWAWAY_GROUP)
-        FrostSignTestSupport.initializeWithDecryptContext(mobile, storage, "bunker-e2e-init")
+        FrostSignTestSupport.initializeWithDecryptContext(mobile, storage, "bunker-e2e-init", relay)
     }
 
     private fun stopService() {
