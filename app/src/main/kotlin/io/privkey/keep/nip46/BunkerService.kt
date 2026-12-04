@@ -79,6 +79,15 @@ internal fun revokedClientSet(
     pending: Collection<String>,
 ): Set<String> = (pubkeys ?: (configured + cached + pending)).map { it.lowercase() }.toSet()
 
+/** A core record a bunker start needs that is stored but will not load. */
+internal enum class UnreadableBunkerRecord {
+    /** The plan of the marks from before per-account bunkers. */
+    LEGACY_MARKS,
+
+    /** The revokes the core still owes. */
+    OWED_REVOKES,
+}
+
 /**
  * Whether a connect save from a bunker started at [generation] comes after a revoke that
  * covers its client: one of that client ([clientRevokedAt], null if never revoked), or one
@@ -86,6 +95,14 @@ internal fun revokedClientSet(
  */
 internal fun revokedSince(generation: Long, everyClientRevokedAt: Long, clientRevokedAt: Long?): Boolean =
     maxOf(everyClientRevokedAt, clientRevokedAt ?: 0L) > generation
+
+/**
+ * The revoke mark for a client a start at [startGeneration] cut off, given its [current] one.
+ * The start's own generation refuses saves from earlier starts and admits a pairing again on
+ * this one, which the cut-off client can only make with the credentials this start serves.
+ */
+internal fun cutOffRevokedAt(startGeneration: Long, current: Long?): Long =
+    maxOf(startGeneration, current ?: 0L)
 
 /**
  * Whether a `nostrconnect://` client the core just accepted is admitted past the request gate:
@@ -171,13 +188,13 @@ class BunkerService : Service() {
             return chosen
         }
 
-        /** Whether every client of [account] is to be revoked before its next start serves. */
-        internal fun revokeAllPending(context: Context, account: String): Boolean = revokeAllMark(context).isSet(account)
-
         internal const val BUNKER_MARKERS_PREFS = "keep_bunker_markers"
         internal const val KEY_ROTATED_FOR_EARLIER_REVOKES = "rotated_for_earlier_revokes"
         internal const val KEY_REVOKE_ALL_ON_START = "revoke_all_on_start"
         internal const val KEY_REVOKE_ALL_ACCOUNTS = "revoke_all_accounts"
+
+        /** The core's `action` for each client a start cut off by revoking every client. */
+        internal const val REVOKED_WITH_EVERY_CLIENT = "revoked_with_every_client"
         private const val START_SETTLE_TIMEOUT_MS = 5_000L
         private const val START_SETTLE_POLL_MS = 25L
 
@@ -387,9 +404,9 @@ class BunkerService : Service() {
          * connect secret and stops the bunker, which this restarts. The bunker key stays, so
          * other clients keep their remembered grants. Returns the saved bunker config.
          *
-         * When the core revoke fails the old secret may still work, so the bunker key and
-         * secret are rotated at once, which also orphans every grant, and every client is
-         * revoked before the next start serves.
+         * The core records each revoke as owed before it starts, and when one fails it
+         * rotates the credentials, so the old secret stops working. The next start applies
+         * what is still owed, and revokes every client if that fails again.
          *
          * Revokes only the clients of [account], the account the caller read the list for.
          * Throws [KeepMobileException.BunkerConfigChanged], revoking nothing, once another
@@ -441,26 +458,40 @@ class BunkerService : Service() {
                     if (pubkeys == null) {
                         revokeAllClientsInEngine(keepMobile, configAccount)
                     } else {
-                        revoked.forEach { revokeClientInEngine(keepMobile, it, configAccount) }
+                        // Each revoke is tried, so the core records every one as owed.
+                        var first: Exception? = null
+                        revoked.forEach {
+                            try {
+                                revokeClientInEngine(keepMobile, it, configAccount)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                if (first == null) first = e
+                            }
+                        }
+                        first?.let { throw it }
                     }
                     null
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    // Only this account's: a switch since is refused by the core, and switched away
-                    // from this bunker, which then serves nothing of it.
-                    runCatching { BunkerHandler(keepMobile).use { it.rotateBunkerCredentials(configAccount) } }.exceptionOrNull()?.let(e::addSuppressed)
+                    // The core records the revoke as owed first, and rotates the credentials
+                    // where the revoke fails. Its record may not have been saved either, so the
+                    // account's next start revokes every client unless the core refused the
+                    // account, revoking nothing.
+                    if (e !is KeepMobileException.BunkerConfigChanged) {
+                        runCatching { markRevokeAll(context, configAccount) }
+                            .onFailure { if (BuildConfig.DEBUG) Log.e(TAG, "Revoke-all mark not saved: ${it::class.simpleName}") }
+                    }
                     e
                 }
                 if (pubkeys == null || failure != null) everyClientRevokedAt.accumulateAndGet(generation, ::maxOf)
-                failure?.let { it to configAccount }
+                failure
             }
             if (nothingChosen) return keepMobile.getBunkerConfig()
             clientListChanged()
-            // The mark holds in memory even when it cannot be saved, so the restart revokes first.
-            revokeFailure?.let { (e, failedAccount) -> runCatching { revokeAllMark(context).set(failedAccount) }.exceptionOrNull()?.let(e::addSuppressed) }
             current()?.restartIfServing()
-            revokeFailure?.let { throw it.first }
+            revokeFailure?.let { throw it }
             return keepMobile.getBunkerConfig()
         }
 
@@ -490,17 +521,30 @@ class BunkerService : Service() {
 
         private fun markers(context: Context) = context.getSharedPreferences(BUNKER_MARKERS_PREFS, Context.MODE_PRIVATE)
 
-        private var revokeAllMarkInstance: RevokeAllMark? = null
+        /**
+         * The accounts owed a revoke of every client, saved when a core revoke failed, here and
+         * by earlier versions of the app. The core may not have saved what it owed when its
+         * storage failed, so this copy is kept outside it. Each is handed to the core at that
+         * account's next start, and dropped once that revoke lands. A delete keeps it: an account
+         * imported again starts with nothing paired, so a revoke of every client costs nothing.
+         */
+        internal fun earlierRevokeAllAccounts(context: Context): Set<String> =
+            markers(context).getStringSet(KEY_REVOKE_ALL_ACCOUNTS, null).orEmpty().toSet()
 
         @Synchronized
-        private fun revokeAllMark(context: Context): RevokeAllMark =
-            revokeAllMarkInstance ?: RevokeAllMark(markers(context.applicationContext)).also { revokeAllMarkInstance = it }
+        private fun markRevokeAll(context: Context, account: String) {
+            val all = earlierRevokeAllAccounts(context) + account.lowercase()
+            check(markers(context).edit().putStringSet(KEY_REVOKE_ALL_ACCOUNTS, all).commit()) { "could not save the revoke-all mark" }
+        }
 
-        /** Drops the in-memory marks, so a test's marks do not outlive its saved ones. */
-        @androidx.annotation.VisibleForTesting
         @Synchronized
-        internal fun resetRevokeAllMarkForTest() {
-            revokeAllMarkInstance = null
+        internal fun dropEarlierRevokeAll(context: Context, account: String) {
+            val left = earlierRevokeAllAccounts(context) - account.lowercase()
+            check(
+                markers(context).edit()
+                    .apply { if (left.isEmpty()) remove(KEY_REVOKE_ALL_ACCOUNTS) else putStringSet(KEY_REVOKE_ALL_ACCOUNTS, left) }
+                    .commit()
+            ) { "could not clear the revoke-all mark" }
         }
 
         /**
@@ -557,44 +601,63 @@ class BunkerService : Service() {
         }
 
         /**
-         * Set when the plan of the marks from before per-account bunkers still would not load
-         * after a start's retries, which keeps the bunker off until it loads or the user resets
-         * the connections.
+         * Set when a record the start needs still would not load after a start's retries,
+         * which keeps the bunker off until it loads or the user resets the connections.
          */
-        private val _legacyMarksStuck = MutableStateFlow(false)
-        val legacyMarksStuck: StateFlow<Boolean> = _legacyMarksStuck.asStateFlow()
+        private val _unreadableRecord = MutableStateFlow<UnreadableBunkerRecord?>(null)
+        internal val unreadableRecord: StateFlow<UnreadableBunkerRecord?> = _unreadableRecord.asStateFlow()
 
         /**
-         * The user's way out when the plan of those marks will not load: every account held is
-         * revoked and rotated instead. A plan that loads again by then, or is gone, is left to
-         * the start.
+         * The user's way out when [record] will not load: every client of every account held is
+         * revoked, and each account rotated before it serves. A record that loads again by then,
+         * or is gone, is left to the start.
          */
-        internal fun resetLegacyMarks(context: Context, keepMobile: io.privkey.keep.uniffi.KeepMobile) {
+        internal fun resetUnreadableRecord(
+            context: Context,
+            keepMobile: io.privkey.keep.uniffi.KeepMobile,
+            record: UnreadableBunkerRecord,
+        ) {
             try {
-                logLegacyRotation(context, BunkerHandler(keepMobile).use { it.resetUnreadableLegacyMarks() })
+                when (record) {
+                    UnreadableBunkerRecord.LEGACY_MARKS ->
+                        logLegacyRotation(context, BunkerHandler(keepMobile).use { it.resetUnreadableLegacyMarks() })
+                    UnreadableBunkerRecord.OWED_REVOKES -> {
+                        BunkerHandler(keepMobile).use { it.resetUnreadableBunkerRevokes() }
+                        (context.applicationContext as? KeepMobileApp)?.logActivityEvent(
+                            EventLogCategory.BUNKER, EventLogLevel.WARN, "bunker",
+                            "Bunker connections reset; every app is disconnected and needs pairing again",
+                        )
+                    }
+                }
             } catch (_: KeepMobileException.StorageNotFound) {
             } catch (_: KeepMobileException.InvalidInput) {
             }
-            retryLegacyMarks(context, keepMobile)
+            retryUnreadableRecord(context, keepMobile)
         }
 
-        internal enum class LegacyMarksStartStep { RETRY, STUCK, FAIL }
+        internal enum class UnreadableStartStep { RETRY, STUCK, FAIL }
+
+        private fun Exception.unreadableRecord(): UnreadableBunkerRecord? = when (this) {
+            is KeepMobileException.BunkerLegacyMarksUnreadable -> UnreadableBunkerRecord.LEGACY_MARKS
+            is KeepMobileException.BunkerRevokesUnreadable -> UnreadableBunkerRecord.OWED_REVOKES
+            else -> null
+        }
 
         /**
-         * What a start refused over the marks from before per-account bunkers does next, with
-         * [failure] the error left once a pending plan's adopt ran ([adopted] when it returned).
-         * A plan that will not load can be a passing keystore fault, so it is retried before the
-         * user is offered the reset.
+         * What a start refused over a record it needs does next, with [failure] the error left
+         * once a pending plan's adopt ran ([adopted] when it returned). A record that will not
+         * load can be a passing keystore fault, so it is retried before the user is offered the
+         * reset.
          */
-        internal fun legacyMarksStartStep(failure: Exception, adopted: Boolean, attempt: Int): LegacyMarksStartStep = when {
-            attempt < MAX_START_RETRIES && (adopted || failure is KeepMobileException.BunkerLegacyMarksUnreadable) -> LegacyMarksStartStep.RETRY
-            failure is KeepMobileException.BunkerLegacyMarksUnreadable -> LegacyMarksStartStep.STUCK
-            else -> LegacyMarksStartStep.FAIL
+        internal fun unreadableStartStep(failure: Exception, adopted: Boolean, attempt: Int): UnreadableStartStep = when {
+            attempt < MAX_START_RETRIES && (adopted || failure.unreadableRecord() != null) -> UnreadableStartStep.RETRY
+            failure.unreadableRecord() != null -> UnreadableStartStep.STUCK
+            else -> UnreadableStartStep.FAIL
         }
 
-        /** Starts the bunker again after [legacyMarksStuck], which the start sets again if the plan still will not load. */
-        internal fun retryLegacyMarks(context: Context, keepMobile: io.privkey.keep.uniffi.KeepMobile) {
-            if (startAfterNodeBuilt(context.applicationContext, keepMobile)) _legacyMarksStuck.value = false
+        /** Starts the bunker again after [unreadableRecord], which the start sets again if the record still will not load. */
+        internal fun retryUnreadableRecord(context: Context, keepMobile: io.privkey.keep.uniffi.KeepMobile) {
+            if (startAfterNodeBuilt(context.applicationContext, keepMobile)) _unreadableRecord.value = null
         }
 
         /**
@@ -929,17 +992,12 @@ class BunkerService : Service() {
                 }
                 throw e
             }
-            // After a revoke whose core revoke failed, before anything serves: retries the
-            // rotation, and keeps the old URL dead while the old grants are loaded.
-            if (revokeAllMark(this).isSet(account)) {
-                BunkerHandler(keepMobile).use { it.rotateBunkerCredentials(account) }
-            }
-            // And revokes every remembered grant before this start can restore one. The core
-            // revokes with no bunker running and reports a save that failed, which keeps the
-            // mark and fails this start.
-            revokeAllMark(this).revokeIfSet(account) {
+            // A revoke of every client an earlier version owed this account, handed to the core
+            // before anything serves. One that fails keeps the mark and fails this start.
+            if (account.lowercase() in earlierRevokeAllAccounts(this)) {
                 BunkerHandler(keepMobile).use { it.revokeAllClients(account) }
                 authorizedClientsCache.clear()
+                dropEarlierRevokeAll(this, account)
             }
             authorizedClientsCache.retainAll(runCatching { keepMobile.getBunkerConfig().authorizedClients.map { it.lowercase() }.toSet() }.getOrDefault(emptySet()))
             val handler = BunkerHandler(keepMobile)
@@ -951,6 +1009,7 @@ class BunkerService : Service() {
                     if (BuildConfig.DEBUG) {
                         Log.d(TAG, "Bunker: ${event.app} ${event.action} success=${event.success}")
                     }
+                    if (event.isCutOff()) clientCutOff(event.app, generation)
                     logBunkerEvent(event)
                 }
 
@@ -1016,7 +1075,7 @@ class BunkerService : Service() {
             val url = handler.getBunkerUrl()
             _bunkerUrl.value = url
             _status.value = started
-            _legacyMarksStuck.value = false
+            _unreadableRecord.value = null
 
             updateNotification(isActive = true)
 
@@ -1038,9 +1097,13 @@ class BunkerService : Service() {
                 return false
             }
             var failure: Exception = e
-            if (e is KeepMobileException.BunkerLegacyMarksPending || e is KeepMobileException.BunkerLegacyMarksUnreadable) {
-                // A plan of the marks from before per-account bunkers still names this account.
-                // The core finishes it whatever marks it is given.
+            if (e is KeepMobileException.BunkerLegacyMarksPending ||
+                e is KeepMobileException.BunkerLegacyMarksUnreadable ||
+                e is KeepMobileException.BunkerRevokesUnreadable
+            ) {
+                // A plan of the marks from before per-account bunkers still names this account,
+                // which the core finishes whatever marks it is given. Or a record the start needs
+                // will not load.
                 var adopted = false
                 if (e is KeepMobileException.BunkerLegacyMarksPending) {
                     try {
@@ -1050,10 +1113,10 @@ class BunkerService : Service() {
                         failure = adoptFailure
                     }
                 }
-                when (legacyMarksStartStep(failure, adopted, attempt)) {
-                    LegacyMarksStartStep.RETRY -> return true
-                    LegacyMarksStartStep.STUCK -> _legacyMarksStuck.value = true
-                    LegacyMarksStartStep.FAIL -> logLegacyMarksNotApplied(this)
+                when (unreadableStartStep(failure, adopted, attempt)) {
+                    UnreadableStartStep.RETRY -> return true
+                    UnreadableStartStep.STUCK -> _unreadableRecord.value = failure.unreadableRecord()
+                    UnreadableStartStep.FAIL -> logLegacyMarksNotApplied(this)
                 }
             }
             if (BuildConfig.DEBUG) Log.e(TAG, "Failed to start bunker: ${failure::class.simpleName}")
@@ -1124,10 +1187,32 @@ class BunkerService : Service() {
         }
     }
 
+    /**
+     * A client a start cut off by revoking every client, when a revoke the core owed failed
+     * again. The core has dropped its grants, so nothing it asked before is answered either.
+     */
+    // A relay request's event names its client by an 8-character id and its action by the
+    // method the client sent, so only the core's own event carries a whole key.
+    private fun BunkerLogEvent.isCutOff(): Boolean =
+        action == REVOKED_WITH_EVERY_CLIENT && !success && HEX_PUBKEY_REGEX.matches(app)
+
+    private fun clientCutOff(pubkey: String, startGeneration: Long) {
+        val pk = pubkey.lowercase()
+        if (!HEX_PUBKEY_REGEX.matches(pk)) return
+        clientRevokedAt.compute(pk) { _, current -> cutOffRevokedAt(startGeneration, current) }
+        forgetPendingAuth(pk)
+        authorizedClientsCache.remove(pk)
+        clientListChanged()
+    }
+
     private fun logBunkerEvent(event: BunkerLogEvent) {
-        val message = buildString {
-            append(event.action)
-            event.detail?.takeIf { it.isNotBlank() }?.let { append(": "); append(it) }
+        val message = if (event.isCutOff()) {
+            "Disconnected: a revoke still owed could not be applied, so every app was revoked. Pair this app again"
+        } else {
+            buildString {
+                append(event.action)
+                event.detail?.takeIf { it.isNotBlank() }?.let { append(": "); append(it) }
+            }
         }
         logActivity(
             EventLogCategory.BUNKER,

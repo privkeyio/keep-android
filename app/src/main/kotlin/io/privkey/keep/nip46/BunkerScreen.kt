@@ -129,7 +129,7 @@ fun BunkerScreen(
     // The bunker settings from before per-account state will not load, which holds the bunker back.
     var legacyUnreadable by remember { mutableStateOf(false) }
     var confirmDiscard by remember { mutableStateOf(false) }
-    val legacyMarksStuck by BunkerService.legacyMarksStuck.collectAsState()
+    val unreadableRecord by BunkerService.unreadableRecord.collectAsState()
     var confirmReset by remember { mutableStateOf(false) }
     var showAddDialog by remember { mutableStateOf(false) }
     var showRevokeAllDialog by remember { mutableStateOf(false) }
@@ -251,10 +251,11 @@ fun BunkerScreen(
             Spacer(modifier = Modifier.height(16.dp))
         }
 
-        if (legacyMarksStuck) {
-            LegacyMarksStuckCard(
+        unreadableRecord?.let { record ->
+            UnreadableRecordCard(
+                record = record,
                 onRetry = {
-                    scope.launch { withContext(Dispatchers.IO) { BunkerService.retryLegacyMarks(context, keepMobile) } }
+                    scope.launch { withContext(Dispatchers.IO) { BunkerService.retryUnreadableRecord(context, keepMobile) } }
                 },
                 onReset = { confirmReset = true },
             )
@@ -447,7 +448,8 @@ fun BunkerScreen(
         )
     }
 
-    if (confirmReset && legacyMarksStuck) {
+    val resetRecord = unreadableRecord
+    if (confirmReset && resetRecord != null) {
         AlertDialog(
             onDismissRequest = { confirmReset = false },
             title = { Text(stringResource(R.string.connections_bunker_legacy_marks_reset_title)) },
@@ -457,7 +459,7 @@ fun BunkerScreen(
                     confirmReset = false
                     scope.launch {
                         runCatching {
-                            withContext(NonCancellable + Dispatchers.IO) { BunkerService.resetLegacyMarks(context, keepMobile) }
+                            withContext(NonCancellable + Dispatchers.IO) { BunkerService.resetUnreadableRecord(context, keepMobile, resetRecord) }
                         }.onFailure {
                             if (it is CancellationException) throw it
                             Toast.makeText(context, toastResetFailed, Toast.LENGTH_LONG).show()
@@ -909,11 +911,16 @@ private fun LegacyRecordUnreadableCard(onRetry: () -> Unit, onDiscard: () -> Uni
 }
 
 @Composable
-private fun LegacyMarksStuckCard(onRetry: () -> Unit, onReset: () -> Unit) {
+private fun UnreadableRecordCard(record: UnreadableBunkerRecord, onRetry: () -> Unit, onReset: () -> Unit) {
     KeepCard {
         Column {
             Text(
-                stringResource(R.string.connections_bunker_legacy_marks_stuck),
+                stringResource(
+                    when (record) {
+                        UnreadableBunkerRecord.LEGACY_MARKS -> R.string.connections_bunker_legacy_marks_stuck
+                        UnreadableBunkerRecord.OWED_REVOKES -> R.string.connections_bunker_owed_revokes_stuck
+                    }
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error
             )

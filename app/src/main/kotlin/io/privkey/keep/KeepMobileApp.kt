@@ -377,11 +377,7 @@ class KeepMobileApp : Application() {
                         }
                         .onFailure { e ->
                             if (BuildConfig.DEBUG) Log.e(TAG, "Failed to revoke clients over the cap: ${e::class.simpleName}")
-                            val message = if (config.account?.let { BunkerService.revokeAllPending(this@KeepMobileApp, it) } == true) {
-                                "Could not trim the app list to ${BunkerService.MAX_AUTHORIZED_CLIENTS}, so every app will be revoked before the bunker next starts and will need pairing again"
-                            } else {
-                                "Could not trim the app list to ${BunkerService.MAX_AUTHORIZED_CLIENTS}. Revoke older apps if bunker settings do not save"
-                            }
+                            val message = "Could not trim the app list to ${BunkerService.MAX_AUTHORIZED_CLIENTS}. Revoke older apps if bunker settings do not save"
                             runCatching { eventLogStore?.log(EventLogCategory.BUNKER, EventLogLevel.ERROR, "bunker", message) }
                         }
                 }

@@ -47,4 +47,12 @@ class RevokedClientSetTest {
         val C = "c".repeat(64)
         val D = "d".repeat(64)
     }
+
+    @Test
+    fun aClientCutOffAtStartCanPairAgainOnThatStart() {
+        val stamp = cutOffRevokedAt(startGeneration = 5, current = null)
+        assertFalse(revokedSince(generation = 5, everyClientRevokedAt = 0, clientRevokedAt = stamp))
+        assertTrue(revokedSince(generation = 4, everyClientRevokedAt = 0, clientRevokedAt = stamp))
+        assertEquals(7L, cutOffRevokedAt(startGeneration = 5, current = 7))
+    }
 }

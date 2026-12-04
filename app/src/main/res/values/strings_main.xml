@@ -172,7 +172,7 @@
     <string name="account_switch_failed">Failed to switch account</string>
     <string name="account_delete_title">Delete Account</string>
     <string name="account_delete_subtitle">Authenticate to delete account</string>
-    <string name="account_delete_failed">Failed to delete account</string>
+    <string name="account_delete_failed">The account could not be deleted. Check the account list before trying again.</string>
     <string name="account_delete_failed_bunker_legacy">The account was not deleted because bunker settings saved by an earlier version of Keep cannot be read. Open Bunker to try again or discard them, then delete the account.</string>
     <string name="account_delete_refresh_failed">Account deleted, but failed to refresh</string>
     <string name="account_switch_remaining_subtitle">Authenticate to switch to remaining account</string>

@@ -15,6 +15,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -50,16 +51,36 @@ class BunkerClientCapTest {
         keyStore.aliases().toList().filter { it.startsWith(ALIAS) }.forEach { keyStore.deleteEntry(it) }
     }
 
-    // A list saved before the cap, by a version that kept the bunker state device-wide: the
-    // first bunker access moves it to the one account held.
+    // A list saved before the cap, by a version that kept the bunker state device-wide beside
+    // its share: the next process's first bunker access moves it to the one account held.
+    // Today's import ran the move in this instance already, before the record existed.
     private fun storeLegacyList(clients: List<String>) {
+        importAccount()
+        storeLegacyRecord(clients)
+        mobile.destroy()
+        mobile = KeepMobile(storage)
+    }
+
+    private fun importAccount() {
+        withCipher(storage, "bunker-cap-test", storage.getCipherForEncryption()) { mobile.importNsec(TEST_NSEC.toByteArray(), "bunker-cap-test") }
+    }
+
+    private fun storeLegacyRecord(clients: List<String>) {
         val json = JSONObject().put("enabled", false).put("authorized_clients", JSONArray(clients))
         storage.storeShareByKey(
             CONFIG_KEY,
             json.toString().toByteArray(),
             ShareMetadataInfo("bunker_config", 0u, 0u, 0u, ByteArray(0), false)
         )
-        withCipher(storage, "bunker-cap-test", storage.getCipherForEncryption()) { mobile.importNsec(TEST_NSEC.toByteArray(), "bunker-cap-test") }
+    }
+
+    // Settings from before accounts with no account held may be another key's, so an account
+    // imported later inherits none of their clients.
+    @Test
+    fun anAccountImportedAfterTheOldSettingsInheritsNoClients() {
+        storeLegacyRecord(OLDEST)
+        importAccount()
+        assertTrue(mobile.getBunkerConfig().authorizedClients.isEmpty())
     }
 
     @Test
