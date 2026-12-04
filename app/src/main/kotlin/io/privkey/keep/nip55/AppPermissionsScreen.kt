@@ -48,7 +48,7 @@ private suspend fun readOverrideOrdinal(
     ?.toSignPolicy()
     ?.ordinal
 
-private data class AppState(
+internal data class AppState(
     val label: String? = null,
     val icon: Drawable? = null,
     val isVerified: Boolean = true,
@@ -222,7 +222,7 @@ private fun RevokeAllPermissionsDialog(
 }
 
 @Composable
-private fun AppPermissionsListContent(
+internal fun AppPermissionsListContent(
     padding: PaddingValues,
     packageName: String,
     appState: AppState,
@@ -423,6 +423,8 @@ private fun AppPermissionsListContent(
             Spacer(modifier = Modifier.height(8.dp))
             Button(
                 onClick = onShowRevokeAllDialog,
+                // A bunker client's revoke names the account the load finds, so not before it.
+                enabled = !appState.isLoading,
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
             ) {
