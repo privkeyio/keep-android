@@ -200,7 +200,7 @@ tasks.named("preBuild") {
 }
 
 // F-Droid / IzzyOnDroid eligibility guard: fail the build if proprietary Google
-// coordinates reappear on the release runtime classpath. See issue #251.
+// coordinates reappear on the release runtime or compile classpath. See issue #251.
 val forbiddenDependencyGroups = setOf(
     "com.google.android.gms",
     "com.google.firebase",
@@ -223,11 +223,15 @@ tasks.register("verifyNoProprietaryDeps") {
     description = "Fails if release classpaths contain proprietary Google coordinates."
     doLast {
         val offenders = sortedMapOf<String, MutableSet<String>>()
-        val visited = mutableSetOf<org.gradle.api.artifacts.component.ComponentIdentifier>()
 
         fun String.isForbidden() = forbiddenDependencyGroups.any { this == it || startsWith("$it.") }
 
-        fun walk(component: org.gradle.api.artifacts.result.ResolvedComponentResult, path: List<String>) {
+        // Both classpaths share the :app root, so each walk keeps its own visited set.
+        fun walk(
+            component: org.gradle.api.artifacts.result.ResolvedComponentResult,
+            path: List<String>,
+            visited: MutableSet<org.gradle.api.artifacts.component.ComponentIdentifier>,
+        ) {
             if (!visited.add(component.id)) return
             val id = component.moduleVersion
             val coord = id?.let { "${it.group}:${it.name}:${it.version}" } ?: component.id.displayName
@@ -237,11 +241,11 @@ tasks.register("verifyNoProprietaryDeps") {
             }
             component.dependencies
                 .filterIsInstance<org.gradle.api.artifacts.result.ResolvedDependencyResult>()
-                .forEach { walk(it.selected, nextPath) }
+                .forEach { walk(it.selected, nextPath, visited) }
         }
 
         listOf("releaseRuntimeClasspath", "releaseCompileClasspath").forEach { name ->
-            walk(configurations.getByName(name).incoming.resolutionResult.root, emptyList())
+            walk(configurations.getByName(name).incoming.resolutionResult.root, emptyList(), mutableSetOf())
         }
 
         if (offenders.isNotEmpty()) {
