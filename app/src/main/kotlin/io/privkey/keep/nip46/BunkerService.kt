@@ -35,6 +35,7 @@ import io.privkey.keep.uniffi.BunkerCallbacks
 import io.privkey.keep.uniffi.BunkerClientRecord
 import io.privkey.keep.uniffi.BunkerClientState
 import io.privkey.keep.uniffi.BunkerHandler
+import io.privkey.keep.uniffi.BunkerConfigInfo
 import io.privkey.keep.uniffi.BunkerLogEvent
 import io.privkey.keep.uniffi.BunkerRememberDuration
 import io.privkey.keep.uniffi.BunkerStatus
@@ -637,6 +638,30 @@ class BunkerService : Service() {
 
         internal enum class UnreadableStartStep { RETRY, STUCK, FAIL }
 
+        internal sealed interface ServingAccountStep {
+            /** The service still serves the active account's enabled bunker. */
+            data object Keep : ServingAccountStep
+            /** The config would not read, which may pass, so the start runs again. */
+            data object Retry : ServingAccountStep
+            /** The config still would not read after the retries. */
+            data object Fail : ServingAccountStep
+            /** The active account's bunker is off, or no account is active. */
+            data object Stop : ServingAccountStep
+            /** Another account is active with its bunker on. */
+            data class Rebind(val account: String) : ServingAccountStep
+        }
+
+        /**
+         * What a start bound to [account] does once it reads [active], the active account's
+         * bunker config, null when that would not read.
+         */
+        internal fun servingAccountStep(active: BunkerConfigInfo?, account: String, attempt: Int): ServingAccountStep {
+            if (active == null) return if (attempt < MAX_START_RETRIES) ServingAccountStep.Retry else ServingAccountStep.Fail
+            if (active.enabled && active.account.equals(account, ignoreCase = true)) return ServingAccountStep.Keep
+            val next = active.account
+            return if (!active.enabled || next == null) ServingAccountStep.Stop else ServingAccountStep.Rebind(next)
+        }
+
         private fun Exception.unreadableRecord(): UnreadableBunkerRecord? = when (this) {
             is KeepMobileException.BunkerLegacyMarksUnreadable -> UnreadableBunkerRecord.LEGACY_MARKS
             is KeepMobileException.BunkerRevokesUnreadable -> UnreadableBunkerRecord.OWED_REVOKES
@@ -1139,34 +1164,39 @@ class BunkerService : Service() {
         attempt: Int,
         stop: () -> Unit = {},
     ): Boolean? {
+        var readFailure: Exception? = null
         val active = try {
             keepMobile.getBunkerConfig()
         } catch (e: Exception) {
-            stop()
-            if (attempt < MAX_START_RETRIES) return true
-            if (BuildConfig.DEBUG) Log.e(TAG, "Bunker config unreadable at start: ${e::class.simpleName}")
+            readFailure = e
+            null
+        }
+        val step = servingAccountStep(active, account, attempt)
+        if (step == ServingAccountStep.Keep) return null
+        // Before a retry, and before any state moves to the next account, so the old server
+        // never sees it.
+        stop()
+        if (step == ServingAccountStep.Retry) return true
+        if (step == ServingAccountStep.Fail) {
+            if (BuildConfig.DEBUG) Log.e(TAG, "Bunker config unreadable at start: ${readFailure?.let { it::class.simpleName }}")
             _status.value = BunkerStatus.ERROR
             stopSelf()
             return false
         }
-        if (active.enabled && active.account.equals(account, ignoreCase = true)) return null
-        // Before any state moves to the next account, so the old server never sees it.
-        stop()
         // As on an account switch: what the old account's server approved is not saved under
         // the new one, and its clients do not pass the new one's request gate.
         everyClientRevokedAt.accumulateAndGet(revokeGeneration.incrementAndGet(), ::maxOf)
         pendingAuthSaves.clear()
         authorizedClientsCache.clear()
         _bunkerUrl.value = null
-        val next = active.account
-        if (!active.enabled || next == null) {
+        if (step !is ServingAccountStep.Rebind) {
             serving = false
             _status.value = BunkerStatus.STOPPED
             stopSelf()
             return false
         }
-        servingAccount = next
-        active.authorizedClients.forEach { authorizedClientsCache.add(it.lowercase()) }
+        servingAccount = step.account
+        requireNotNull(active).authorizedClients.forEach { authorizedClientsCache.add(it.lowercase()) }
         return true
     }
 
@@ -1187,15 +1217,15 @@ class BunkerService : Service() {
         }
     }
 
-    /**
-     * A client a start cut off by revoking every client, when a revoke the core owed failed
-     * again. The core has dropped its grants, so nothing it asked before is answered either.
-     */
     // A relay request's event names its client by an 8-character id and its action by the
     // method the client sent, so only the core's own event carries a whole key.
     private fun BunkerLogEvent.isCutOff(): Boolean =
         action == REVOKED_WITH_EVERY_CLIENT && !success && HEX_PUBKEY_REGEX.matches(app)
 
+    /**
+     * A client a start cut off by revoking every client, when a revoke the core owed failed
+     * again. The core has dropped its grants, so nothing it asked before is answered either.
+     */
     private fun clientCutOff(pubkey: String, startGeneration: Long) {
         val pk = pubkey.lowercase()
         if (!HEX_PUBKEY_REGEX.matches(pk)) return
