@@ -58,6 +58,35 @@ class UnreadableSharesCardTest {
     }
 
     @Test
+    fun oldBunkerSettingsAreOfferedForDiscardOnlyAfterARetryFails() {
+        var retried by mutableStateOf(false)
+        var retries = 0
+        var discards = 0
+        compose.setContent {
+            KeepAndroidTheme {
+                OldBunkerSettingsBlockDialog(
+                    retried = retried,
+                    onRetry = { retries++; retried = true },
+                    onDiscardOldSettings = { discards++ },
+                    onDismiss = {},
+                )
+            }
+        }
+        val discard = context.getString(R.string.connections_bunker_legacy_discard_button)
+
+        compose.onNodeWithText(context.getString(R.string.share_set_aside_discard_blocked_text)).assertIsDisplayed()
+        compose.onNodeWithText(discard).assertDoesNotExist()
+
+        compose.onNodeWithText(context.getString(R.string.share_set_aside_discard_blocked_retry)).performClick()
+        compose.onNodeWithText(context.getString(R.string.share_set_aside_discard_blocked_again_text)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.share_set_aside_discard_blocked_retry)).assertDoesNotExist()
+        compose.onNodeWithText(discard).performClick()
+
+        assertEquals(1, retries)
+        assertEquals(1, discards)
+    }
+
+    @Test
     fun buttonsAreDisabledWhileARetryRuns() {
         compose.setContent {
             KeepAndroidTheme {

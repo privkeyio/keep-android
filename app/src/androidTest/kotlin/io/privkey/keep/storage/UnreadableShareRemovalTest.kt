@@ -4,6 +4,12 @@ import android.content.Context
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.privkey.keep.AccountActions
+import io.privkey.keep.LostShareDiscard
+import io.privkey.keep.uniffi.BunkerHandler
+import io.privkey.keep.uniffi.RelayConfigInfo
+import io.privkey.keep.uniffi.ShareMetadataInfo
+import org.json.JSONArray
+import org.json.JSONObject
 import io.privkey.keep.uniffi.KeepMobile
 import io.privkey.keep.uniffi.QuarantineDiscard
 import io.privkey.keep.uniffi.ShareProbe
@@ -114,7 +120,9 @@ class UnreadableShareRemovalTest {
 
     private fun restore(group: String): Boolean = await { actions().restoreQuarantinedShare(group, it) }
 
-    private fun discard(group: String): QuarantineDiscard? = await { actions().discardLostShare(group, null, it) }
+    private fun discardResult(group: String): LostShareDiscard = await { actions().discardLostShare(group, null, it) }
+
+    private fun discard(group: String): QuarantineDiscard? = (discardResult(group) as? LostShareDiscard.Finished)?.outcome
 
     private fun loseKeys(group: String) {
         val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -151,6 +159,44 @@ class UnreadableShareRemovalTest {
         assertEquals(ShareStoreStatus.Readable, mobile.shareStoreStatus())
         assertEquals(group, import(export))
         assertEquals(1, registered())
+    }
+
+    // The only account's key is lost and set aside, so none is active. Bunker settings from
+    // before accounts are still there, and the relay config that names their account will not
+    // read, so the share's discard is held back. Once those settings are discarded for no
+    // account it goes through, and the relay config is left as it was.
+    @Test
+    fun aDiscardHeldBackByOldBunkerSettingsGoesThroughOnceTheyAreDiscarded() {
+        val group = import(share())
+        mobile.saveRelayConfig(null, RelayConfigInfo(listOf(CUSTOM_RELAY), emptyList(), emptyList()))
+        created += GLOBAL_RELAY_CONFIG
+        breakShare(group)
+        loseKeys(group)
+        assertTrue(remove(group) is UnreadableShareRemoval.Removed)
+        assertEquals(null, storage.getActiveShareKey())
+        writeOldBunkerConfig()
+        val relayPrefs = storage.sharePrefsNameFor(GLOBAL_RELAY_CONFIG)
+        val relayData = KeystoreEncryptedPrefs.create(context, relayPrefs).getString(SHARE_DATA, null)!!
+        corruptExistingValue(context, relayPrefs, SHARE_DATA) { it.putString(SHARE_DATA, relayData) }
+        val relaysStored = rawPrefs(context, relayPrefs).all
+        mobile = KeepMobile(storage)
+
+        assertEquals(LostShareDiscard.BlockedByOldBunkerSettings, discardResult(group))
+        assertEquals(LostShareDiscard.BlockedByOldBunkerSettings, discardResult(group))
+        assertEquals("a blocked discard keeps the share set aside", listOf(group), mobile.listQuarantinedShares())
+
+        BunkerHandler(mobile).use { it.discardUnreadableBunkerRecord(null) }
+        assertTrue("the old settings are gone", rawPrefs(context, storage.sharePrefsNameFor(OLD_BUNKER_CONFIG)).all.isEmpty())
+
+        assertTrue(discard(group) is QuarantineDiscard.Discarded)
+        assertEquals(emptyList<String>(), mobile.listQuarantinedShares())
+        assertEquals("the relay config is not touched", relaysStored, rawPrefs(context, relayPrefs).all)
+    }
+
+    private fun writeOldBunkerConfig() {
+        val json = JSONObject().put("enabled", true).put("authorized_clients", JSONArray(listOf("ab".repeat(32))))
+        storage.storeShareByKey(OLD_BUNKER_CONFIG, json.toString().toByteArray(), ShareMetadataInfo("bunker_config", 0u, 0u, 0u, ByteArray(0), false))
+        created += OLD_BUNKER_CONFIG
     }
 
     @Test
@@ -384,5 +430,8 @@ class UnreadableShareRemovalTest {
         const val GROUP_PUBKEY = "share_group_pubkey"
         const val SHARE_DATA = "share_data"
         const val PASSPHRASE = "unreadable-removal-test-passphrase"
+        const val OLD_BUNKER_CONFIG = "__keep_bunker_config_v1"
+        const val GLOBAL_RELAY_CONFIG = "__keep_relay_config_global"
+        const val CUSTOM_RELAY = "wss://relay.example.com"
     }
 }
