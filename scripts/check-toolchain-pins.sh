@@ -71,6 +71,7 @@ REPRO_BUILD_TOOLS=$(yaml_env "$REPRO_YML" BUILD_TOOLS_VERSION "$NDK_VER")
 
 GRADLE_NDK=$(extract "$GRADLE_KTS" 'expectedNdkVersion = "([0-9.]+)"')
 GRADLE_JDK=$(extract "$GRADLE_KTS" 'expectedJavaMajor = ([0-9]+)')
+GRADLE_BUILD_TOOLS=$(extract "$APP_GRADLE_KTS" 'buildToolsVersion = "('"$NDK_VER"')"')
 
 extract_unique() {
     # extract_unique <file> <regex with one capture group>: all matches must be equal
@@ -106,7 +107,7 @@ check_equal "rust version"        "$BR_RUST"       "$CI_RUST"       "$REL_RUST" 
 check_equal "cargo-ndk version"   "$BR_CARGO_NDK"  "$CI_CARGO_NDK"  "$REL_CARGO_NDK"  "$REPRO_CARGO_NDK"
 check_equal "ndk version"         "$CI_NDK"        "$REL_NDK"       "$GRADLE_NDK"     "$REPRO_NDK"
 check_equal "jdk major version"   "$GRADLE_JDK"    "$CI_JDK"
-check_equal "build-tools version" "$REL_BUILD_TOOLS" "$REPRO_BUILD_TOOLS"
+check_equal "build-tools version" "$REL_BUILD_TOOLS" "$REPRO_BUILD_TOOLS" "$GRADLE_BUILD_TOOLS"
 
 # Cross-check Dockerfile.reproducible pins against the same sources of truth
 # so the container recipe cannot drift silently.

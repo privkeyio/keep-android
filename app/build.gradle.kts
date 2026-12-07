@@ -60,6 +60,7 @@ android {
     namespace = "io.privkey.keep"
     compileSdk = 37
     ndkVersion = "29.0.14206865"
+    buildToolsVersion = "37.0.0"
 
     defaultConfig {
         applicationId = "io.privkey.keep"
