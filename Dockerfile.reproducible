@@ -127,7 +127,9 @@ RUN apt-get update \
 # against its pinned SHA-256 before extraction. With no sdkmanager and no
 # accepted licenses, AGP cannot download a missing SDK component unpinned, so the
 # build fails instead. platform-tools is not installed because the build never
-# uses it.
+# uses it. AGP cannot identify platforms;android-37.0 from source.properties
+# alone, so the package.xml sdkmanager would write is generated from it,
+# minus the license text, which a local package does not need.
 RUN install_sdk_zip() { \
         curl --proto '=https' --tlsv1.2 -fsSL \
             "https://dl.google.com/android/repository/$1" -o /tmp/sdk.zip \
@@ -150,7 +152,21 @@ RUN install_sdk_zip() { \
     && grep -qx "Pkg.Revision=${ANDROID_BUILD_TOOLS_VERSION}" \
         "${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS_VERSION}/source.properties" \
     && grep -qx "AndroidVersion.ApiLevel=${ANDROID_PLATFORM#android-}" \
-        "${ANDROID_HOME}/platforms/${ANDROID_PLATFORM}/source.properties"
+        "${ANDROID_HOME}/platforms/${ANDROID_PLATFORM}/source.properties" \
+    && P="${ANDROID_HOME}/platforms/${ANDROID_PLATFORM}" \
+    && prop() { sed -n "s/^$1=//p" "$P/source.properties"; } \
+    && printf '%s' \
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' \
+        '<ns2:repository xmlns:ns2="http://schemas.android.com/repository/android/common/02"' \
+        ' xmlns:ns11="http://schemas.android.com/sdk/android/repo/repository2/03">' \
+        "<localPackage path=\"platforms;${ANDROID_PLATFORM}\" obsolete=\"false\">" \
+        '<type-details xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="ns11:platformDetailsType">' \
+        "<api-level>$(prop AndroidVersion.ApiLevel)</api-level><codename></codename>" \
+        "<extension-level>$(prop AndroidVersion.ExtensionLevel)</extension-level>" \
+        "<base-extension>true</base-extension><layoutlib api=\"$(prop Layoutlib.Api)\"/></type-details>" \
+        "<revision><major>$(prop Pkg.Revision)</major></revision>" \
+        "<display-name>Android SDK Platform ${ANDROID_PLATFORM#android-}</display-name>" \
+        '</localPackage></ns2:repository>' > "$P/package.xml"
 
 # Android NDK. Pinned by SHA-256 and downloaded directly from dl.google.com
 # rather than via sdkmanager, so a compromised sdkmanager cannot substitute a
