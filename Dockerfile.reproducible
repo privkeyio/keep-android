@@ -56,7 +56,6 @@ ARG KEY_PASSWORD
 # JDK is OpenJDK 21 from Debian trixie (apt), matching F-Droid's buildserver;
 # JDK_MAJOR drives the Debian JVM path (/usr/lib/jvm/java-${JDK_MAJOR}-openjdk-amd64).
 ARG JDK_MAJOR=21
-ARG ANDROID_CMDLINE_TOOLS_VERSION=11076708
 ARG ANDROID_BUILD_TOOLS_VERSION=37.0.0
 ARG ANDROID_PLATFORM=android-37.0
 ARG ANDROID_NDK_VERSION=29.0.14206865
@@ -66,7 +65,7 @@ ARG CARGO_NDK_VERSION=4.1.2
 # NOTE: SOURCE_DATE_EPOCH is intentionally NOT set as a global ENV. On JDK 19+
 # java.util.Properties.store() reads SOURCE_DATE_EPOCH for its timestamp comment
 # and throws NumberFormatException if it is set but empty. Defaulting it to ""
-# here would break sdkmanager (which writes a .properties file). The final build
+# here would break any JDK tool that writes a .properties file. The final build
 # RUN sets a valid SOURCE_DATE_EPOCH from the build-arg or derive-sde.sh.
 ENV LC_ALL=C \
     TZ=UTC \
@@ -77,17 +76,19 @@ ENV LC_ALL=C \
     JAVA_HOME=/usr/lib/jvm/java-${JDK_MAJOR}-openjdk-amd64 \
     CARGO_HOME=/opt/cargo \
     RUSTUP_HOME=/opt/rustup \
-    PATH=/opt/cargo/bin:/usr/lib/jvm/java-${JDK_MAJOR}-openjdk-amd64/bin:/opt/android-sdk/cmdline-tools/latest/bin:/opt/android-sdk/platform-tools:/opt/android-sdk/build-tools/${ANDROID_BUILD_TOOLS_VERSION}:${PATH}
+    PATH=/opt/cargo/bin:/usr/lib/jvm/java-${JDK_MAJOR}-openjdk-amd64/bin:/opt/android-sdk/build-tools/${ANDROID_BUILD_TOOLS_VERSION}:${PATH}
 
 # SHA-256 checksums for bootstrap downloads. Updating any version above also
 # requires refreshing the matching hash here. Sources:
-#   cmdline-tools: sha256sum of the dl.google.com archive.
-#   NDK: compute sha256sum of android-ndk-r<N>-linux.zip after downloading;
-#        Google's repository2-3.xml only publishes sha1, so we re-pin to sha256
-#        here and check both for defense-in-depth.
-ARG ANDROID_CMDLINE_TOOLS_SHA256=2d2d50857e4eb553af5a6dc3ad507a17adf43d115264b1afc116f95c92e5e258
+#   NDK, build-tools, platform: compute sha256sum of the archive named in
+#        Google's repository2-3.xml after downloading and checking its sha1;
+#        the index only publishes sha1, so we re-pin to sha256 here.
 ARG ANDROID_NDK_URL_BASENAME=android-ndk-r29-linux.zip
 ARG ANDROID_NDK_SHA256=4abbbcdc842f3d4879206e9695d52709603e52dd68d3c1fff04b3b5e7a308ecf
+ARG ANDROID_BUILD_TOOLS_URL_BASENAME=build-tools_r37_linux.zip
+ARG ANDROID_BUILD_TOOLS_SHA256=01af179347cbcd9c208b7f8171f7b21f6dd1d2f85bcd15e88caa51d5d7b86060
+ARG ANDROID_PLATFORM_URL_BASENAME=platform-37.0_r02.zip
+ARG ANDROID_PLATFORM_SHA256=840b23e827f96e64aea4c89a1194aac3dc5f6bad37edb231c5c795d890330e8d
 # cargo-ndk published .crate tarball from static.crates.io. Refresh this when
 # bumping CARGO_NDK_VERSION by running:
 #   curl -fsSL https://static.crates.io/crates/cargo-ndk/cargo-ndk-<ver>.crate | sha256sum
@@ -122,25 +123,34 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && java -version
 
-# Android cmdline-tools + platform-tools + build-tools + platform. The NDK is
-# installed separately below with an explicit SHA-256 pin (biggest supply-chain
-# surface; see ANDROID_NDK_SHA256). platform-tools / platforms / build-tools
-# are still fetched via sdkmanager from dl.google.com over TLS — the gap is
-# documented in REPRODUCIBLE_BUILDS.md and mitigated by the base image and NDK
-# pins, which are the layers that materially affect APK bytes.
-RUN mkdir -p "${ANDROID_HOME}/cmdline-tools" \
-    && curl --proto '=https' --tlsv1.2 -fsSL \
-        "https://dl.google.com/android/repository/commandlinetools-linux-${ANDROID_CMDLINE_TOOLS_VERSION}_latest.zip" \
-        -o /tmp/cmdline-tools.zip \
-    && echo "${ANDROID_CMDLINE_TOOLS_SHA256}  /tmp/cmdline-tools.zip" | sha256sum -c - \
-    && unzip -q /tmp/cmdline-tools.zip -d "${ANDROID_HOME}/cmdline-tools" \
-    && mv "${ANDROID_HOME}/cmdline-tools/cmdline-tools" "${ANDROID_HOME}/cmdline-tools/latest" \
-    && rm /tmp/cmdline-tools.zip \
-    && yes | env -u SOURCE_DATE_EPOCH sdkmanager --licenses >/dev/null \
-    && env -u SOURCE_DATE_EPOCH sdkmanager --install \
-        "platform-tools" \
-        "platforms;${ANDROID_PLATFORM}" \
-        "build-tools;${ANDROID_BUILD_TOOLS_VERSION}"
+# Android build-tools and platform, each fetched from dl.google.com and checked
+# against its pinned SHA-256 before extraction. With no sdkmanager and no
+# accepted licenses, AGP cannot download a missing SDK component unpinned, so the
+# build fails instead. platform-tools is not installed because the build never
+# uses it.
+RUN install_sdk_zip() { \
+        curl --proto '=https' --tlsv1.2 -fsSL \
+            "https://dl.google.com/android/repository/$1" -o /tmp/sdk.zip \
+        && echo "$2  /tmp/sdk.zip" | sha256sum -c - \
+        && unzip -q /tmp/sdk.zip -d /tmp/sdk-extract \
+        && [ "$(find /tmp/sdk-extract -mindepth 1 -maxdepth 1 | wc -l)" = "1" ] \
+            || { echo "$1 layout unexpected (expected 1 top-level dir)" >&2; exit 1; }; \
+        mkdir -p "$(dirname "$3")" \
+        && mv /tmp/sdk-extract/* "$3" \
+        && rm -rf /tmp/sdk.zip /tmp/sdk-extract \
+        && [ -f "$3/source.properties" ] \
+            || { echo "$1 install layout invalid at $3" >&2; exit 1; }; \
+    } \
+    && install_sdk_zip "${ANDROID_BUILD_TOOLS_URL_BASENAME}" "${ANDROID_BUILD_TOOLS_SHA256}" \
+        "${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS_VERSION}" \
+    && install_sdk_zip "${ANDROID_PLATFORM_URL_BASENAME}" "${ANDROID_PLATFORM_SHA256}" \
+        "${ANDROID_HOME}/platforms/${ANDROID_PLATFORM}" \
+    && [ -x "${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS_VERSION}/aapt2" ] \
+    && [ -f "${ANDROID_HOME}/platforms/${ANDROID_PLATFORM}/android.jar" ] \
+    && grep -qx "Pkg.Revision=${ANDROID_BUILD_TOOLS_VERSION}" \
+        "${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS_VERSION}/source.properties" \
+    && grep -qx "AndroidVersion.ApiLevel=${ANDROID_PLATFORM#android-}" \
+        "${ANDROID_HOME}/platforms/${ANDROID_PLATFORM}/source.properties"
 
 # Android NDK. Pinned by SHA-256 and downloaded directly from dl.google.com
 # rather than via sdkmanager, so a compromised sdkmanager cannot substitute a
