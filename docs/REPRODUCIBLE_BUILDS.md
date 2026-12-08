@@ -41,7 +41,7 @@ After building, compare against the release APKs with `apksigcopier` (Section 5)
 | Kotlin Compose plugin      | 2.4.21                                   | `build.gradle.kts`                               |
 | KSP                        | 2.3.14                                   | `build.gradle.kts`                               |
 
-The container build is the canonical reproducibility path. Its base image is pinned by digest, and the Android build-tools, platform, NDK, and cargo-ndk downloads are pinned by SHA-256. It does not use `sdkmanager` or accept SDK licenses, so the Android Gradle Plugin cannot download a missing SDK component on its own. The Gradle distribution and the Maven dependencies, AGP's own tools included, are still fetched over TLS without a hash pin. Host builds on other distros may not produce byte-identical APKs even with matching tool versions, since the aws-lc native build uses the host's cmake and gcc, and aapt2 and the dex tooling can embed host libc strings and tzdata.
+The container build is the canonical reproducibility path. Its base image is pinned by digest, and the Gradle distribution and the Android build-tools, platform, NDK, and cargo-ndk downloads are pinned by SHA-256. It does not use `sdkmanager` or accept SDK licenses, so the Android Gradle Plugin cannot download a missing SDK component on its own. The Maven dependencies, AGP's own tools included, are still fetched over TLS without a hash pin. Host builds on other distros may not produce byte-identical APKs even with matching tool versions, since the aws-lc native build uses the host's cmake and gcc, and aapt2 and the dex tooling can embed host libc strings and tzdata.
 
 ## 2. Pinned Source
 
