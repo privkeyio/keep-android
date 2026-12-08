@@ -39,6 +39,14 @@ internal const val MAX_ACCOUNT_NAME_LENGTH = 64
 internal fun failureMessage(e: Exception, fallback: Int, bunkerLegacy: Int): Int =
     if (e is KeepMobileException.BunkerLegacyRecordUnreadable) bunkerLegacy else fallback
 
+internal sealed interface LostShareDiscard {
+    data class Finished(val outcome: QuarantineDiscard) : LostShareDiscard
+    /** Bunker settings saved by an earlier version will not read, and may be a passing fault. */
+    data object BlockedByOldBunkerSettings : LostShareDiscard
+    /** Reported here already. */
+    data object Failed : LostShareDiscard
+}
+
 internal data class RelayConfigRead(val config: RelayConfigInfo, val unreadable: Boolean)
 
 /**
@@ -415,9 +423,9 @@ internal class AccountActions(
     /**
      * Destroys a set-aside share, which the core does only once the platform confirms
      * it is lost. The caller has the owner confirm it first. [cipher] is as for
-     * [removeUnreadableShare]. Null on a failure, which is reported here.
+     * [removeUnreadableShare].
      */
-    fun discardLostShare(groupPubkeyHex: String, cipher: Cipher?, onResult: (QuarantineDiscard?) -> Unit) {
+    fun discardLostShare(groupPubkeyHex: String, cipher: Cipher?, onResult: (LostShareDiscard) -> Unit) {
         coroutineScope.launch {
             val outcome = accountMutex.withLock {
                 try {
@@ -439,18 +447,22 @@ internal class AccountActions(
                     if (discarded is QuarantineDiscard.Discarded && discarded.clearedActivePointer) {
                         afterShareTakenOut(true)
                     }
-                    discarded
+                    LostShareDiscard.Finished(discarded)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     // An error can follow a partial delete, which tears the node down,
                     // may clear the active pointer, and which a retry finishes.
                     onLiveNodeDropped()
-                    val message = failureMessage(e, R.string.share_set_aside_discard_failed, R.string.share_set_aside_discard_failed_bunker_legacy)
-                    logAndToast("Discard failed", appContext.getString(message), e)
+                    val blocked = e is KeepMobileException.BunkerLegacyRecordUnreadable
+                    if (blocked) {
+                        if (BuildConfig.DEBUG) Log.w("AccountActions", "Discard blocked by old bunker settings")
+                    } else {
+                        logAndToast("Discard failed", appContext.getString(R.string.share_set_aside_discard_failed), e)
+                    }
                     runCatching { refreshAccountState() }
                         .onFailure { if (it is CancellationException) throw it }
-                    null
+                    if (blocked) LostShareDiscard.BlockedByOldBunkerSettings else LostShareDiscard.Failed
                 }
             }
             onResult(outcome)

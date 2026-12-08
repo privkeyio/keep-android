@@ -116,7 +116,11 @@
     <string name="share_set_aside_discard_unconfirmed">Couldn\'t confirm that the key is lost, so nothing was discarded. Authenticate and try again.</string>
     <string name="share_set_aside_discard_not_set_aside">This account is no longer set aside, so nothing was discarded.</string>
     <string name="share_set_aside_discard_failed">Could not discard the account. Authenticate and try again.</string>
-    <string name="share_set_aside_discard_failed_bunker_legacy">The account was not discarded because settings saved by an earlier version of Keep cannot be read. Try again later.</string>
+    <string name="share_set_aside_discard_blocked_title">Old bunker settings are in the way</string>
+    <string name="share_set_aside_discard_blocked_text">The account wasn\'t discarded because Keep can\'t tell which account the bunker settings saved by an earlier version belong to. This can be a passing fault, so try again first.</string>
+    <string name="share_set_aside_discard_blocked_again_text">Trying again didn\'t help. You can discard the old bunker settings and then the account. Every app paired through those settings, and every permission they were given, is lost for good. The bunker gets a new URL, and each app has to be paired again. Your relay lists are kept.</string>
+    <string name="share_set_aside_discard_blocked_retry">Try again</string>
+    <string name="share_set_aside_old_bunker_discard_failed">The old bunker settings were not discarded. If you have another account, select it, or restore or discard the other set-aside account first. Otherwise, try again.</string>
     <string name="share_set_aside_unreadable">The set-aside accounts can\'t be read right now.</string>
     <string name="share_store_unavailable_title">Your accounts can\'t be read</string>
     <string name="share_store_unavailable_text">This device\'s secure storage could not read the list of stored accounts, so Keep can\'t show or change your accounts until it can. Nothing has been deleted. Try again, or restart the device. A system update can sometimes fix this, so keep the app installed.</string>

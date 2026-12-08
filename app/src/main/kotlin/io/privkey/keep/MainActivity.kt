@@ -78,6 +78,7 @@ import io.privkey.keep.uniffi.ShareStoreStatus
 import io.privkey.keep.uniffi.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -515,6 +516,8 @@ fun MainScreen(
     // Null while the set-aside list cannot be read.
     var setAsideShares by remember { mutableStateOf<List<String>?>(emptyList()) }
     var setAsideToDiscard by remember { mutableStateOf<String?>(null) }
+    // A lost share's discard that old bunker settings held back, and whether a retry did too.
+    var discardBlocked by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     var showAccountSwitcher by remember { mutableStateOf(false) }
     var showImportScreen by remember { mutableStateOf(false) }
     var showCreateGroupScreen by remember { mutableStateOf(false) }
@@ -1189,33 +1192,75 @@ fun MainScreen(
         if (restored) Toast.makeText(appContext, R.string.share_set_aside_restored, Toast.LENGTH_SHORT).show()
     }
 
+    suspend fun discardSetAside(group: String, retry: Boolean) {
+        val title = appContext.getString(R.string.share_set_aside_discard_auth_title)
+        val (authorized, cipher) = authorizeShareChange(group, title)
+        if (!authorized) return
+        val result = suspendCancellableCoroutine { cont ->
+            accountActions.discardLostShare(group, cipher) { if (cont.isActive) cont.resume(it) }
+        }
+        reloadShareStore()
+        val outcome = when (result) {
+            is LostShareDiscard.Finished -> result.outcome
+            LostShareDiscard.BlockedByOldBunkerSettings -> {
+                discardBlocked = group to retry
+                return
+            }
+            LostShareDiscard.Failed -> return
+        }
+        val message = when (outcome) {
+            is QuarantineDiscard.Discarded -> {
+                showUnreadableShareRemoved = true
+                return
+            }
+            QuarantineDiscard.Readable -> R.string.share_set_aside_discard_readable
+            QuarantineDiscard.Unverified -> R.string.share_set_aside_discard_unconfirmed
+            QuarantineDiscard.NotSetAside -> R.string.share_set_aside_discard_not_set_aside
+        }
+        Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
+    }
+
     setAsideToDiscard?.let { group ->
         DiscardSetAsideShareDialog(
             group = group,
             onConfirm = {
                 setAsideToDiscard = null
-                changeShare {
-                    val title = appContext.getString(R.string.share_set_aside_discard_auth_title)
-                    val (authorized, cipher) = authorizeShareChange(group, title)
-                    if (!authorized) return@changeShare
-                    val outcome = suspendCancellableCoroutine { cont ->
-                        accountActions.discardLostShare(group, cipher) { if (cont.isActive) cont.resume(it) }
-                    }
-                    reloadShareStore()
-                    val message = when (outcome) {
-                        is QuarantineDiscard.Discarded -> {
-                            showUnreadableShareRemoved = true
-                            return@changeShare
-                        }
-                        QuarantineDiscard.Readable -> R.string.share_set_aside_discard_readable
-                        QuarantineDiscard.Unverified -> R.string.share_set_aside_discard_unconfirmed
-                        QuarantineDiscard.NotSetAside -> R.string.share_set_aside_discard_not_set_aside
-                        null -> return@changeShare
-                    }
-                    Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
-                }
+                changeShare { discardSetAside(group, retry = false) }
             },
             onDismiss = { setAsideToDiscard = null },
+        )
+    }
+
+    discardBlocked?.let { (group, retried) ->
+        OldBunkerSettingsBlockDialog(
+            retried = retried,
+            onRetry = {
+                discardBlocked = null
+                changeShare { discardSetAside(group, retry = true) }
+            },
+            onDiscardOldSettings = {
+                discardBlocked = null
+                changeShare {
+                    if (!confirmBunkerDiscardOwner(appContext.getString(R.string.connections_bunker_legacy_discard_auth))) return@changeShare
+                    // The active account, read from storage now rather than the last poll, is
+                    // named so the core checks it. With none the core discards for no account.
+                    val account = withContext(Dispatchers.IO) { storage.getActiveShareKey() }
+                    val discarded = runCatching {
+                        withContext(NonCancellable + Dispatchers.IO) {
+                            BunkerHandler(keepMobile).use { it.discardUnreadableBunkerRecord(account) }
+                        }
+                    }.onFailure { if (it is CancellationException) throw it }
+                    if (discarded.isFailure) {
+                        // With no account active the core also refuses while another account is
+                        // held or set aside, so the message says how to get past that too.
+                        val message = if (account == null) R.string.share_set_aside_old_bunker_discard_failed else R.string.connections_bunker_legacy_discard_failed
+                        Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
+                        return@changeShare
+                    }
+                    discardSetAside(group, retry = true)
+                }
+            },
+            onDismiss = { discardBlocked = null },
         )
     }
 

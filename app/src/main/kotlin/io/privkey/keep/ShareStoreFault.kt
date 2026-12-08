@@ -159,6 +159,39 @@ internal fun DiscardSetAsideShareDialog(group: String, onConfirm: () -> Unit, on
     )
 }
 
+/**
+ * A lost share's discard held back by bunker settings from an earlier version that will not
+ * read. A retry comes first, since that can be a passing fault. Once one did not help
+ * ([retried]), the old settings can be discarded instead.
+ */
+@Composable
+internal fun OldBunkerSettingsBlockDialog(
+    retried: Boolean,
+    onRetry: () -> Unit,
+    onDiscardOldSettings: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.share_set_aside_discard_blocked_title)) },
+        text = {
+            Text(stringResource(if (retried) R.string.share_set_aside_discard_blocked_again_text else R.string.share_set_aside_discard_blocked_text))
+        },
+        confirmButton = {
+            if (retried) {
+                TextButton(onClick = onDiscardOldSettings) {
+                    Text(stringResource(R.string.connections_bunker_legacy_discard_button), color = MaterialTheme.colorScheme.error)
+                }
+            } else {
+                TextButton(onClick = onRetry) { Text(stringResource(R.string.share_set_aside_discard_blocked_retry)) }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) }
+        },
+    )
+}
+
 /** Shown on Home while the list of stored shares itself cannot be read. */
 @Composable
 internal fun ShareStoreUnavailableCard(retrying: Boolean, onRetry: () -> Unit) {
