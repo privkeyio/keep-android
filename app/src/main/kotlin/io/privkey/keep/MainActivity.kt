@@ -1242,16 +1242,19 @@ fun MainScreen(
                 discardBlocked = null
                 changeShare {
                     if (!confirmBunkerDiscardOwner(appContext.getString(R.string.connections_bunker_legacy_discard_auth))) return@changeShare
-                    // The active account, if any, is named so a switch since is refused rather
-                    // than raced. With none active the core discards the settings for no account.
-                    val account = activeAccountKey
+                    // The active account, read from storage now rather than the last poll, is
+                    // named so the core checks it. With none the core discards for no account.
+                    val account = withContext(Dispatchers.IO) { storage.getActiveShareKey() }
                     val discarded = runCatching {
                         withContext(NonCancellable + Dispatchers.IO) {
                             BunkerHandler(keepMobile).use { it.discardUnreadableBunkerRecord(account) }
                         }
                     }.onFailure { if (it is CancellationException) throw it }
                     if (discarded.isFailure) {
-                        Toast.makeText(appContext, R.string.connections_bunker_legacy_discard_failed, Toast.LENGTH_LONG).show()
+                        // With no account active the core also refuses while another account is
+                        // held or set aside, so the message says how to get past that too.
+                        val message = if (account == null) R.string.share_set_aside_old_bunker_discard_failed else R.string.connections_bunker_legacy_discard_failed
+                        Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
                         return@changeShare
                     }
                     discardSetAside(group, retry = true)

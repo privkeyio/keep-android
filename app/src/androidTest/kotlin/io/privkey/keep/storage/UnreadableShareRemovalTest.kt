@@ -11,6 +11,7 @@ import io.privkey.keep.uniffi.ShareMetadataInfo
 import org.json.JSONArray
 import org.json.JSONObject
 import io.privkey.keep.uniffi.KeepMobile
+import io.privkey.keep.uniffi.KeepMobileException
 import io.privkey.keep.uniffi.QuarantineDiscard
 import io.privkey.keep.uniffi.ShareProbe
 import io.privkey.keep.uniffi.ShareRegistryRead
@@ -191,6 +192,37 @@ class UnreadableShareRemovalTest {
         assertTrue(discard(group) is QuarantineDiscard.Discarded)
         assertEquals(emptyList<String>(), mobile.listQuarantinedShares())
         assertEquals("the relay config is not touched", relaysStored, rawPrefs(context, relayPrefs).all)
+    }
+
+    // With two lost shares set aside and nothing held, either may own the old bunker settings,
+    // so the core refuses to discard them for no account. Nothing is deleted, and the lost
+    // share's discard stays held back.
+    @Test
+    fun oldBunkerSettingsAreKeptWhileAnotherSetAsideShareMayOwnThem() {
+        val group = import(share())
+        val other = import(share())
+        mobile.saveRelayConfig(null, RelayConfigInfo(listOf(CUSTOM_RELAY), emptyList(), emptyList()))
+        created += GLOBAL_RELAY_CONFIG
+        for (g in listOf(group, other)) {
+            breakShare(g)
+            loseKeys(g)
+            assertTrue(remove(g) is UnreadableShareRemoval.Removed)
+        }
+        assertEquals(null, storage.getActiveShareKey())
+        writeOldBunkerConfig()
+        val relayPrefs = storage.sharePrefsNameFor(GLOBAL_RELAY_CONFIG)
+        val relayData = KeystoreEncryptedPrefs.create(context, relayPrefs).getString(SHARE_DATA, null)!!
+        corruptExistingValue(context, relayPrefs, SHARE_DATA) { it.putString(SHARE_DATA, relayData) }
+        mobile = KeepMobile(storage)
+        val oldSettings = rawPrefs(context, storage.sharePrefsNameFor(OLD_BUNKER_CONFIG)).all
+
+        assertEquals(LostShareDiscard.BlockedByOldBunkerSettings, discardResult(group))
+        val refused = runCatching { BunkerHandler(mobile).use { it.discardUnreadableBunkerRecord(null) } }.exceptionOrNull()
+        assertTrue("$refused", refused is KeepMobileException.StorageException)
+
+        assertEquals("the old settings are kept", oldSettings, rawPrefs(context, storage.sharePrefsNameFor(OLD_BUNKER_CONFIG)).all)
+        assertEquals(LostShareDiscard.BlockedByOldBunkerSettings, discardResult(group))
+        assertEquals(setOf(group, other), mobile.listQuarantinedShares().toSet())
     }
 
     private fun writeOldBunkerConfig() {
