@@ -12,7 +12,6 @@ permissions: {}
 # scripts/check-toolchain-pins.sh cross-validates them against the Dockerfile
 # and build.gradle.kts, so they must stay in sync.
 env:
-  ANDROID_HOME: /usr/local/lib/android/sdk
   NDK_VERSION: "29.0.14206865"
   CARGO_NDK_VERSION: "4.1.2"
   RUST_VERSION: "1.89.0"
@@ -110,16 +109,20 @@ jobs:
           fi
           ls -la "keep-android-${REF_NAME}"-*.apk
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
-        with:
-          # The action's default packages list includes the obsolete
-          # 'tools' package, which Google removed from the SDK repository;
-          # sdkmanager then fails the step. Install only platform-tools.
-          packages: platform-tools
+      # Nothing after the container build needs the keystore, so drop the file
+      # and the builder stage BuildKit cached from that build. The secrets stay
+      # in the runner's memory until the job ends, so every later step in this
+      # job must still be pinned.
+      - name: Delete the decoded keystore and the build cache
+        if: always()
+        run: |
+          rm -f "${{ runner.temp }}/release.keystore"
+          test ! -e "${{ runner.temp }}/release.keystore"
+          docker builder prune -af
 
-      - name: Install build-tools (for apksigner)
-        run: sdkmanager --install "build-tools;${{ env.BUILD_TOOLS_VERSION }}"
+      # The same build-tools zip and SHA-256 that Dockerfile.reproducible pins.
+      - name: Install pinned build-tools (for apksigner)
+        run: ./scripts/install-build-tools.sh "${{ runner.temp }}/build-tools/${{ env.BUILD_TOOLS_VERSION }}"
 
       - name: Verify APK signing certificate
         env:
@@ -130,7 +133,7 @@ jobs:
           # as "certificate SHA-256 digest".
           EXPECTED_CERT_SHA256: 3eb0e6f6f4e0962ebd717f84eea47428b73087b686c956633d6a9fcc4c854f50
         run: |
-          APKSIGNER="$ANDROID_HOME/build-tools/${{ env.BUILD_TOOLS_VERSION }}/apksigner"
+          APKSIGNER="${{ runner.temp }}/build-tools/${{ env.BUILD_TOOLS_VERSION }}/apksigner"
           shopt -s nullglob
           checked=0
           for apk in "keep-android-${REF_NAME}"-*.apk; do
