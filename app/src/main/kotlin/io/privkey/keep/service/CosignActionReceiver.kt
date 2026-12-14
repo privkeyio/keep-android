@@ -52,7 +52,7 @@ class CosignActionReceiver : BroadcastReceiver() {
                     else -> return@Thread
                 }
                 if (result.isSuccess) {
-                    runCatching { CosignNotifier.confirm(appContext, approved) }
+                    val _ = runCatching { CosignNotifier.confirm(appContext, approved) }
                 } else {
                     // Leave the original request notification up so the operator can
                     // retry; do not signal a false "done".

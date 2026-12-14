@@ -627,7 +627,7 @@ private fun CameraPreview(
 
         fun cleanupResources() {
             if (closed.compareAndSet(false, true)) {
-                runCatching {
+                val _ = runCatching {
                     currentAnalysis.value?.clearAnalyzer()
                     currentAnalysis.value = null
                     executor.shutdownNow()

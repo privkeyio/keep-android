@@ -62,7 +62,7 @@ class PinPromptDialogTest {
         show()
         val click = compose.onNodeWithText(CONFIRM).fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
         compose.runOnUiThread {
-            click()
+            val _ = click()
             click()
         }
         compose.runOnIdle { assertEquals(1, verifyCalls.get()) }
@@ -120,7 +120,7 @@ class PinPromptDialogTest {
         compose.onNode(hasSetTextAction()).performTextInput("1234")
         val click = compose.onNode(hasText(disable) and hasAnyAncestor(isDialog())).fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
         compose.runOnUiThread {
-            click()
+            val _ = click()
             click()
         }
         waitFor { verifyCalls.get() >= 1 }

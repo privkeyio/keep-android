@@ -1004,7 +1004,7 @@ class BunkerService : Service() {
 
             _status.value = BunkerStatus.STARTING
 
-            bunkerHandler?.let { runCatching { it.stopBunker() } }
+            bunkerHandler?.let { val _ = runCatching { it.stopBunker() } }
             val account = servingAccount ?: return false
             checkServingAccount(keepMobile, account, attempt)?.let { return it }
             try {
@@ -1072,7 +1072,7 @@ class BunkerService : Service() {
 
             // onDestroy cannot stop a handler whose start was still running.
             if (!serving) {
-                runCatching { handler.stopBunker() }
+                val _ = runCatching { handler.stopBunker() }
                 return false
             }
 
@@ -1083,11 +1083,11 @@ class BunkerService : Service() {
             val started = awaitStartSettled(handler)
             // onDestroy may have stopped it meanwhile, and reports the stop itself.
             if (!serving) {
-                runCatching { handler.stopBunker() }
+                val _ = runCatching { handler.stopBunker() }
                 return false
             }
             if (started != BunkerStatus.RUNNING) {
-                runCatching { handler.stopBunker() }
+                val _ = runCatching { handler.stopBunker() }
                 if (attempt < MAX_START_RETRIES) return true
                 if (BuildConfig.DEBUG) Log.e(TAG, "Bunker start did not settle: $started")
                 _status.value = BunkerStatus.ERROR
@@ -1213,7 +1213,7 @@ class BunkerService : Service() {
     private fun logActivity(category: EventLogCategory, level: EventLogLevel, source: String, message: String) {
         val activityLog = eventLogStore ?: return
         serviceScope.launch {
-            runCatching { activityLog.log(category, level, source, message) }
+            val _ = runCatching { activityLog.log(category, level, source, message) }
         }
     }
 
@@ -1400,7 +1400,7 @@ class BunkerService : Service() {
             request.eventContent?.let { putExtra(Nip46ApprovalActivity.EXTRA_EVENT_CONTENT, it) }
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
-        runCatching { startActivity(intent) }
+        val _ = runCatching { startActivity(intent) }
         postApprovalNotification(requestId, request, intent)
     }
 
@@ -1434,14 +1434,14 @@ class BunkerService : Service() {
             .setAutoCancel(true)
             .setTimeoutAfter(APPROVAL_TIMEOUT_MS)
             .build()
-        runCatching {
+        val _ = runCatching {
             NotificationManagerCompat.from(this).notify(notificationId, notification)
         }
     }
 
     private fun cancelApprovalNotification(requestId: String) {
         val id = approvalIds.remove(requestId) ?: return
-        runCatching { NotificationManagerCompat.from(this).cancel(id) }
+        val _ = runCatching { NotificationManagerCompat.from(this).cancel(id) }
     }
 
     private fun approvalNotificationId(requestId: String): Int =
@@ -1455,7 +1455,7 @@ class BunkerService : Service() {
             putExtra(Nip46ApprovalActivity.EXTRA_TIMEOUT, true)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
-        runCatching { startActivity(intent) }
+        val _ = runCatching { startActivity(intent) }
     }
 
     override fun onDestroy() {

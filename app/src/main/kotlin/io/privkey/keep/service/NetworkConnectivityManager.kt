@@ -53,7 +53,7 @@ class NetworkConnectivityManager(
     fun unregister() {
         synchronized(lock) {
             if (!isRegistered) return
-            runCatching { connectivityManager.unregisterNetworkCallback(networkCallback) }
+            val _ = runCatching { connectivityManager.unregisterNetworkCallback(networkCallback) }
             isRegistered = false
             lastNetwork = null
         }

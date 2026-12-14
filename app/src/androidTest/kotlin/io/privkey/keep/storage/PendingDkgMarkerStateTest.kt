@@ -41,7 +41,7 @@ class PendingDkgMarkerStateTest {
     @After fun teardown() = clearMarker()
 
     private fun clearMarker() {
-        runCatching { mobile.discardPendingDkgShare() }
+        val _ = runCatching { mobile.discardPendingDkgShare() }
     }
 
     private fun writeMarker(json: String) {

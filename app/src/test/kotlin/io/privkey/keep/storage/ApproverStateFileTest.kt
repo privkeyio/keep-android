@@ -159,7 +159,7 @@ class ApproverStateFileTest {
     fun aLoadRecordsDamageApartFromAFaultThatMayClear() {
         val state = store()
         fun loaded(): ApproverStateFile.LoadResult? {
-            runCatching { state.load() }
+            val _ = runCatching { state.load() }
             return state.lastLoad
         }
         assertEquals(ApproverStateFile.LoadResult.ABSENT, loaded())

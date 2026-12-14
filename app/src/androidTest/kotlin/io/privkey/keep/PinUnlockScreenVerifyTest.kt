@@ -108,7 +108,7 @@ class PinUnlockScreenVerifyTest {
         val counter = KeystoreEncryptedPrefs.create(context, PinStore.PREFS_NAME)
         var spentWhenTapReturned = -1
         compose.runOnUiThread {
-            tap()
+            val _ = tap()
             spentWhenTapReturned = counter.getInt(FAILED_ATTEMPTS, 0)
         }
 
@@ -126,8 +126,8 @@ class PinUnlockScreenVerifyTest {
         val field = compose.onNode(hasSetTextAction()).fetchSemanticsNode().config[SemanticsActions.SetText].action!!
         val started = System.nanoTime()
         compose.runOnUiThread {
-            tap()
-            field(AnnotatedString(OTHER_WRONG_PIN))
+            val _ = tap()
+            val _ = field(AnnotatedString(OTHER_WRONG_PIN))
             tap()
         }
 

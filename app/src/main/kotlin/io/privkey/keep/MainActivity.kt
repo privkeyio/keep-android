@@ -1902,7 +1902,7 @@ fun MainScreen(
                             )
                             when (approval) {
                                 CosignApproval.APPROVED -> withContext(Dispatchers.IO) {
-                                    runCatching { keepMobile.approveRequest(id) }
+                                    val _ = runCatching { keepMobile.approveRequest(id) }
                                 }
                                 CosignApproval.NO_SCREEN_LOCK -> Toast.makeText(
                                     appContext,
@@ -1915,7 +1915,7 @@ fun MainScreen(
                     },
                     onRejectRequest = { id ->
                         coroutineScope.launch(Dispatchers.IO) {
-                            runCatching { keepMobile.rejectRequest(id) }
+                            val _ = runCatching { keepMobile.rejectRequest(id) }
                         }
                     },
                     isConnected = isConnected,
