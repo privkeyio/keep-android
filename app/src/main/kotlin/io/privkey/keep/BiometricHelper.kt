@@ -126,7 +126,7 @@ class BiometricHelper private constructor(
      * caller can tell a biometric from a credential, or null if nothing was satisfied.
      *
      * A prompt that allows DEVICE_CREDENTIAL must not set a negative button, which is why
-     * this does not go through [resolvePromptInfo]: the builder rejects the combination.
+     * this does not go through [resolvePromptInfo], which always sets one.
      * Never short-circuited by the biometric timeout window, and never opens one, since
      * the callers are removing an authentication factor and need it presented now.
      */

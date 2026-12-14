@@ -32,7 +32,7 @@ class FrameCollectorValidatorFuzzTest {
         val result = FrameCollector().processQrContent(code) ?: return
         for ((name, v) in validators) {
             try {
-                v(result)
+                val _ = v(result)
             } catch (t: Throwable) {
                 throw AssertionError("$name threw ${t::class.simpleName} on ${result.take(80)}", t)
             }

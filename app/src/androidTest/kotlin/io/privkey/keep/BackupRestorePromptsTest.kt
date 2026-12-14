@@ -87,7 +87,7 @@ class BackupRestorePromptsTest {
     @After
     fun teardown() {
         backupFile.delete()
-        created.forEach { runCatching { mobile.deleteShareByKey(it) } }
+        created.forEach { val _ = runCatching { mobile.deleteShareByKey(it) } }
         val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         keyStore.aliases().toList().filter { it.startsWith(ALIAS) }.forEach { keyStore.deleteEntry(it) }
     }

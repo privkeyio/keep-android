@@ -34,7 +34,7 @@ class RestoreBackupCipherTest {
 
     @After
     fun teardown() {
-        created.forEach { runCatching { mobile.deleteShareByKey(it) } }
+        created.forEach { val _ = runCatching { mobile.deleteShareByKey(it) } }
         val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         keyStore.aliases().toList().filter { it.startsWith(ALIAS) }.forEach { keyStore.deleteEntry(it) }
     }
@@ -118,7 +118,7 @@ class RestoreBackupCipherTest {
         corruptStoredValue(context, prefsName, fallback)
         val before = rawPrefs(context, prefsName).all
 
-        runCatching { withCipher(storage.getCipherForEncryption()) { mobile.restoreBackup(backup, PASSPHRASE) } }
+        val _ = runCatching { withCipher(storage.getCipherForEncryption()) { mobile.restoreBackup(backup, PASSPHRASE) } }
 
         assertEquals("the unreadable record must be left as it was", before, rawPrefs(context, prefsName).all)
     }

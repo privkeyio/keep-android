@@ -30,6 +30,6 @@ class KillSwitchResetRunListener : RunListener() {
         // testStarted() would flake the very test this listener protects (JUnit
         // turns it into a test failure). Swallow it -- a transient throw here is no
         // worse than the pre-listener behavior.
-        runCatching { app?.getKeepMobile()?.setKillSwitch(false) }
+        val _ = runCatching { app?.getKeepMobile()?.setKillSwitch(false) }
     }
 }

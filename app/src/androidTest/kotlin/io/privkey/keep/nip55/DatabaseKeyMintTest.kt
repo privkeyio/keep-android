@@ -235,7 +235,7 @@ class DatabaseKeyMintTest {
         val storedName = storeUnreadableKey()
         val corrupted = storedValue(storedName)
 
-        runCatching { keyFor() }
+        val _ = runCatching { keyFor() }
 
         assertEquals(corrupted, storedValue(storedName))
     }

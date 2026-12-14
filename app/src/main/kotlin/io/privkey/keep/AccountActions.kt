@@ -645,7 +645,7 @@ internal class AccountActions(
                     logAndToast("Rename failed", appContext.getString(R.string.account_rename_failed), e)
                 } finally {
                     if (pendingSet) storage.clearPendingCipher(requestId)
-                    runCatching { refreshAccountState() }
+                    val _ = runCatching { refreshAccountState() }
                 }
             }
         }
@@ -878,7 +878,7 @@ internal class AccountActions(
      */
     suspend fun discardPendingDkgShare() = withContext(Dispatchers.IO) {
         keepMobile.discardPendingDkgShare()
-        runCatching { refreshAccountState() }
+        val _ = runCatching { refreshAccountState() }
         Unit
     }
 
@@ -998,7 +998,7 @@ internal class AccountActions(
                             storage.clearRequestIdContext()
                         }
                     }
-                    runCatching { refreshAccountState() }
+                    val _ = runCatching { refreshAccountState() }
                     onResult(info)
                 } catch (e: Exception) {
                     if (BuildConfig.DEBUG) Log.e("AccountActions", "DKG recovery failed: ${e::class.simpleName}")

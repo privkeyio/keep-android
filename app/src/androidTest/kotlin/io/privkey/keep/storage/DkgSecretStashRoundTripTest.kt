@@ -64,14 +64,14 @@ class DkgSecretStashRoundTripTest {
         if (keyStore.containsAlias(ALIAS)) keyStore.deleteEntry(ALIAS)
         storage = AndroidKeystoreStorage(ctx, requireUserAuth = false)
         // Wipe any stash the alias/prefs may still hold from a prior run of this test.
-        runCatching { storage.deleteShareByKey(SECRET_KEY) }
+        val _ = runCatching { storage.deleteShareByKey(SECRET_KEY) }
         seedNonAuthTwinAlias()
         ownsAlias = true
     }
 
     @After fun teardown() {
         if (!ownsAlias) return
-        runCatching { storage.deleteShareByKey(SECRET_KEY) }
+        val _ = runCatching { storage.deleteShareByKey(SECRET_KEY) }
         if (keyStore.containsAlias(ALIAS)) keyStore.deleteEntry(ALIAS)
     }
 

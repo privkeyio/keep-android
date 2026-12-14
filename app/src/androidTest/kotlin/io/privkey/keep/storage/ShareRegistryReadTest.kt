@@ -36,7 +36,7 @@ class ShareRegistryReadTest {
     @After
     fun teardown() {
         created.forEach { group ->
-            runCatching { mobile.deleteShareByKey(group) }
+            val _ = runCatching { mobile.deleteShareByKey(group) }
             context.deleteSharedPreferences(storage.sharePrefsNameFor(group))
         }
         context.deleteSharedPreferences(MULTI_PREFS)

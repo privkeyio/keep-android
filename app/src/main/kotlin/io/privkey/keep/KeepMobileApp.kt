@@ -323,7 +323,7 @@ class KeepMobileApp : Application() {
                     AppSignPolicyOverrides.migrateLegacyOverrides(policyStore, store, markers)
                 }
                 callerVerificationStore?.cleanupExpiredNonces()
-                runCatching {
+                val _ = runCatching {
                     eventLog.cleanupOld(System.currentTimeMillis() - EVENT_LOG_MAX_AGE_MS)
                 }
             }
@@ -370,17 +370,19 @@ class KeepMobileApp : Application() {
                 applicationScope.launch(Dispatchers.IO) {
                     runCatching { BunkerService.revokeClientsOverCap(this@KeepMobileApp, mobile, config.account) }
                         .onSuccess { removed ->
-                            if (removed > 0) runCatching {
-                                eventLogStore?.log(
-                                    EventLogCategory.BUNKER, EventLogLevel.WARN, "bunker",
-                                    "Removed $removed of the oldest apps to keep the list at ${BunkerService.MAX_AUTHORIZED_CLIENTS}. They need pairing again, and the bunker URL changed"
-                                )
+                            if (removed > 0) {
+                                val _ = runCatching {
+                                    eventLogStore?.log(
+                                        EventLogCategory.BUNKER, EventLogLevel.WARN, "bunker",
+                                        "Removed $removed of the oldest apps to keep the list at ${BunkerService.MAX_AUTHORIZED_CLIENTS}. They need pairing again, and the bunker URL changed"
+                                    )
+                                }
                             }
                         }
                         .onFailure { e ->
                             if (BuildConfig.DEBUG) Log.e(TAG, "Failed to revoke clients over the cap: ${e::class.simpleName}")
                             val message = "Could not trim the app list to ${BunkerService.MAX_AUTHORIZED_CLIENTS}. Revoke older apps if bunker settings do not save"
-                            runCatching { eventLogStore?.log(EventLogCategory.BUNKER, EventLogLevel.ERROR, "bunker", message) }
+                            val _ = runCatching { eventLogStore?.log(EventLogCategory.BUNKER, EventLogLevel.ERROR, "bunker", message) }
                         }
                 }
             }
@@ -388,7 +390,7 @@ class KeepMobileApp : Application() {
             if (BuildConfig.DEBUG) Log.e(TAG, "Failed to initialize BunkerService: ${e::class.simpleName}", e)
             if (e is io.privkey.keep.uniffi.KeepMobileException.BunkerLegacyRecordUnreadable) {
                 applicationScope.launch(Dispatchers.IO) {
-                    runCatching {
+                    val _ = runCatching {
                         eventLogStore?.log(
                             EventLogCategory.BUNKER, EventLogLevel.ERROR, "bunker",
                             "Bunker not started: settings saved by an earlier version of Keep cannot be read. Open Bunker to try again or discard them"
@@ -432,7 +434,7 @@ class KeepMobileApp : Application() {
         val migrated = runCatching { store.hasMigrated() }
         if (migrated.getOrNull() == true) return
         runCatching {
-            migrated.getOrThrow()
+            val _ = migrated.getOrThrow()
             carryKillSwitch(
                 legacy = store.legacyState(),
                 engage = { mobile.setKillSwitch(true) },

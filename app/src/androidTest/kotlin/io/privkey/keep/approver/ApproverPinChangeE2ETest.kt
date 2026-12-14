@@ -93,7 +93,7 @@ class ApproverPinChangeE2ETest {
             assertFalse(handler.status().paired)
             assertTrue("the resumed start pinned the relay", mobile.getCertificatePins().any { it.hostname == relayHost })
         } finally {
-            runCatching { handler.forget() }
+            val _ = runCatching { handler.forget() }
             // Clearing holds the relay, and only a pin ends that, so the key it showed goes back.
             val relayPins = mobile.getCertificatePins().filter { it.hostname == relayHost }
             mobile.clearCertificatePins()
@@ -101,8 +101,8 @@ class ApproverPinChangeE2ETest {
             if (devicePins.none { it.hostname == relayHost }) {
                 relayPins.forEach { mobile.stageCertificatePin(it.hostname, it.spkiHash) }
             }
-            runCatching { controller.startIfPaired() }
-            runCatching { keyStore().deleteEntry(ALIAS) }
+            val _ = runCatching { controller.startIfPaired() }
+            val _ = runCatching { keyStore().deleteEntry(ALIAS) }
         }
         assertFalse(handler.status().running)
         assertEquals(devicePins.toSet(), mobile.getCertificatePins().filter { it.hostname != relayHost || it in devicePins }.toSet())

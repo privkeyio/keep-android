@@ -83,7 +83,7 @@ internal object ApproverKey {
     } catch (e: Exception) {
         false
     } finally {
-        runCatching { keyStore().deleteEntry(PROBE_ALIAS) }
+        val _ = runCatching { keyStore().deleteEntry(PROBE_ALIAS) }
     }
 
     /** The public key as 33 bytes, compressed SEC1. */
@@ -110,7 +110,7 @@ internal object ApproverKey {
     }
 
     fun delete() {
-        runCatching { keyStore().deleteEntry(ALIAS) }
+        val _ = runCatching { keyStore().deleteEntry(ALIAS) }
     }
 
     /** Deletes the approver key only if it is still [expected], so a key generated since stays. */

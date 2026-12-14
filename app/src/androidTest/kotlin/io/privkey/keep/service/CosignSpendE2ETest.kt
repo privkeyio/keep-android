@@ -55,7 +55,7 @@ class CosignSpendE2ETest {
 
     @After
     fun tearDown() {
-        plantedDescriptor?.let { runCatching { storage.deleteShareByKey(it) } }
+        plantedDescriptor?.let { val _ = runCatching { storage.deleteShareByKey(it) } }
         context.getSystemService(NotificationManager::class.java).cancel(CosignNotifier.NOTIFICATION_ID)
         mobile?.destroy()
     }

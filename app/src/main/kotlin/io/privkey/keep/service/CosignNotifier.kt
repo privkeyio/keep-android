@@ -128,7 +128,7 @@ object CosignNotifier {
             )
             .build()
 
-        runCatching { NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification) }
+        val _ = runCatching { NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification) }
     }
 
     fun approvableFromNotification(request: SignRequest): Boolean = request.usualApproval()
@@ -150,7 +150,7 @@ object CosignNotifier {
             .setTimeoutAfter(4000L)
             .build()
         notified.clear()
-        runCatching { NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification) }
+        val _ = runCatching { NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification) }
     }
 
     private fun ensureChannel(nm: NotificationManager) {

@@ -60,7 +60,7 @@ class UnreadableShareRemovalTest {
         scope.cancel()
         val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         created.forEach { group ->
-            runCatching { mobile.deleteShareByKey(group) }
+            val _ = runCatching { mobile.deleteShareByKey(group) }
             storage.shareKeyAliases(group).forEach { keyStore.deleteEntry(it) }
             context.deleteSharedPreferences(storage.sharePrefsNameFor(group))
         }

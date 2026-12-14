@@ -277,12 +277,12 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("androidx.room:room-runtime:$roomVersion")
     implementation("androidx.room:room-ktx:$roomVersion")
-    implementation("net.zetetic:sqlcipher-android:4.20.0")
-    implementation("androidx.biometric:biometric:1.1.0")
-    // biometric:1.1.0 drags in fragment 1.2.5, whose FragmentActivity still enforces
-    // the legacy <=16-bit permission request-code validator and crashes the
-    // activity-result permission launcher (large request codes). Align fragment with
-    // the modern activity stack, where that validator is gone.
+    implementation("net.zetetic:sqlcipher-android:4.21.0")
+    implementation("androidx.biometric:biometric:1.4.0")
+    // Older fragment releases (biometric:1.1.0 pulled in 1.2.5) enforce the legacy
+    // <=16-bit permission request-code validator, which crashes the activity-result
+    // permission launcher (large request codes). Pin fragment to the modern activity
+    // stack, where that validator is gone.
     implementation("androidx.fragment:fragment:1.9.1")
     implementation("androidx.security:security-crypto:1.1.0")
     implementation("androidx.camera:camera-camera2:1.7.0")
@@ -310,7 +310,7 @@ dependencies {
     androidTestImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
     androidTestImplementation(platform("androidx.compose:compose-bom:2026.09.00"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
-    androidTestImplementation("fr.acinq.secp256k1:secp256k1-kmp-jni-android:0.24.0")
+    androidTestImplementation("fr.acinq.secp256k1:secp256k1-kmp-jni-android:0.25.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")

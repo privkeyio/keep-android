@@ -38,8 +38,8 @@ After building, compare against the release APKs with `apksigcopier` (Section 5)
 | Rust (rustc/cargo)         | 1.89.0                                   | `build-rust.sh` (`EXPECTED_RUST`) / `keep/rust-toolchain.toml` |
 | cargo-ndk                  | 4.1.2                                    | `build-rust.sh` (`CARGO_NDK_VERSION`)            |
 | Android Gradle Plugin      | 9.5.3                                    | `build.gradle.kts`                               |
-| Kotlin Compose plugin      | 2.4.21                                   | `build.gradle.kts`                               |
-| KSP                        | 2.3.14                                   | `build.gradle.kts`                               |
+| Kotlin Compose plugin      | 2.5.0                                    | `build.gradle.kts`                               |
+| KSP                        | 2.3.15                                   | `build.gradle.kts`                               |
 
 The container build is the canonical reproducibility path. Its base image is pinned by digest, and the Gradle distribution and the Android build-tools, platform, NDK, and cargo-ndk downloads are pinned by SHA-256. It does not use `sdkmanager` or accept SDK licenses, so the Android Gradle Plugin cannot download a missing SDK component on its own. The Maven dependencies, AGP's own tools included, are still fetched over TLS without a hash pin. Host builds on other distros may not produce byte-identical APKs even with matching tool versions, since the aws-lc native build uses the host's cmake and gcc, and aapt2 and the dex tooling can embed host libc strings and tzdata.
 

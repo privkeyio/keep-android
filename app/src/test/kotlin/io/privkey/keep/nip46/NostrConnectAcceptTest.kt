@@ -233,7 +233,7 @@ class NostrConnectAcceptTest {
             { it.accept(beforeLock = { it.revoke(pk) }) },
         )) {
             val f = Fixture(pk)
-            outcomeOf(f)
+            val _ = outcomeOf(f)
             assertTrue(f.holds.isEmpty())
         }
 

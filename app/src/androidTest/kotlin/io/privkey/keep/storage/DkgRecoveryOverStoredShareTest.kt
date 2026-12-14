@@ -65,10 +65,10 @@ class DkgRecoveryOverStoredShareTest {
     fun teardown() {
         scope.cancel()
         if (!ownsAlias) return
-        runCatching { storage.deleteShareByKey(SECRET_KEY) }
-        runCatching { storage.deleteShareByKey(MARKER_KEY) }
+        val _ = runCatching { storage.deleteShareByKey(SECRET_KEY) }
+        val _ = runCatching { storage.deleteShareByKey(MARKER_KEY) }
         created.forEach { group ->
-            runCatching { mobile.deleteShareByKey(group) }
+            val _ = runCatching { mobile.deleteShareByKey(group) }
             context.deleteSharedPreferences(storage.sharePrefsNameFor(group))
         }
         context.deleteSharedPreferences(storage.sharePrefsNameFor(MARKER_KEY))
