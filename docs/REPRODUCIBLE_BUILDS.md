@@ -173,11 +173,13 @@ The release signing certificate's SHA-256 digest is `3eb0e6f6f4e0962ebd717f84eea
 
 ### 5.2 Compare against the release APK
 
-`apksigcopier compare` checks that two APKs are identical apart from their signatures. It is the comparison F-Droid performs, and the one `.github/workflows/reproducibility.yml` runs. It calls `apksigner` from `PATH`.
+`apksigcopier compare` checks that two APKs are identical apart from their signatures. It is the comparison F-Droid performs, and the one `.github/workflows/reproducibility.yml` runs. It calls `apksigner` from `PATH`. `scripts/apksigcopier-requirements.txt` pins apksigcopier and its one dependency by wheel SHA-256, and the reproducibility workflow installs from the same file.
 
 ```bash
-pipx install 'apksigcopier==1.1.1'
-export PATH="$ANDROID_HOME/build-tools/37.0.0:$PATH"
+python3 -m venv ~/.venvs/apksigcopier
+~/.venvs/apksigcopier/bin/pip install --only-binary :all: --require-hashes \
+    -r scripts/apksigcopier-requirements.txt
+export PATH="$HOME/.venvs/apksigcopier/bin:$ANDROID_HOME/build-tools/37.0.0:$PATH"
 
 apksigcopier compare keep-android-v1.5.1-arm64-v8a.apk out/app-arm64-v8a-release.apk
 apksigcopier compare keep-android-v1.5.1-x86_64.apk out/app-x86_64-release.apk
