@@ -47,7 +47,6 @@ ARG ANDROID_BUILD_TOOLS_VERSION=37.0.0
 ARG ANDROID_PLATFORM=android-37.0
 ARG ANDROID_NDK_VERSION=29.0.14206865
 ARG RUST_VERSION=1.89.0
-ARG CARGO_NDK_VERSION=4.1.2
 
 # NOTE: SOURCE_DATE_EPOCH is intentionally NOT set as a global ENV. On JDK 19+
 # java.util.Properties.store() reads SOURCE_DATE_EPOCH for its timestamp comment
@@ -77,10 +76,6 @@ ARG ANDROID_BUILD_TOOLS_URL_BASENAME=build-tools_r37_linux.zip
 ARG ANDROID_BUILD_TOOLS_SHA256=01af179347cbcd9c208b7f8171f7b21f6dd1d2f85bcd15e88caa51d5d7b86060
 ARG ANDROID_PLATFORM_URL_BASENAME=platform-37.0_r02.zip
 ARG ANDROID_PLATFORM_SHA256=840b23e827f96e64aea4c89a1194aac3dc5f6bad37edb231c5c795d890330e8d
-# cargo-ndk published .crate tarball from static.crates.io. Refresh this when
-# bumping CARGO_NDK_VERSION by running:
-#   curl -fsSL https://static.crates.io/crates/cargo-ndk/cargo-ndk-<ver>.crate | sha256sum
-ARG CARGO_NDK_SHA256=903cc87cda6ab7a2ff82a74065e1c2ae5baa869546b32eb4aacabcc6ed5a670f
 
 # System packages required to bootstrap the SDK and Rust builds, plus the JDK
 # (OpenJDK 21) and rustup, both pulled from Debian trixie so this container
@@ -176,28 +171,20 @@ RUN mkdir -p "${ANDROID_HOME}/ndk" \
     && [ -x "${ANDROID_HOME}/ndk/${ANDROID_NDK_VERSION}/ndk-build" ] \
         || { echo "NDK install layout invalid at ${ANDROID_HOME}/ndk/${ANDROID_NDK_VERSION}" >&2; exit 1; }
 
-# Rust + Android targets + cargo-ndk (all pinned, --locked). rustup is the
-# Debian trixie package (matching the fdroiddata recipe's `rustup` install), so
-# the toolchain provisioning is identical to F-Droid's. The toolchain itself is
-# version-pinned (RUST_VERSION) so rustc bytes are reproducible.
+# Rust + Android targets (pinned). rustup is the Debian trixie package
+# (matching the fdroiddata recipe's `rustup` install), so the toolchain
+# provisioning is identical to F-Droid's. The toolchain itself is
+# version-pinned (RUST_VERSION) so rustc bytes are reproducible. cargo-ndk is
+# built in the rust stage below, because building it runs crate code.
 RUN rustup toolchain install "${RUST_VERSION}" --profile minimal \
     && rustup default "${RUST_VERSION}" \
     && rustup target add aarch64-linux-android x86_64-linux-android \
-    && curl --proto '=https' --tlsv1.2 -fsSL \
-        "https://static.crates.io/crates/cargo-ndk/cargo-ndk-${CARGO_NDK_VERSION}.crate" \
-        -o /tmp/cargo-ndk.crate \
-    && echo "${CARGO_NDK_SHA256}  /tmp/cargo-ndk.crate" | sha256sum -c - \
-    && mkdir -p /tmp/cargo-ndk-src \
-    && tar -xzf /tmp/cargo-ndk.crate -C /tmp/cargo-ndk-src --strip-components=1 \
-    && cargo install --locked --path /tmp/cargo-ndk-src \
-    && rm -rf /tmp/cargo-ndk.crate /tmp/cargo-ndk-src \
-    && rustc --version \
-    && cargo ndk --version
+    && rustc --version
 
 # Drop privileges. All build steps from here run as a non-root user so that a
 # malicious cargo/Gradle dependency cannot tamper with the toolchain layers.
 RUN useradd --create-home --uid 1000 --shell /bin/bash builder \
-    && mkdir -p /build /out \
+    && mkdir -p /build /out /opt/cargo \
     && chown -R builder:builder /opt/android-sdk /opt/cargo /opt/rustup /build /out
 USER builder
 
@@ -258,6 +245,20 @@ WORKDIR /build/keep-android
 # libraries, the generated bindings and the epoch, none of which it executes.
 FROM builder AS rust
 ARG SOURCE_DATE_EPOCH
+ARG CARGO_NDK_VERSION=4.1.2
+# cargo-ndk published .crate tarball from static.crates.io. Refresh this when
+# bumping CARGO_NDK_VERSION by running:
+#   curl -fsSL https://static.crates.io/crates/cargo-ndk/cargo-ndk-<ver>.crate | sha256sum
+ARG CARGO_NDK_SHA256=903cc87cda6ab7a2ff82a74065e1c2ae5baa869546b32eb4aacabcc6ed5a670f
+RUN curl --proto '=https' --tlsv1.2 -fsSL \
+        "https://static.crates.io/crates/cargo-ndk/cargo-ndk-${CARGO_NDK_VERSION}.crate" \
+        -o /tmp/cargo-ndk.crate \
+    && echo "${CARGO_NDK_SHA256}  /tmp/cargo-ndk.crate" | sha256sum -c - \
+    && mkdir -p /tmp/cargo-ndk-src \
+    && tar -xzf /tmp/cargo-ndk.crate -C /tmp/cargo-ndk-src --strip-components=1 \
+    && cargo install --locked --path /tmp/cargo-ndk-src \
+    && rm -rf /tmp/cargo-ndk.crate /tmp/cargo-ndk-src \
+    && cargo ndk --version
 RUN set -eux; \
     if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then \
         export SOURCE_DATE_EPOCH="$(./scripts/derive-sde.sh)"; \
@@ -281,8 +282,12 @@ COPY --from=rust --chown=builder:builder /build/source-date-epoch /build/source-
 # the expected regular files fails the build.
 RUN set -eu; \
     cd /build/keep-android/app/src/main; \
-    found="$(find jniLibs kotlin/io/privkey/keep/uniffi /build/source-date-epoch \
-        -printf '%y %p\n' | LC_ALL=C sort)"; \
+    find jniLibs kotlin/io/privkey/keep/uniffi /build/source-date-epoch \
+        -printf '%y %p\n' > /tmp/rust-outputs; \
+    if find jniLibs kotlin/io/privkey/keep/uniffi -name '*[[:cntrl:]]*' | grep -q .; then \
+        echo "control character in a Rust stage file name" >&2; exit 1; \
+    fi; \
+    found="$(LC_ALL=C sort /tmp/rust-outputs)"; \
     expected="$(printf '%s\n' 'd jniLibs' \
         'd jniLibs/arm64-v8a' 'f jniLibs/arm64-v8a/libkeep_mobile.so' \
         'd jniLibs/x86_64' 'f jniLibs/x86_64/libkeep_mobile.so' \
