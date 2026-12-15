@@ -39,19 +39,6 @@ ARG SOURCE_DATE_EPOCH
 ARG KEEP_SHA
 ARG KEEP_REMOTE=https://github.com/privkeyio/keep.git
 
-# Optional keystore overrides. When KEYSTORE_FILE points at an existing file
-# inside the build context (e.g. a path copied in, or `/run/secrets/...`
-# mounted via `docker build --secret`), the caller-provided keystore is used
-# instead of the throwaway keystore and the APK will match the official bytes.
-# WARNING: passing secrets as --build-arg leaves them in `docker history`.
-# Prefer `--secret` mounts for the keystore file; passwords should be read
-# from a mounted secret inside a wrapper entrypoint if strict hygiene is
-# required.
-ARG KEYSTORE_FILE
-ARG KEYSTORE_PASSWORD
-ARG KEY_ALIAS
-ARG KEY_PASSWORD
-
 # Pinned toolchain versions. Cross-validated by scripts/check-toolchain-pins.sh.
 # JDK is OpenJDK 21 from Debian trixie (apt), matching F-Droid's buildserver;
 # JDK_MAJOR drives the Debian JVM path (/usr/lib/jvm/java-${JDK_MAJOR}-openjdk-amd64).
@@ -60,13 +47,13 @@ ARG ANDROID_BUILD_TOOLS_VERSION=37.0.0
 ARG ANDROID_PLATFORM=android-37.0
 ARG ANDROID_NDK_VERSION=29.0.14206865
 ARG RUST_VERSION=1.89.0
-ARG CARGO_NDK_VERSION=4.1.2
 
 # NOTE: SOURCE_DATE_EPOCH is intentionally NOT set as a global ENV. On JDK 19+
 # java.util.Properties.store() reads SOURCE_DATE_EPOCH for its timestamp comment
 # and throws NumberFormatException if it is set but empty. Defaulting it to ""
-# here would break any JDK tool that writes a .properties file. The final build
-# RUN sets a valid SOURCE_DATE_EPOCH from the build-arg or derive-sde.sh.
+# here would break any JDK tool that writes a .properties file. The Rust build
+# RUN sets a valid SOURCE_DATE_EPOCH from the build-arg or derive-sde.sh and
+# saves it for the signing RUN.
 ENV LC_ALL=C \
     TZ=UTC \
     LANG=C.UTF-8 \
@@ -89,10 +76,6 @@ ARG ANDROID_BUILD_TOOLS_URL_BASENAME=build-tools_r37_linux.zip
 ARG ANDROID_BUILD_TOOLS_SHA256=01af179347cbcd9c208b7f8171f7b21f6dd1d2f85bcd15e88caa51d5d7b86060
 ARG ANDROID_PLATFORM_URL_BASENAME=platform-37.0_r02.zip
 ARG ANDROID_PLATFORM_SHA256=840b23e827f96e64aea4c89a1194aac3dc5f6bad37edb231c5c795d890330e8d
-# cargo-ndk published .crate tarball from static.crates.io. Refresh this when
-# bumping CARGO_NDK_VERSION by running:
-#   curl -fsSL https://static.crates.io/crates/cargo-ndk/cargo-ndk-<ver>.crate | sha256sum
-ARG CARGO_NDK_SHA256=903cc87cda6ab7a2ff82a74065e1c2ae5baa869546b32eb4aacabcc6ed5a670f
 
 # System packages required to bootstrap the SDK and Rust builds, plus the JDK
 # (OpenJDK 21) and rustup, both pulled from Debian trixie so this container
@@ -188,28 +171,20 @@ RUN mkdir -p "${ANDROID_HOME}/ndk" \
     && [ -x "${ANDROID_HOME}/ndk/${ANDROID_NDK_VERSION}/ndk-build" ] \
         || { echo "NDK install layout invalid at ${ANDROID_HOME}/ndk/${ANDROID_NDK_VERSION}" >&2; exit 1; }
 
-# Rust + Android targets + cargo-ndk (all pinned, --locked). rustup is the
-# Debian trixie package (matching the fdroiddata recipe's `rustup` install), so
-# the toolchain provisioning is identical to F-Droid's. The toolchain itself is
-# version-pinned (RUST_VERSION) so rustc bytes are reproducible.
+# Rust + Android targets (pinned). rustup is the Debian trixie package
+# (matching the fdroiddata recipe's `rustup` install), so the toolchain
+# provisioning is identical to F-Droid's. The toolchain itself is
+# version-pinned (RUST_VERSION) so rustc bytes are reproducible. cargo-ndk is
+# built in the rust stage below, because building it runs crate code.
 RUN rustup toolchain install "${RUST_VERSION}" --profile minimal \
     && rustup default "${RUST_VERSION}" \
     && rustup target add aarch64-linux-android x86_64-linux-android \
-    && curl --proto '=https' --tlsv1.2 -fsSL \
-        "https://static.crates.io/crates/cargo-ndk/cargo-ndk-${CARGO_NDK_VERSION}.crate" \
-        -o /tmp/cargo-ndk.crate \
-    && echo "${CARGO_NDK_SHA256}  /tmp/cargo-ndk.crate" | sha256sum -c - \
-    && mkdir -p /tmp/cargo-ndk-src \
-    && tar -xzf /tmp/cargo-ndk.crate -C /tmp/cargo-ndk-src --strip-components=1 \
-    && cargo install --locked --path /tmp/cargo-ndk-src \
-    && rm -rf /tmp/cargo-ndk.crate /tmp/cargo-ndk-src \
-    && rustc --version \
-    && cargo ndk --version
+    && rustc --version
 
 # Drop privileges. All build steps from here run as a non-root user so that a
 # malicious cargo/Gradle dependency cannot tamper with the toolchain layers.
 RUN useradd --create-home --uid 1000 --shell /bin/bash builder \
-    && mkdir -p /build /out \
+    && mkdir -p /build /out /opt/cargo \
     && chown -R builder:builder /opt/android-sdk /opt/cargo /opt/rustup /build /out
 USER builder
 
@@ -263,17 +238,92 @@ RUN if [ -z "$KEEP_SHA" ]; then \
 # known path) and set KEYSTORE_FILE/KEYSTORE_PASSWORD/KEY_ALIAS/KEY_PASSWORD
 # in the build environment before invoking docker build.
 WORKDIR /build/keep-android
+
+# The Rust build runs every crate's build script and proc-macros, so it runs in
+# its own stage with no secrets. Anything it writes stays in this stage: the
+# signing stage starts again from the layer above and copies in only the native
+# libraries, the generated bindings and the epoch, none of which it executes.
+FROM builder AS rust
+ARG SOURCE_DATE_EPOCH
+ARG CARGO_NDK_VERSION=4.1.2
+# cargo-ndk published .crate tarball from static.crates.io. Refresh this when
+# bumping CARGO_NDK_VERSION by running:
+#   curl -fsSL https://static.crates.io/crates/cargo-ndk/cargo-ndk-<ver>.crate | sha256sum
+ARG CARGO_NDK_SHA256=903cc87cda6ab7a2ff82a74065e1c2ae5baa869546b32eb4aacabcc6ed5a670f
+RUN curl --proto '=https' --tlsv1.2 -fsSL \
+        "https://static.crates.io/crates/cargo-ndk/cargo-ndk-${CARGO_NDK_VERSION}.crate" \
+        -o /tmp/cargo-ndk.crate \
+    && echo "${CARGO_NDK_SHA256}  /tmp/cargo-ndk.crate" | sha256sum -c - \
+    && mkdir -p /tmp/cargo-ndk-src \
+    && tar -xzf /tmp/cargo-ndk.crate -C /tmp/cargo-ndk-src --strip-components=1 \
+    && cargo install --locked --path /tmp/cargo-ndk-src \
+    && rm -rf /tmp/cargo-ndk.crate /tmp/cargo-ndk-src \
+    && cargo ndk --version
+RUN set -eux; \
+    if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then \
+        export SOURCE_DATE_EPOCH="$(./scripts/derive-sde.sh)"; \
+    fi; \
+    echo "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH"; \
+    printf '%s\n' "$SOURCE_DATE_EPOCH" > /build/source-date-epoch; \
+    export KEEP_REPO=/build/keep; \
+    export AWS_LC_SYS_CMAKE_BUILDER=1; \
+    ./scripts/check-toolchain-pins.sh; \
+    ./build-rust.sh
+
+FROM builder AS sign
+COPY --from=rust --chown=builder:builder /build/keep-android/app/src/main/jniLibs \
+    /build/keep-android/app/src/main/jniLibs
+COPY --from=rust --chown=builder:builder \
+    /build/keep-android/app/src/main/kotlin/io/privkey/keep/uniffi \
+    /build/keep-android/app/src/main/kotlin/io/privkey/keep/uniffi
+COPY --from=rust --chown=builder:builder /build/source-date-epoch /build/source-date-epoch
+# Checked before any secret is mounted: the Rust stage could leave a symlink to
+# /run/secrets/* that would only resolve below, so anything other than exactly
+# the expected regular files fails the build.
+RUN set -eu; \
+    cd /build/keep-android/app/src/main; \
+    find jniLibs kotlin/io/privkey/keep/uniffi /build/source-date-epoch \
+        -printf '%y %p\n' > /tmp/rust-outputs; \
+    if find jniLibs kotlin/io/privkey/keep/uniffi -name '*[[:cntrl:]]*' | grep -q .; then \
+        echo "control character in a Rust stage file name" >&2; exit 1; \
+    fi; \
+    found="$(LC_ALL=C sort /tmp/rust-outputs)"; \
+    expected="$(printf '%s\n' 'd jniLibs' \
+        'd jniLibs/arm64-v8a' 'f jniLibs/arm64-v8a/libkeep_mobile.so' \
+        'd jniLibs/x86_64' 'f jniLibs/x86_64/libkeep_mobile.so' \
+        'd kotlin/io/privkey/keep/uniffi' 'f kotlin/io/privkey/keep/uniffi/keep_mobile.kt' \
+        'f /build/source-date-epoch' | LC_ALL=C sort)"; \
+    [ "$found" = "$expected" ] \
+        || { printf 'unexpected Rust stage output:\n%s\nexpected:\n%s\n%s\n' "$found" "$expected" \
+            'A new ABI or generated file must also be added here, beside build-rust.sh TARGETS and splits.abi.include in app/build.gradle.kts.' >&2; \
+            exit 1; }; \
+    case "$(cat /build/source-date-epoch)" in \
+        ''|*[!0-9]*) echo "invalid SOURCE_DATE_EPOCH from the Rust stage" >&2; exit 1;; \
+    esac
+
+# Optional keystore overrides. When KEYSTORE_FILE points at an existing file
+# inside the build context (e.g. a path copied in, or `/run/secrets/...`
+# mounted via `docker build --secret`), the caller-provided keystore is used
+# instead of the throwaway keystore and the APK will match the official bytes.
+# WARNING: passing secrets as --build-arg leaves them in `docker history`.
+# Prefer `--secret` mounts for the keystore file; passwords should be read
+# from a mounted secret inside a wrapper entrypoint if strict hygiene is
+# required. Declared in this stage only, so the Rust build never has them in its
+# environment.
+ARG KEYSTORE_FILE
+ARG KEYSTORE_PASSWORD
+ARG KEY_ALIAS
+ARG KEY_PASSWORD
 RUN --mount=type=secret,id=keystore,uid=1000 \
     --mount=type=secret,id=keystore_pass,uid=1000 \
     --mount=type=secret,id=key_alias,uid=1000 \
     --mount=type=secret,id=key_pass,uid=1000 \
     set -eux; \
-    if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then \
-        export SOURCE_DATE_EPOCH="$(./scripts/derive-sde.sh)"; \
-    fi; \
-    echo "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH"; \
+    export SOURCE_DATE_EPOCH="$(cat /build/source-date-epoch)"; \
     export KEEP_REPO=/build/keep; \
-    export AWS_LC_SYS_CMAKE_BUILDER=1; \
+    # No tracing while the passwords are in shell variables, or the build log
+    # would print them.
+    { set +x; } 2>/dev/null; \
     # A release keystore and its passwords may be supplied via BuildKit secrets
     # so Gradle signs the release APK during the build. The secret never lands
     # in an image layer or `docker history`. Signing during the Gradle build
@@ -289,8 +339,6 @@ RUN --mount=type=secret,id=keystore,uid=1000 \
     KEYSTORE_PASSWORD="${KEYSTORE_PASSWORD:-}"; \
     KEY_ALIAS="${KEY_ALIAS:-}"; \
     KEY_PASSWORD="${KEY_PASSWORD:-}"; \
-    ./scripts/check-toolchain-pins.sh; \
-    ./build-rust.sh; \
     if [ -z "$KEYSTORE_FILE" ] || [ ! -f "$KEYSTORE_FILE" ]; then \
         echo "No KEYSTORE_FILE provided; generating throwaway keystore (DO NOT SHIP)."; \
         keytool -genkeypair -v \
@@ -317,7 +365,8 @@ RUN --mount=type=secret,id=keystore,uid=1000 \
         fi; \
     fi; \
     export KEYSTORE_FILE KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; \
-    ./gradlew :app:verifyNoProprietaryDeps assembleRelease --no-daemon; \
+    set -x; \
+    ./gradlew :app:verifyNoProprietaryDeps assembleRelease -x buildRust --no-daemon; \
     mkdir -p /out; \
     # ABI splits (isUniversalApk=false) produce one APK per architecture. Copy
     # every per-ABI release APK; the export stage and release.yml publish them all.
@@ -335,4 +384,4 @@ RUN --mount=type=secret,id=keystore,uid=1000 \
 # Export stage: extract the per-ABI APKs using BuildKit's local output.
 #   docker build --output type=local,dest=out -f Dockerfile.reproducible .
 FROM scratch AS export
-COPY --from=builder /out/ /
+COPY --from=sign /out/ /
