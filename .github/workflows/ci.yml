@@ -17,6 +17,8 @@ env:
   NDK_VERSION: "29.0.14206865"
   CARGO_NDK_VERSION: "4.1.2"
   RUST_VERSION: "1.89.0"
+  # Google's Maven Central mirror. See settings.gradle.kts.
+  MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2/
 
 jobs:
   build:
