@@ -289,7 +289,9 @@ RUN set -eu; \
         'd kotlin/io/privkey/keep/uniffi' 'f kotlin/io/privkey/keep/uniffi/keep_mobile.kt' \
         'f /build/source-date-epoch' | LC_ALL=C sort)"; \
     [ "$found" = "$expected" ] \
-        || { printf 'unexpected Rust stage output:\n%s\n' "$found" >&2; exit 1; }; \
+        || { printf 'unexpected Rust stage output:\n%s\nexpected:\n%s\n%s\n' "$found" "$expected" \
+            'A new ABI or generated file must also be added here, beside build-rust.sh TARGETS and splits.abi.include in app/build.gradle.kts.' >&2; \
+            exit 1; }; \
     case "$(cat /build/source-date-epoch)" in \
         ''|*[!0-9]*) echo "invalid SOURCE_DATE_EPOCH from the Rust stage" >&2; exit 1;; \
     esac
