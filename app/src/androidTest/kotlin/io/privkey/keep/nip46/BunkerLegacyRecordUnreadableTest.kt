@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.privkey.keep.AccountActions
 import io.privkey.keep.nip55.FrostSignTestSupport.withCipher
 import io.privkey.keep.storage.AndroidKeystoreStorage
 import io.privkey.keep.storage.KeystoreEncryptedPrefs
@@ -31,6 +32,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import java.security.KeyStore
 
 /**
@@ -83,8 +87,14 @@ class BunkerLegacyRecordUnreadableTest {
                 BunkerScreen(
                     mobile, null, BunkerStatus.STOPPED,
                     onToggleBunker = { _, _ -> }, onDismiss = {},
-                    activeAccountKey = account,
-                    confirmDiscardOwner = { asked++; allow },
+                    discardOldSettings = {
+                        val actions = actions()
+                        actions.authorizeAndDiscardOldBunkerSettings(actions.oldSettingsProbeTarget()) { expected ->
+                            assertEquals("with an account active no share is probed", null, expected)
+                            asked++
+                            allow to null
+                        }
+                    },
                 )
             }
         }
@@ -116,6 +126,18 @@ class BunkerLegacyRecordUnreadableTest {
         assertFalse("the discarded settings are not carried over", config.enabled)
         assertTrue(config.authorizedClients.isEmpty())
     }
+
+    private fun actions() = AccountActions(
+        keepMobile = mobile,
+        storage = storage,
+        coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        appContext = context,
+        onBiometricRequest = { _, _, cipher, onResult -> onResult(cipher) },
+        onAccountSwitched = {},
+        onAccountDeleted = {},
+        onLiveNodeDropped = {},
+        onStateChanged = {},
+    )
 
     private fun awaitText(text: String) =
         compose.waitUntil(10_000) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }

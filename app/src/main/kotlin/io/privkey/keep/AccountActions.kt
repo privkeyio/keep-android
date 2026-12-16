@@ -474,14 +474,48 @@ internal class AccountActions(
      * Discards the bunker settings saved before accounts, for [account], or for no account
      * when it is null. The core refuses with its reason when another account may own them.
      * With no account it probes the one set-aside share, so [cipher] is as for
-     * [removeUnreadableShare].
+     * [removeUnreadableShare], unlocked for [expectedSetAside]. The core refuses before the
+     * probe when the one share set aside is another.
      */
-    suspend fun discardOldBunkerSettings(account: String?, cipher: Cipher?) {
+    suspend fun discardOldBunkerSettings(account: String?, cipher: Cipher?, expectedSetAside: String?) {
         accountMutex.withLock {
             withContext(NonCancellable + Dispatchers.IO) {
-                withProbeCipher(cipher) { BunkerHandler(keepMobile).use { it.discardUnreadableBunkerRecord(account) } }
+                withProbeCipher(cipher) {
+                    BunkerHandler(keepMobile).use { it.discardUnreadableBunkerRecord(account, expectedSetAside) }
+                }
             }
         }
+    }
+
+    /**
+     * The set-aside share a discard of the old bunker settings would probe now: the only one
+     * set aside while no account is active, else null.
+     */
+    // Stopgap: this mirrors the core's own rule until the core names its probe target, and is
+    // removed when that query is adopted.
+    suspend fun oldSettingsProbeTarget(): String? = withContext(Dispatchers.IO) {
+        if (storage.getActiveShareKey() != null) return@withContext null
+        runCatching { keepMobile.listQuarantinedShares() }
+            .onFailure { if (it is CancellationException) throw it }
+            .getOrNull()?.singleOrNull()
+    }
+
+    /**
+     * Asks the owner, through [authorize], and then discards the old bunker settings for the
+     * account active by then, naming [expectedSetAside] as the share [authorize] unlocked a
+     * cipher for. Null when the owner declined, else the discard's outcome.
+     */
+    suspend fun authorizeAndDiscardOldBunkerSettings(
+        expectedSetAside: String?,
+        authorize: suspend (expectedSetAside: String?) -> Pair<Boolean, Cipher?>,
+    ): Result<Unit>? {
+        val (authorized, cipher) = authorize(expectedSetAside)
+        if (!authorized) return null
+        // The active account, read from storage now rather than the last poll, is named so
+        // the core checks it. With none the core discards for no account.
+        val account = withContext(Dispatchers.IO) { storage.getActiveShareKey() }
+        return runCatching { discardOldBunkerSettings(account, cipher, expectedSetAside) }
+            .onFailure { if (it is CancellationException) throw it }
     }
 
     private fun <T> withProbeCipher(cipher: Cipher?, block: () -> T): T {
