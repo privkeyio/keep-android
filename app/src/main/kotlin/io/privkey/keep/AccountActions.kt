@@ -494,8 +494,8 @@ internal class AccountActions(
 
     /**
      * Asks the core which set-aside share the discard would probe, asks the owner through
-     * [authorize] with that share, and then discards the old bunker settings for the account
-     * active by then, passing that share back, null included, so the core refuses if the
+     * [authorize] with that share, and then discards the old bunker settings, passing that
+     * share back, null included, so the core refuses if the
      * shares set aside changed meanwhile. Null when the owner declined, else the outcome.
      */
     suspend fun authorizeAndDiscardOldBunkerSettings(
@@ -506,10 +506,9 @@ internal class AccountActions(
             .getOrElse { return Result.failure(it) }
         val (authorized, cipher) = authorize(expectedSetAside)
         if (!authorized) return null
-        // The active account, read from storage now rather than the last poll, is named so
-        // the core checks it. With none the core discards for no account.
-        val account = withContext(Dispatchers.IO) { storage.getActiveShareKey() }
-        return runCatching { discardOldBunkerSettings(account, cipher, expectedSetAside) }
+        // No account is named, so the discard resolves the account under the share locks the
+        // same way the query did.
+        return runCatching { discardOldBunkerSettings(null, cipher, expectedSetAside) }
             .onFailure { if (it is CancellationException) throw it }
     }
 

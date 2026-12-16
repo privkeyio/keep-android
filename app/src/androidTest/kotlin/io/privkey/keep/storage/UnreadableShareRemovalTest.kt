@@ -26,6 +26,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -279,6 +280,26 @@ class UnreadableShareRemovalTest {
         assertEquals(BunkerDiscardRefusal.SET_ASIDE_SHARE_CHANGED, refusalOfDiscardForNoAccount(null))
         assertEquals("the old settings are kept", oldSettings, rawPrefs(context, storage.sharePrefsNameFor(OLD_BUNKER_CONFIG)).all)
         assertEquals(listOf(group), mobile.listQuarantinedShares())
+    }
+
+    // The set-aside list cannot be read, so which share the discard would probe cannot be told.
+    // The discard fails with the fault and the owner is not asked to unlock anything.
+    @Test
+    fun aSetAsideListThatCannotBeReadFailsTheDiscardWithoutAPrompt() {
+        val group = import(share())
+        storage.quarantineShareByKey(group)
+        writeOldBunkerConfigWithUnreadableRelays()
+        corruptExistingValue(context, MULTI_PREFS, "quarantined_share_keys") {
+            it.putStringSet("quarantined_share_keys", setOf(group))
+        }
+        mobile = KeepMobile(storage)
+        val oldSettings = rawPrefs(context, storage.sharePrefsNameFor(OLD_BUNKER_CONFIG)).all
+
+        var asked = false
+        val discarded = runBlocking { actions().authorizeAndDiscardOldBunkerSettings { asked = true; true to null } }
+        assertFalse("no prompt without a probe target", asked)
+        assertTrue(discarded!!.exceptionOrNull() is KeepMobileException.StorageException)
+        assertEquals("the old settings are kept", oldSettings, rawPrefs(context, storage.sharePrefsNameFor(OLD_BUNKER_CONFIG)).all)
     }
 
     // The only share set aside cannot be checked, as when its file's own key will not
