@@ -275,6 +275,7 @@ fun WalletDescriptorScreen(
                         if (fresh.toSet() != descriptors.toSet()) {
                             descriptors = fresh
                         }
+                        if (versions.values.any { it.isFailure }) listReads++
                     }.onFailure { e ->
                         if (e is CancellationException) throw e
                         failures++
