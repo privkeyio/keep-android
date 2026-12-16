@@ -5,7 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.privkey.keep.AccountActions
 import io.privkey.keep.LostShareDiscard
-import io.privkey.keep.uniffi.BunkerHandler
+import io.privkey.keep.uniffi.BunkerDiscardRefusal
 import io.privkey.keep.uniffi.RelayConfigInfo
 import io.privkey.keep.uniffi.ShareMetadataInfo
 import org.json.JSONArray
@@ -186,7 +186,7 @@ class UnreadableShareRemovalTest {
         assertEquals(LostShareDiscard.BlockedByOldBunkerSettings, discardResult(group))
         assertEquals("a blocked discard keeps the share set aside", listOf(group), mobile.listQuarantinedShares())
 
-        BunkerHandler(mobile).use { it.discardUnreadableBunkerRecord(null) }
+        runBlocking { actions().discardOldBunkerSettings(null, null) }
         assertTrue("the old settings are gone", rawPrefs(context, storage.sharePrefsNameFor(OLD_BUNKER_CONFIG)).all.isEmpty())
 
         assertTrue(discard(group) is QuarantineDiscard.Discarded)
@@ -217,12 +217,65 @@ class UnreadableShareRemovalTest {
         val oldSettings = rawPrefs(context, storage.sharePrefsNameFor(OLD_BUNKER_CONFIG)).all
 
         assertEquals(LostShareDiscard.BlockedByOldBunkerSettings, discardResult(group))
-        val refused = runCatching { BunkerHandler(mobile).use { it.discardUnreadableBunkerRecord(null) } }.exceptionOrNull()
-        assertTrue("$refused", refused is KeepMobileException.StorageException)
+        assertEquals(BunkerDiscardRefusal.OTHER_SHARE_SET_ASIDE, refusalOfDiscardForNoAccount())
 
         assertEquals("the old settings are kept", oldSettings, rawPrefs(context, storage.sharePrefsNameFor(OLD_BUNKER_CONFIG)).all)
         assertEquals(LostShareDiscard.BlockedByOldBunkerSettings, discardResult(group))
         assertEquals(setOf(group, other), mobile.listQuarantinedShares().toSet())
+    }
+
+    // The only share set aside still loads, so the old bunker settings may be its own. The
+    // core refuses to discard them until it is restored, and nothing is deleted.
+    @Test
+    fun oldBunkerSettingsAreKeptWhileTheSetAsideShareStillLoads() {
+        val group = import(share())
+        storage.quarantineShareByKey(group)
+        assertTrue(storage.probeShareByKey(group) is ShareProbe.Loads)
+        writeOldBunkerConfigWithUnreadableRelays()
+        mobile = KeepMobile(storage)
+        val oldSettings = rawPrefs(context, storage.sharePrefsNameFor(OLD_BUNKER_CONFIG)).all
+
+        assertEquals(BunkerDiscardRefusal.RESTORE_SET_ASIDE_FIRST, refusalOfDiscardForNoAccount())
+        assertEquals("the old settings are kept", oldSettings, rawPrefs(context, storage.sharePrefsNameFor(OLD_BUNKER_CONFIG)).all)
+        assertEquals(listOf(group), mobile.listQuarantinedShares())
+    }
+
+    // The only share set aside cannot be checked, as when its file's own key will not
+    // open it, so whether it owns the old bunker settings cannot be told. They are kept.
+    @Test
+    fun oldBunkerSettingsAreKeptWhileTheSetAsideShareCannotBeChecked() {
+        val group = import(share())
+        storage.quarantineShareByKey(group)
+        val fileKey = "keep_prefs_${storage.sharePrefsNameFor(group)}"
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(fileKey)
+        KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").apply {
+            initialize(KeyGenParameterSpec.Builder(fileKey, KeyProperties.PURPOSE_SIGN).setDigests(KeyProperties.DIGEST_SHA256).build())
+        }.generateKeyPair()
+        assertEquals(ShareProbe.Unknown, storage.probeShareByKey(group))
+        writeOldBunkerConfigWithUnreadableRelays()
+        mobile = KeepMobile(storage)
+        val oldSettings = rawPrefs(context, storage.sharePrefsNameFor(OLD_BUNKER_CONFIG)).all
+
+        assertEquals(BunkerDiscardRefusal.SET_ASIDE_SHARE_UNCHECKED, refusalOfDiscardForNoAccount())
+        assertEquals("the old settings are kept", oldSettings, rawPrefs(context, storage.sharePrefsNameFor(OLD_BUNKER_CONFIG)).all)
+        assertEquals(listOf(group), mobile.listQuarantinedShares())
+    }
+
+    // Old bunker settings whose account cannot be told, as the global relay config that
+    // would name it does not read, so a discard that is not refused deletes them.
+    private fun writeOldBunkerConfigWithUnreadableRelays() {
+        mobile.saveRelayConfig(null, RelayConfigInfo(listOf(CUSTOM_RELAY), emptyList(), emptyList()))
+        created += GLOBAL_RELAY_CONFIG
+        writeOldBunkerConfig()
+        val relayPrefs = storage.sharePrefsNameFor(GLOBAL_RELAY_CONFIG)
+        val relayData = KeystoreEncryptedPrefs.create(context, relayPrefs).getString(SHARE_DATA, null)!!
+        corruptExistingValue(context, relayPrefs, SHARE_DATA) { it.putString(SHARE_DATA, relayData) }
+    }
+
+    private fun refusalOfDiscardForNoAccount(): BunkerDiscardRefusal? {
+        val error = runCatching { runBlocking { actions().discardOldBunkerSettings(null, null) } }.exceptionOrNull()
+        return (error as? KeepMobileException.BunkerDiscardRefused)?.reason
+            ?: throw AssertionError("expected a typed refusal, got $error")
     }
 
     private fun writeOldBunkerConfig() {

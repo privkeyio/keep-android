@@ -34,6 +34,7 @@ import io.privkey.keep.copySensitiveText
 import io.privkey.keep.isInternalHost
 import io.privkey.keep.setSecureScreen
 import io.privkey.keep.approver.OwnerConfirmation
+import io.privkey.keep.uniffi.BunkerDiscardRefusal
 import io.privkey.keep.uniffi.BunkerHandler
 import io.privkey.keep.uniffi.BunkerStatus
 import io.privkey.keep.uniffi.KeepMobile
@@ -44,6 +45,17 @@ import io.privkey.keep.uniffi.truncateStr
 private enum class RelayValidationError {
     TOO_LONG, INVALID, MAX_REACHED, DUPLICATE
 }
+
+/** What to tell the user after a failed discard of the old bunker settings. */
+fun bunkerDiscardFailureMessage(error: Throwable): Int =
+    when ((error as? KeepMobileException.BunkerDiscardRefused)?.reason) {
+        BunkerDiscardRefusal.OTHER_ACCOUNT_HELD -> R.string.connections_bunker_legacy_discard_other_account
+        BunkerDiscardRefusal.ACTIVE_SHARE_SET_ASIDE -> R.string.connections_bunker_legacy_discard_active_set_aside
+        BunkerDiscardRefusal.OTHER_SHARE_SET_ASIDE -> R.string.connections_bunker_legacy_discard_other_set_aside
+        BunkerDiscardRefusal.RESTORE_SET_ASIDE_FIRST -> R.string.connections_bunker_legacy_discard_restore_first
+        BunkerDiscardRefusal.SET_ASIDE_SHARE_UNCHECKED -> R.string.connections_bunker_legacy_discard_unchecked
+        null -> R.string.connections_bunker_legacy_discard_failed
+    }
 
 private fun validateRelayUrl(url: String, existingRelays: List<String>): RelayValidationError? = when {
     url.length > 256 -> RelayValidationError.TOO_LONG
@@ -436,8 +448,9 @@ fun BunkerScreen(
                             }
                         }.onFailure { if (it is CancellationException) throw it }
                         loadBunkerConfig()
-                        if (discarded.isFailure && legacyUnreadable) {
-                            Toast.makeText(context, toastDiscardFailed, Toast.LENGTH_LONG).show()
+                        val failure = discarded.exceptionOrNull()
+                        if (failure != null && legacyUnreadable) {
+                            Toast.makeText(context, bunkerDiscardFailureMessage(failure), Toast.LENGTH_LONG).show()
                         }
                     }
                 }) { Text(stringResource(R.string.connections_bunker_legacy_discard_confirm)) }
