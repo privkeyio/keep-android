@@ -406,6 +406,7 @@ fun WalletDescriptorScreen(
         DescriptorListCard(
             descriptors = descriptors,
             versions = versions,
+            nodeGroup = activeGroupPubkey.takeIf { nodeStatus != null },
             onExport = { showExportDialog = it },
             onDelete = { showDeleteConfirm = it }
         )
@@ -421,7 +422,7 @@ fun WalletDescriptorScreen(
                             style = MaterialTheme.typography.titleMedium
                         )
                         Spacer(modifier = Modifier.height(8.dp))
-                        CosignedChains(result)
+                        CosignedChains(result, nodeRuns = nodeStatus != null)
                     }
                 }
         }
@@ -714,6 +715,7 @@ private fun PendingContributionsCard(
 private fun DescriptorListCard(
     descriptors: List<WalletDescriptorInfo>,
     versions: Map<String, Result<WalletDescriptorVersions>>,
+    nodeGroup: String?,
     onExport: (WalletDescriptorInfo) -> Unit,
     onDelete: (WalletDescriptorInfo) -> Unit
 ) {
@@ -731,7 +733,7 @@ private fun DescriptorListCard(
                 )
             } else {
                 descriptors.forEachIndexed { index, descriptor ->
-                    DescriptorRow(descriptor, versions[descriptor.groupPubkey], onExport, onDelete)
+                    DescriptorRow(descriptor, versions[descriptor.groupPubkey], descriptor.groupPubkey == nodeGroup, onExport, onDelete)
                     if (index < descriptors.lastIndex) {
                         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
                     }
@@ -745,6 +747,7 @@ private fun DescriptorListCard(
 private fun DescriptorRow(
     descriptor: WalletDescriptorInfo,
     versions: Result<WalletDescriptorVersions>?,
+    nodeRuns: Boolean,
     onExport: (WalletDescriptorInfo) -> Unit,
     onDelete: (WalletDescriptorInfo) -> Unit
 ) {
@@ -768,7 +771,7 @@ private fun DescriptorRow(
         }
         versions?.let {
             Spacer(modifier = Modifier.height(8.dp))
-            CosignedChains(it)
+            CosignedChains(it, nodeRuns)
         }
         Spacer(modifier = Modifier.height(8.dp))
         Row(
@@ -1091,7 +1094,7 @@ private fun AnnounceXpubsDialog(
 private fun shortChainId(id: String) = id.take(16)
 
 @Composable
-internal fun CosignedChains(result: Result<WalletDescriptorVersions>) {
+internal fun CosignedChains(result: Result<WalletDescriptorVersions>, nodeRuns: Boolean) {
     val v = result.getOrNull()
     if (v == null || v.chainsUnavailable) {
         Text(
@@ -1130,11 +1133,18 @@ internal fun CosignedChains(result: Result<WalletDescriptorVersions>) {
                 style = MaterialTheme.typography.bodySmall
             )
         }
-        Text(
-            v.shareChainIdHex?.let { stringResource(R.string.wallet_descriptor_share_chain, shortChainId(it)) }
-                ?: stringResource(R.string.wallet_descriptor_share_chain_unknown),
-            style = MaterialTheme.typography.bodySmall,
-            color = if (v.shareChainIdHex != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        val shareChain = v.shareChainIdHex
+        if (shareChain != null) {
+            Text(
+                stringResource(R.string.wallet_descriptor_share_chain, shortChainId(shareChain)),
+                style = MaterialTheme.typography.bodySmall
+            )
+        } else if (!nodeRuns) {
+            Text(
+                stringResource(R.string.wallet_descriptor_share_chain_unknown),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
