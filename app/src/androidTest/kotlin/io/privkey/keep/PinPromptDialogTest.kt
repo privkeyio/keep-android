@@ -4,7 +4,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
@@ -25,7 +25,10 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class PinPromptDialogTest {
 
-    @Suppress("DEPRECATION")
+    // The v2 rule, not the classic one. The settings card checks the PIN with an IO hop,
+    // and the classic rule resumes that continuation on the IO thread, where closing the
+    // dialog fails with "removeObserver must be called on the main thread". The v2 rule
+    // resumes on the main thread, as the app does.
     @get:Rule
     val compose = createComposeRule()
 
@@ -35,8 +38,8 @@ class PinPromptDialogTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val cancel = context.getString(R.string.settings_cancel)
 
-    // The check resumes off the test thread, on IO for the settings card, which
-    // compose idling does not track, so wait for its effect rather than for idle.
+    // The settings card's check runs on IO, which compose idling does not track, so
+    // wait for its effect rather than for idle.
     private fun waitFor(condition: () -> Boolean) = compose.waitUntil(TIMEOUT_MS, condition)
 
     private fun show() {
