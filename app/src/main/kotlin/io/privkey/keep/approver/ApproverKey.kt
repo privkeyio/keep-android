@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.util.Log
 import java.math.BigInteger
 import java.security.InvalidAlgorithmParameterException
 import java.security.KeyPairGenerator
@@ -30,7 +31,7 @@ internal object ApproverKey {
     /** Replaces any approver key with a new one attested over [challenge]. */
     @Synchronized
     fun generate(context: Context, challenge: ByteArray) {
-        delete()
+        val _ = delete()
         val strongBox = context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE) &&
             strongBoxSigns()
         if (strongBox) {
@@ -109,14 +110,23 @@ internal object ApproverKey {
         return Signature.getInstance(ALGORITHM).apply { initSign(key) }
     }
 
-    fun delete() {
-        val _ = runCatching { keyStore().deleteEntry(ALIAS) }
+    /** Deletes the approver key. False when it may still be in the Keystore. */
+    @Synchronized
+    fun delete(): Boolean = deleteFrom(store = ::keyStore)
+
+    internal fun deleteFrom(alias: String = ALIAS, store: () -> KeyStore): Boolean {
+        val deleted = runCatching { store().run { deleteEntry(alias); !containsAlias(alias) } }
+        val gone = deleted.getOrDefault(false)
+        if (!gone) Log.w("ApproverKey", "Approver key not deleted: ${deleted.exceptionOrNull()?.let { it::class.simpleName } ?: "still present"}")
+        return gone
     }
 
     /** Deletes the approver key only if it is still [expected], so a key generated since stays. */
     @Synchronized
     fun deleteIfMatches(expected: ByteArray) {
-        if (runCatching { publicKey() }.getOrNull()?.contentEquals(expected) == true) delete()
+        if (runCatching { publicKey() }.getOrNull()?.contentEquals(expected) == true) {
+            val _ = delete()
+        }
     }
 
     internal fun compress(x: BigInteger, y: BigInteger): ByteArray {

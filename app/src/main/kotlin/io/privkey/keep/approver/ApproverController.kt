@@ -41,6 +41,9 @@ data class ApproverState(
 /** Why an approver key signature could not be made. */
 class ApproverKeyInvalidatedException : Exception()
 
+/** The pairing was removed, but the approver key may still be in the Keystore. */
+class ApproverKeyNotDeletedException : Exception()
+
 /**
  * The app's side of agent approvals: holds the one [ApproverHandler] for the process,
  * turns its events into state for the screen, and posts a notification that only says
@@ -186,9 +189,10 @@ class ApproverController(private val context: Context, mobile: KeepMobile) {
 
     suspend fun forget() = io {
         handler.forget()
-        ApproverKey.delete()
+        val keyDeleted = ApproverKey.delete()
         _state.update { it.copy(startError = null) }
         reload()
+        if (!keyDeleted) throw ApproverKeyNotDeletedException()
     }
 
     private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
@@ -199,6 +203,7 @@ class ApproverController(private val context: Context, mobile: KeepMobile) {
             is KeepMobileException.InvalidInput -> e.msg
             is KeepMobileException.InvalidRelayUrl -> e.msg
             is ApproverKeyInvalidatedException -> context.getString(R.string.approver_error_key_invalidated)
+            is ApproverKeyNotDeletedException -> context.getString(R.string.approver_error_key_not_deleted)
             // A finger on the sensor before the prompt is shown can authenticate without
             // authorizing this signature; the Keystore then refuses it.
             is SignatureException -> context.getString(R.string.approver_error_try_again)
