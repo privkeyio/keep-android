@@ -4,6 +4,10 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import io.privkey.keep.uniffi.ConnectionStatus
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.privkey.keep.nip55.FrostSignTestSupport
 import io.privkey.keep.uniffi.KeepMobile
@@ -19,6 +23,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.AssumptionViolatedException
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -31,19 +36,25 @@ class WalletDescriptorVersionsTest {
     val compose = createComposeRule()
 
     private val storage = FrostSignTestSupport.noAuthStorage()
-    private lateinit var mobile: KeepMobile
+    private var mobile: KeepMobile? = null
+    private var planted = false
 
     @Before
     fun setUp() {
-        mobile = KeepMobile(storage)
-        check(mobile.walletDescriptorList().none { it.groupPubkey == GROUP }) { "the device already holds a descriptor for the test group" }
+        val m = KeepMobile(storage)
+        mobile = m
+        if (m.walletDescriptorVersions(GROUP).versions.isNotEmpty()) {
+            throw AssumptionViolatedException("the device already holds a descriptor version for the test group")
+        }
     }
 
     @After
     fun tearDown() {
-        val _ = runCatching { storage.deleteShareByKey(DESCRIPTOR_KEY) }
-        mobile.destroy()
+        if (planted) storage.deleteShareByKey(DESCRIPTOR_KEY)
+        mobile?.destroy()
     }
+
+    private val core get() = checkNotNull(mobile)
 
     private fun plant(network: String) {
         val record = JSONObject()
@@ -52,23 +63,23 @@ class WalletDescriptorVersionsTest {
             .put("internal_descriptor", "tr(versions-test/1/*)")
             .put("network", network)
             .put("created_at", 1_700_000_000)
+        planted = true
         storage.storeShareByKey(DESCRIPTOR_KEY, record.toString().toByteArray(), ShareMetadataInfo("descriptor", 0u, 0u, 0u, ByteArray(0), false))
     }
 
     @Test
     fun aGroupWithNoStoredVersionIsCosignedOnTheLegacyChainOnly() {
-        val v = mobile.walletDescriptorVersions(GROUP)
+        val v = core.walletDescriptorVersions(GROUP)
         assertTrue(v.versions.isEmpty())
         assertNotNull(v.legacyChainIdHex)
         assertNull("no node runs in this test", v.shareChainIdHex)
         assertFalse(v.chainsUnavailable)
-        assertEquals(setOf(v.legacyChainIdHex), cosignedChainIds(v))
     }
 
     @Test
     fun aVersionThatIsNotABip86WalletIsListedAsNotCosigned() {
         plant("testnet")
-        val v = mobile.walletDescriptorVersions(GROUP)
+        val v = core.walletDescriptorVersions(GROUP)
         assertEquals(1, v.versions.size)
         assertNull(v.versions[0].walletChainIdHex)
         assertTrue(v.versions[0].isLatest)
@@ -80,16 +91,17 @@ class WalletDescriptorVersionsTest {
     @Test
     fun aVersionOnANetworkThatDoesNotParseLeavesTheChainsUnavailable() {
         plant("not-a-network")
-        val v = mobile.walletDescriptorVersions(GROUP)
+        val v = core.walletDescriptorVersions(GROUP)
         assertTrue(v.chainsUnavailable)
         assertNull(v.legacyChainIdHex)
-        assertTrue(cosignedChainIds(v).isEmpty())
+        assertNull(v.shareChainIdHex)
+        assertTrue(v.versions.all { it.walletChainIdHex == null })
     }
 
     @Test
     fun aMalformedGroupIsRefused() {
         try {
-            mobile.walletDescriptorVersions("zz")
+            core.walletDescriptorVersions("zz")
             fail("expected InvalidShare")
         } catch (_: KeepMobileException.InvalidShare) {
         }
@@ -99,21 +111,21 @@ class WalletDescriptorVersionsTest {
     fun theSectionListsEachVersionAndTheChainsItCosignsOn() {
         val v = WalletDescriptorVersions(
             versions = listOf(
-                WalletDescriptorVersionInfo(1u, "testnet", 1_700_000_000u, false, "aaaaaaaa11"),
-                WalletDescriptorVersionInfo(2u, "testnet", 1_700_000_100u, true, "bbbbbbbb22"),
+                WalletDescriptorVersionInfo(1u, "testnet", 1_700_000_000u, false, "aaaaaaaaaaaaaaaa11"),
+                WalletDescriptorVersionInfo(2u, "testnet", 1_700_000_100u, true, "bbbbbbbbbbbbbbbb22"),
                 WalletDescriptorVersionInfo(3u, "testnet", 1_700_000_200u, false, null),
             ),
             legacyChainIdHex = null,
-            shareChainIdHex = "aaaaaaaa11",
+            shareChainIdHex = "aaaaaaaaaaaaaaaa11",
             chainsUnavailable = false,
         )
         compose.setContent { CosignedChains(Result.success(v)) }
-        compose.onNodeWithText("This phone co-signs on 2 wallet chains").assertIsDisplayed()
+        compose.onNodeWithText("Wallet chains this phone co-signs on").assertIsDisplayed()
         compose.onNodeWithText("Version 1", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("latest · chain bbbbbbbb", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("latest · chain bbbbbbbbbbbbbbbb", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Version 3", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("not co-signed", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("Chain stored with this share aaaaaaaa").assertIsDisplayed()
+        compose.onNodeWithText("no wallet chain of its own", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Chain stored with this share aaaaaaaaaaaaaaaa").assertIsDisplayed()
     }
 
     @Test
@@ -125,14 +137,39 @@ class WalletDescriptorVersionsTest {
             chainsUnavailable = true,
         )
         compose.setContent { CosignedChains(Result.success(v)) }
-        compose.onNodeWithText("refuses every wallet signing request", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("refuses every derived wallet signing request", substring = true).assertIsDisplayed()
         assertEquals(0, compose.onAllNodesWithText("Version", substring = true).fetchSemanticsNodes().size)
     }
 
     @Test
     fun aFailedReadSaysSo() {
         compose.setContent { CosignedChains(Result.failure(KeepMobileException.StorageException("x"))) }
-        compose.onNodeWithText("The stored versions could not be read.").assertIsDisplayed()
+        compose.onNodeWithText("The stored versions could not be read.", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun aShareChainNotReadShowsAsUnknownRatherThanAbsent() {
+        val v = WalletDescriptorVersions(emptyList(), "cccccccccccccccc33", null, false)
+        compose.setContent { CosignedChains(Result.success(v)) }
+        compose.onNodeWithText("Legacy wallet chain cccccccccccccccc").assertIsDisplayed()
+        compose.onNodeWithText("shown here while its node runs", substring = true).assertIsDisplayed()
+    }
+
+    // The planted record has no index entry, so the active account shows with no descriptor
+    // listed, as after a delete that stopped partway.
+    @Test
+    fun theScreenReadsTheVersionsAgainWhenTheNodeChanges() {
+        plant("testnet")
+        var status by mutableStateOf<ConnectionStatus?>(null)
+        compose.setContent { WalletDescriptorScreen(core, activeGroupPubkey = GROUP, nodeStatus = status, onDismiss = {}) }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Active account with no descriptor listed").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Version 1", substring = true).fetchSemanticsNodes().isNotEmpty() }
+
+        storage.deleteShareByKey(DESCRIPTOR_KEY)
+        planted = false
+        status = ConnectionStatus.Connected
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Version 1", substring = true).fetchSemanticsNodes().isEmpty() }
+        assertEquals(1, compose.onAllNodesWithText("Legacy wallet chain", substring = true).fetchSemanticsNodes().size)
     }
 
     private companion object {
