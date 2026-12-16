@@ -1148,6 +1148,25 @@ fun MainScreen(
         retryFailedShares = retryFailedShares.filterTo(mutableSetOf()) { it in unreadableGroups(now) }
     }
 
+    // Discards the bunker settings from before accounts. With no account active the core
+    // probes the one set-aside share, so the prompt unlocks [expectedSetAside]'s key when it
+    // needs one and the core is told which share that was. Null when the owner declined.
+    suspend fun discardOldBunkerSettings(expectedSetAside: String?): Result<Unit>? {
+        val title = appContext.getString(R.string.connections_bunker_legacy_discard_auth)
+        val discarded = accountActions.authorizeAndDiscardOldBunkerSettings(expectedSetAside) { expected ->
+            if (expected == null) return@authorizeAndDiscardOldBunkerSettings confirmBunkerDiscardOwner(title) to null
+            authorizeShareChange(
+                expected,
+                title,
+                appContext.getString(R.string.connections_bunker_legacy_discard_auth_subtitle),
+                confirmBunkerDiscardOwner,
+            )
+        } ?: return null
+        val refusal = (discarded.exceptionOrNull() as? KeepMobileException.BunkerDiscardRefused)?.reason
+        if (refusal == BunkerDiscardRefusal.SET_ASIDE_SHARE_CHANGED) reloadShareStore()
+        return discarded
+    }
+
     fun changeShare(block: suspend () -> Unit) {
         if (shareRemovalInFlight) return
         shareRemovalInFlight = true
@@ -1246,20 +1265,7 @@ fun MainScreen(
             onDiscardOldSettings = {
                 discardBlocked = null
                 changeShare {
-                    // With no account active the core probes the set-aside share before it
-                    // discards, so the prompt unlocks that share's key when it needs one.
-                    val (authorized, cipher) = authorizeShareChange(
-                        group,
-                        appContext.getString(R.string.connections_bunker_legacy_discard_auth),
-                        appContext.getString(R.string.connections_bunker_legacy_discard_auth_subtitle),
-                        confirmBunkerDiscardOwner,
-                    )
-                    if (!authorized) return@changeShare
-                    // The active account, read from storage now rather than the last poll, is
-                    // named so the core checks it. With none the core discards for no account.
-                    val account = withContext(Dispatchers.IO) { storage.getActiveShareKey() }
-                    val discarded = runCatching { accountActions.discardOldBunkerSettings(account, cipher) }
-                        .onFailure { if (it is CancellationException) throw it }
+                    val discarded = discardOldBunkerSettings(group) ?: return@changeShare
                     discarded.exceptionOrNull()?.let {
                         Toast.makeText(appContext, bunkerDiscardFailureMessage(it), Toast.LENGTH_LONG).show()
                         return@changeShare
@@ -1426,8 +1432,7 @@ fun MainScreen(
             bunkerStatus = bunkerStatus,
             onToggleBunker = onBunkerServiceChanged,
             onDismiss = { showBunkerScreen = false },
-            activeAccountKey = activeAccountKey,
-            confirmDiscardOwner = confirmBunkerDiscardOwner
+            discardOldSettings = { discardOldBunkerSettings(accountActions.oldSettingsProbeTarget()) },
         )
         return
     }

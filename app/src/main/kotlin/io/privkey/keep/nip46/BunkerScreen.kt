@@ -33,9 +33,7 @@ import io.privkey.keep.RELAY_URL_REGEX
 import io.privkey.keep.copySensitiveText
 import io.privkey.keep.isInternalHost
 import io.privkey.keep.setSecureScreen
-import io.privkey.keep.approver.OwnerConfirmation
 import io.privkey.keep.uniffi.BunkerDiscardRefusal
-import io.privkey.keep.uniffi.BunkerHandler
 import io.privkey.keep.uniffi.BunkerStatus
 import io.privkey.keep.uniffi.KeepMobile
 import io.privkey.keep.uniffi.KeepMobileException
@@ -54,6 +52,7 @@ fun bunkerDiscardFailureMessage(error: Throwable): Int =
         BunkerDiscardRefusal.OTHER_SHARE_SET_ASIDE -> R.string.connections_bunker_legacy_discard_other_set_aside
         BunkerDiscardRefusal.RESTORE_SET_ASIDE_FIRST -> R.string.connections_bunker_legacy_discard_restore_first
         BunkerDiscardRefusal.SET_ASIDE_SHARE_UNCHECKED -> R.string.connections_bunker_legacy_discard_unchecked
+        BunkerDiscardRefusal.SET_ASIDE_SHARE_CHANGED -> R.string.connections_bunker_legacy_discard_changed
         null -> R.string.connections_bunker_legacy_discard_failed
     }
 
@@ -129,8 +128,7 @@ fun BunkerScreen(
     bunkerStatus: BunkerStatus,
     onToggleBunker: (account: String?, enabled: Boolean) -> Unit,
     onDismiss: () -> Unit,
-    activeAccountKey: String? = null,
-    confirmDiscardOwner: OwnerConfirmation = { false },
+    discardOldSettings: suspend () -> Result<Unit>? = { null },
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -160,8 +158,6 @@ fun BunkerScreen(
     val toastRevokeAllFailed = stringResource(R.string.connections_bunker_toast_revoke_all_failed)
     val toastUrlRotated = stringResource(R.string.connections_bunker_toast_url_rotated)
     val toastRotateUrlFailed = stringResource(R.string.connections_bunker_toast_rotate_url_failed)
-    val toastDiscardFailed = stringResource(R.string.connections_bunker_legacy_discard_failed)
-    val discardAuthTitle = stringResource(R.string.connections_bunker_legacy_discard_auth)
     val toastResetFailed = stringResource(R.string.connections_bunker_legacy_marks_reset_failed)
 
     // On every resume, not once: a client connected from a scanned code or a link is listed
@@ -435,18 +431,8 @@ fun BunkerScreen(
             confirmButton = {
                 TextButton(onClick = {
                     confirmDiscard = false
-                    val account = activeAccountKey
                     scope.launch {
-                        if (account == null) {
-                            Toast.makeText(context, toastDiscardFailed, Toast.LENGTH_LONG).show()
-                            return@launch
-                        }
-                        if (!confirmDiscardOwner(discardAuthTitle)) return@launch
-                        val discarded = runCatching {
-                            withContext(NonCancellable + Dispatchers.IO) {
-                                BunkerHandler(keepMobile).use { it.discardUnreadableBunkerRecord(account) }
-                            }
-                        }.onFailure { if (it is CancellationException) throw it }
+                        val discarded = discardOldSettings() ?: return@launch
                         loadBunkerConfig()
                         val failure = discarded.exceptionOrNull()
                         if (failure != null && legacyUnreadable) {

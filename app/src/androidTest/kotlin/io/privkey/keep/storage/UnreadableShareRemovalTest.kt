@@ -186,7 +186,13 @@ class UnreadableShareRemovalTest {
         assertEquals(LostShareDiscard.BlockedByOldBunkerSettings, discardResult(group))
         assertEquals("a blocked discard keeps the share set aside", listOf(group), mobile.listQuarantinedShares())
 
-        runBlocking { actions().discardOldBunkerSettings(null, null) }
+        val actions = actions()
+        var unlocked: String? = null
+        val discarded = runBlocking {
+            actions.authorizeAndDiscardOldBunkerSettings(actions.oldSettingsProbeTarget()) { expected -> unlocked = expected; true to null }
+        }
+        assertEquals("the prompt unlocks the one share set aside", group, unlocked)
+        assertTrue(discarded!!.isSuccess)
         assertTrue("the old settings are gone", rawPrefs(context, storage.sharePrefsNameFor(OLD_BUNKER_CONFIG)).all.isEmpty())
 
         assertTrue(discard(group) is QuarantineDiscard.Discarded)
@@ -235,7 +241,25 @@ class UnreadableShareRemovalTest {
         mobile = KeepMobile(storage)
         val oldSettings = rawPrefs(context, storage.sharePrefsNameFor(OLD_BUNKER_CONFIG)).all
 
-        assertEquals(BunkerDiscardRefusal.RESTORE_SET_ASIDE_FIRST, refusalOfDiscardForNoAccount())
+        assertEquals(BunkerDiscardRefusal.RESTORE_SET_ASIDE_FIRST, refusalOfDiscardForNoAccount(group))
+        assertEquals("the old settings are kept", oldSettings, rawPrefs(context, storage.sharePrefsNameFor(OLD_BUNKER_CONFIG)).all)
+        assertEquals(listOf(group), mobile.listQuarantinedShares())
+    }
+
+    // The app names the set-aside share it unlocked, but the one set aside is another, as when
+    // the list changed while the owner confirmed. The core refuses before any probe, so a
+    // cipher unlocked for the wrong share is never used, and the old settings are kept.
+    @Test
+    fun oldBunkerSettingsAreKeptWhenTheSetAsideShareIsNotTheOneNamed() {
+        val group = import(share())
+        storage.quarantineShareByKey(group)
+        writeOldBunkerConfigWithUnreadableRelays()
+        mobile = KeepMobile(storage)
+        val oldSettings = rawPrefs(context, storage.sharePrefsNameFor(OLD_BUNKER_CONFIG)).all
+        val another = "ab".repeat(32)
+        assertTrue(another != group)
+
+        assertEquals(BunkerDiscardRefusal.SET_ASIDE_SHARE_CHANGED, refusalOfDiscardForNoAccount(another))
         assertEquals("the old settings are kept", oldSettings, rawPrefs(context, storage.sharePrefsNameFor(OLD_BUNKER_CONFIG)).all)
         assertEquals(listOf(group), mobile.listQuarantinedShares())
     }
@@ -272,8 +296,8 @@ class UnreadableShareRemovalTest {
         corruptExistingValue(context, relayPrefs, SHARE_DATA) { it.putString(SHARE_DATA, relayData) }
     }
 
-    private fun refusalOfDiscardForNoAccount(): BunkerDiscardRefusal? {
-        val error = runCatching { runBlocking { actions().discardOldBunkerSettings(null, null) } }.exceptionOrNull()
+    private fun refusalOfDiscardForNoAccount(expectedSetAside: String? = null): BunkerDiscardRefusal? {
+        val error = runCatching { runBlocking { actions().discardOldBunkerSettings(null, null, expectedSetAside) } }.exceptionOrNull()
         return (error as? KeepMobileException.BunkerDiscardRefused)?.reason
             ?: throw AssertionError("expected a typed refusal, got $error")
     }
