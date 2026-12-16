@@ -6,7 +6,8 @@ import io.privkey.keep.uniffi.KeepMobileException
 sealed interface ApproverReset<out T> {
     /** The state read on the retry, so the pairing was kept. */
     data class Kept<T>(val approver: T) : ApproverReset<T>
-    data class Cleared<T>(val approver: T) : ApproverReset<T>
+    /** [keyDeleted] is false when the approver key may still be in the Keystore. */
+    data class Cleared<T>(val approver: T, val keyDeleted: Boolean) : ApproverReset<T>
     data object NotReset : ApproverReset<Nothing>
 }
 
@@ -27,12 +28,12 @@ internal fun approverDamaged(error: Throwable?, load: ApproverStateFile.LoadResu
 internal fun <T : Any> resetUnreadableApprover(
     open: () -> T?,
     damaged: () -> Boolean,
-    clear: () -> Unit,
+    clear: () -> Boolean,
 ): ApproverReset<T> {
     repeat(2) {
         open()?.let { return ApproverReset.Kept(it) }
         if (!damaged()) return ApproverReset.NotReset
     }
-    clear()
-    return open()?.let { ApproverReset.Cleared(it) } ?: ApproverReset.NotReset
+    val keyDeleted = clear()
+    return open()?.let { ApproverReset.Cleared(it, keyDeleted) } ?: ApproverReset.NotReset
 }

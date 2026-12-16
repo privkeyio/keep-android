@@ -944,7 +944,7 @@ fun MainScreen(
                         .getOrDefault(ApproverReset.NotReset)
                     val notice = when (reset) {
                         is ApproverReset.Kept -> R.string.approver_reset_kept
-                        is ApproverReset.Cleared -> null
+                        is ApproverReset.Cleared -> R.string.approver_error_key_not_deleted.takeUnless { reset.keyDeleted }
                         ApproverReset.NotReset -> R.string.approver_reset_failed
                     }
                     notice?.let { Toast.makeText(appContext, appContext.getString(it), Toast.LENGTH_LONG).show() }

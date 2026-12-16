@@ -47,6 +47,7 @@
     <string name="approver_notice_request_refused">A request failed its checks and was not shown: %1$s</string>
     <string name="approver_notice_outcome">Request %1$s</string>
     <string name="approver_error_key_invalidated">A biometric enrollment changed, so the approver key is gone. Remove this pairing and pair again. You can still freeze.</string>
+    <string name="approver_error_key_not_deleted">The pairing was removed, but this phone could not delete its approver key. Pairing again replaces it. If the gateway accepted this device, it keeps it until it is removed there.</string>
     <string name="approver_error_try_again">The fingerprint did not unlock the key. Lift your finger and try again.</string>
     <string name="approver_error_network">Not sent: %1$s</string>
     <string name="approver_error_pin_mismatch">A relay\'s certificate does not match its pin, so the approver will not connect.</string>
