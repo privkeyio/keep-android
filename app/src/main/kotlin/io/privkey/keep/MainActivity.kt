@@ -1440,6 +1440,9 @@ fun MainScreen(
     if (showWalletDescriptorScreen) {
         WalletDescriptorScreen(
             keepMobile = keepMobile,
+            // A single-key account has no peers to co-sign with.
+            activeGroupPubkey = activeAccountKey?.takeUnless { key -> allAccounts.any { it.groupPubkeyHex == key && it.isNsecKey } },
+            nodeStatus = connectionStatus,
             onDismiss = { showWalletDescriptorScreen = false }
         )
         return

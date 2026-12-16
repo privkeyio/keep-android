@@ -188,6 +188,8 @@ object DescriptorSessionManager {
 @Composable
 fun WalletDescriptorScreen(
     keepMobile: KeepMobile,
+    activeGroupPubkey: String?,
+    nodeStatus: ConnectionStatus?,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -201,6 +203,10 @@ fun WalletDescriptorScreen(
     val rejectFailedMessage = stringResource(R.string.wallet_descriptor_toast_reject_failed)
     val approveFailedMessage = stringResource(R.string.wallet_descriptor_toast_approve_failed)
     var descriptors by remember { mutableStateOf<List<WalletDescriptorInfo>>(emptyList()) }
+    var versions by remember { mutableStateOf<Map<String, Result<WalletDescriptorVersions>>>(emptyMap()) }
+    var descriptorsLoaded by remember { mutableStateOf(false) }
+    // Bumped on every list read, so the versions are read again even when the groups stay the same.
+    var listReads by remember { mutableStateOf(0) }
     var showProposeDialog by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf<WalletDescriptorInfo?>(null) }
     var showDeleteConfirm by remember { mutableStateOf<WalletDescriptorInfo?>(null) }
@@ -222,15 +228,30 @@ fun WalletDescriptorScreen(
                 withContext(Dispatchers.IO) { keepMobile.walletDescriptorList() }
             }.onSuccess {
                 descriptors = it
+                descriptorsLoaded = true
             }.onFailure {
                 if (it is CancellationException) throw it
                 Toast.makeText(context, loadFailedMessage, Toast.LENGTH_SHORT).show()
             }
+            listReads++
         }
     }
 
     LaunchedEffect(Unit) {
         refreshDescriptors()
+    }
+
+    // The share's chain is read from the running node. Stopgap until the core reports node
+    // changes and every group with stored versions: a status change stands in for the node
+    // starting or stopping, and only listed groups and the active account are read.
+    val versionGroups = (descriptors.map { it.groupPubkey } + listOfNotNull(activeGroupPubkey)).distinct()
+    LaunchedEffect(versionGroups, descriptors, listReads, nodeStatus?.let { it::class }) {
+        versions = withContext(Dispatchers.IO) {
+            versionGroups.associateWith { group ->
+                runCatching { keepMobile.walletDescriptorVersions(group) }
+                    .onFailure { if (it is CancellationException) throw it }
+            }
+        }
     }
 
     LaunchedEffect(sessionState) {
@@ -254,6 +275,7 @@ fun WalletDescriptorScreen(
                         if (fresh.toSet() != descriptors.toSet()) {
                             descriptors = fresh
                         }
+                        if (versions.values.any { it.isFailure }) listReads++
                     }.onFailure { e ->
                         if (e is CancellationException) throw e
                         failures++
@@ -384,9 +406,27 @@ fun WalletDescriptorScreen(
 
         DescriptorListCard(
             descriptors = descriptors,
+            versions = versions,
+            nodeGroup = activeGroupPubkey.takeIf { nodeStatus != null },
             onExport = { showExportDialog = it },
             onDelete = { showDeleteConfirm = it }
         )
+
+        // With no descriptor listed, the active account is still co-signed on its legacy or share
+        // chain, and on versions a delete that stopped partway left behind.
+        activeGroupPubkey?.takeIf { group -> descriptorsLoaded && descriptors.none { it.groupPubkey == group } }?.let { group ->
+            versions[group]?.let { result ->
+                    Spacer(modifier = Modifier.height(16.dp))
+                    KeepCard {
+                        Text(
+                            stringResource(R.string.wallet_descriptor_unlisted_title),
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        CosignedChains(result, nodeRuns = nodeStatus != null)
+                    }
+                }
+        }
     }
     }
 
@@ -469,6 +509,7 @@ fun WalletDescriptorScreen(
                             if (e is CancellationException) throw e
                             if (BuildConfig.DEBUG) Log.w(TAG, "Failed to delete descriptor: ${e.javaClass.simpleName}")
                             Toast.makeText(context, deleteFailedMessage, Toast.LENGTH_LONG).show()
+                            refreshDescriptors()
                         }
                     } finally {
                         isDeleting = false
@@ -674,6 +715,8 @@ private fun PendingContributionsCard(
 @Composable
 private fun DescriptorListCard(
     descriptors: List<WalletDescriptorInfo>,
+    versions: Map<String, Result<WalletDescriptorVersions>>,
+    nodeGroup: String?,
     onExport: (WalletDescriptorInfo) -> Unit,
     onDelete: (WalletDescriptorInfo) -> Unit
 ) {
@@ -691,7 +734,7 @@ private fun DescriptorListCard(
                 )
             } else {
                 descriptors.forEachIndexed { index, descriptor ->
-                    DescriptorRow(descriptor, onExport, onDelete)
+                    DescriptorRow(descriptor, versions[descriptor.groupPubkey], descriptor.groupPubkey == nodeGroup, onExport, onDelete)
                     if (index < descriptors.lastIndex) {
                         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
                     }
@@ -704,6 +747,8 @@ private fun DescriptorListCard(
 @Composable
 private fun DescriptorRow(
     descriptor: WalletDescriptorInfo,
+    versions: Result<WalletDescriptorVersions>?,
+    nodeRuns: Boolean,
     onExport: (WalletDescriptorInfo) -> Unit,
     onDelete: (WalletDescriptorInfo) -> Unit
 ) {
@@ -724,6 +769,10 @@ private fun DescriptorRow(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+        versions?.let {
+            Spacer(modifier = Modifier.height(8.dp))
+            CosignedChains(it, nodeRuns)
         }
         Spacer(modifier = Modifier.height(8.dp))
         Row(
@@ -1041,4 +1090,62 @@ private fun AnnounceXpubsDialog(
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.wallet_descriptor_cancel)) }
         }
     )
+}
+
+private fun shortChainId(id: String) = id.take(16)
+
+@Composable
+internal fun CosignedChains(result: Result<WalletDescriptorVersions>, nodeRuns: Boolean) {
+    val v = result.getOrNull()
+    if (v == null || v.chainsUnavailable) {
+        Text(
+            stringResource(
+                if (v == null) R.string.wallet_descriptor_versions_load_failed
+                else R.string.wallet_descriptor_chains_unavailable
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error
+        )
+        return
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            stringResource(R.string.wallet_descriptor_cosigned_title),
+            style = MaterialTheme.typography.labelMedium
+        )
+        v.versions.forEach { version ->
+            val chain = version.walletChainIdHex
+            Text(
+                listOfNotNull(
+                    stringResource(R.string.wallet_descriptor_version_label, version.version.toInt()),
+                    version.network,
+                    formatTimestampDetailed(version.createdAt.toLong()),
+                    stringResource(R.string.wallet_descriptor_version_latest).takeIf { version.isLatest },
+                    if (chain != null) stringResource(R.string.wallet_descriptor_version_chain, shortChainId(chain))
+                    else stringResource(R.string.wallet_descriptor_version_no_chain),
+                ).joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (chain != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        v.legacyChainIdHex?.let {
+            Text(
+                stringResource(R.string.wallet_descriptor_legacy_chain, shortChainId(it)),
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+        val shareChain = v.shareChainIdHex
+        if (shareChain != null) {
+            Text(
+                stringResource(R.string.wallet_descriptor_share_chain, shortChainId(shareChain)),
+                style = MaterialTheme.typography.bodySmall
+            )
+        } else if (!nodeRuns) {
+            Text(
+                stringResource(R.string.wallet_descriptor_share_chain_unknown),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
 }
