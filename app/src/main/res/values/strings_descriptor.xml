@@ -45,6 +45,19 @@
     <string name="wallet_descriptor_list_empty">No wallet descriptors</string>
     <string name="wallet_descriptor_row_export">Export</string>
     <string name="wallet_descriptor_row_delete">Delete</string>
+    <plurals name="wallet_descriptor_cosigned_chains">
+        <item quantity="one">This phone co-signs on <xliff:g id="count" example="1">%1$d</xliff:g> wallet chain</item>
+        <item quantity="other">This phone co-signs on <xliff:g id="count" example="2">%1$d</xliff:g> wallet chains</item>
+    </plurals>
+    <string name="wallet_descriptor_version_label">Version <xliff:g id="version" example="2">%1$d</xliff:g></string>
+    <string name="wallet_descriptor_version_latest">latest</string>
+    <string name="wallet_descriptor_version_chain">chain <xliff:g id="chain" example="1a2b3c4d">%1$s</xliff:g></string>
+    <string name="wallet_descriptor_version_not_cosigned">not co-signed</string>
+    <string name="wallet_descriptor_legacy_chain">Legacy wallet chain <xliff:g id="chain" example="1a2b3c4d">%1$s</xliff:g></string>
+    <string name="wallet_descriptor_share_chain">Chain stored with this share <xliff:g id="chain" example="1a2b3c4d">%1$s</xliff:g></string>
+    <string name="wallet_descriptor_chains_unavailable">The stored versions leave this wallet\'s chains unknown, so this phone refuses every wallet signing request for it.</string>
+    <string name="wallet_descriptor_versions_load_failed">The stored versions could not be read.</string>
+    <string name="wallet_descriptor_unlisted_title">Stored versions of the active account</string>
 
     <string name="wallet_descriptor_propose_title">New Wallet Descriptor</string>
     <string name="wallet_descriptor_propose_network_label">Network</string>

@@ -1440,6 +1440,8 @@ fun MainScreen(
     if (showWalletDescriptorScreen) {
         WalletDescriptorScreen(
             keepMobile = keepMobile,
+            activeGroupPubkey = activeAccountKey,
+            nodeStatus = connectionStatus,
             onDismiss = { showWalletDescriptorScreen = false }
         )
         return
