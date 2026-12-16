@@ -35,6 +35,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # Resolve the release tag whose published APK we compare against, then
       # build from that exact tag (below) so the build ref and keep.version
@@ -87,6 +89,16 @@ jobs:
           ./scripts/install-build-tools.sh "$BT"
           echo "$BT" >> "$GITHUB_PATH"
 
+      # Wheels only, each pinned by SHA-256, also from this workflow's commit.
+      - name: Install apksigcopier
+        run: |
+          VENV="${{ runner.temp }}/apksigcopier"
+          python3 -m venv "$VENV"
+          "$VENV/bin/pip" install --disable-pip-version-check --no-cache-dir \
+            --only-binary :all: --require-hashes -r scripts/apksigcopier-requirements.txt
+          "$VENV/bin/apksigcopier" --version
+          echo "$VENV/bin" >> "$GITHUB_PATH"
+
       # Build from the published tag (not HEAD) so the source tree and
       # keep.version match the APK we downloaded. Skipped on PRs, which build
       # the PR head to prove the reproducible path still builds.
@@ -116,10 +128,6 @@ jobs:
           # ABI splits produce one APK per architecture.
           ls out/app-*-release.apk
           test "$(ls out/app-*-release.apk | wc -l)" -ge 2
-
-      - name: Install apksigcopier
-        if: github.event_name != 'pull_request'
-        run: pipx install 'apksigcopier==1.1.1'
 
       # Verify the container build reproduces the published, developer-signed
       # release APK. apksigcopier compares the zip payload while ignoring the
