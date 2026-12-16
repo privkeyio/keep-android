@@ -25,6 +25,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # Catches a release tagged without a release signer's GPG signature before
       # the build. The key list comes from the tagged commit, so this guards
@@ -179,15 +181,21 @@ jobs:
         with:
           path: src
           sparse-checkout: keys
+          persist-credentials: false
       - name: Generate checksums
         run: |
           cd artifacts
           sha256sum *.apk > SHA256SUMS
           # SHA256SUMS.asc is added afterwards by a maintainer running
           # scripts/sign-release.sh; any key in this file may sign.
+          # A symlink here would publish whatever runner file it points to.
+          if [ -L ../src/keys/privkeyio-signing-key.asc ] || [ ! -f ../src/keys/privkeyio-signing-key.asc ]; then
+            echo "error: keys/privkeyio-signing-key.asc must be a regular file" >&2
+            exit 1
+          fi
           cp ../src/keys/privkeyio-signing-key.asc .
       - name: Create release
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v2
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           files: artifacts/*
           generate_release_notes: true
