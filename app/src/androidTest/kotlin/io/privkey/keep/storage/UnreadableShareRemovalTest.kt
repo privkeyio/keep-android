@@ -189,7 +189,7 @@ class UnreadableShareRemovalTest {
         val actions = actions()
         var unlocked: String? = null
         val discarded = runBlocking {
-            actions.authorizeAndDiscardOldBunkerSettings(actions.oldSettingsProbeTarget()) { expected -> unlocked = expected; true to null }
+            actions.authorizeAndDiscardOldBunkerSettings { expected -> unlocked = expected; true to null }
         }
         assertEquals("the prompt unlocks the one share set aside", group, unlocked)
         assertTrue(discarded!!.isSuccess)
@@ -224,6 +224,7 @@ class UnreadableShareRemovalTest {
 
         assertEquals(LostShareDiscard.BlockedByOldBunkerSettings, discardResult(group))
         assertEquals(BunkerDiscardRefusal.OTHER_SHARE_SET_ASIDE, refusalOfDiscardForNoAccount())
+        assertEquals("the core names no share it would not probe", null, runBlocking { actions().oldSettingsProbeTarget() })
 
         assertEquals("the old settings are kept", oldSettings, rawPrefs(context, storage.sharePrefsNameFor(OLD_BUNKER_CONFIG)).all)
         assertEquals(LostShareDiscard.BlockedByOldBunkerSettings, discardResult(group))
@@ -264,6 +265,22 @@ class UnreadableShareRemovalTest {
         assertEquals(listOf(group), mobile.listQuarantinedShares())
     }
 
+    // The app saw nothing set aside, but a share was set aside by the time of the discard, so
+    // the prompt unlocked no key for it. The core refuses before any probe.
+    @Test
+    fun oldBunkerSettingsAreKeptWhenAShareWasSetAsideAfterTheAppLooked() {
+        val group = import(share())
+        storage.quarantineShareByKey(group)
+        writeOldBunkerConfigWithUnreadableRelays()
+        mobile = KeepMobile(storage)
+        val oldSettings = rawPrefs(context, storage.sharePrefsNameFor(OLD_BUNKER_CONFIG)).all
+        assertEquals("the core names the share it would probe", group, runBlocking { actions().oldSettingsProbeTarget() })
+
+        assertEquals(BunkerDiscardRefusal.SET_ASIDE_SHARE_CHANGED, refusalOfDiscardForNoAccount(null))
+        assertEquals("the old settings are kept", oldSettings, rawPrefs(context, storage.sharePrefsNameFor(OLD_BUNKER_CONFIG)).all)
+        assertEquals(listOf(group), mobile.listQuarantinedShares())
+    }
+
     // The only share set aside cannot be checked, as when its file's own key will not
     // open it, so whether it owns the old bunker settings cannot be told. They are kept.
     @Test
@@ -280,7 +297,7 @@ class UnreadableShareRemovalTest {
         mobile = KeepMobile(storage)
         val oldSettings = rawPrefs(context, storage.sharePrefsNameFor(OLD_BUNKER_CONFIG)).all
 
-        assertEquals(BunkerDiscardRefusal.SET_ASIDE_SHARE_UNCHECKED, refusalOfDiscardForNoAccount())
+        assertEquals(BunkerDiscardRefusal.SET_ASIDE_SHARE_UNCHECKED, refusalOfDiscardForNoAccount(group))
         assertEquals("the old settings are kept", oldSettings, rawPrefs(context, storage.sharePrefsNameFor(OLD_BUNKER_CONFIG)).all)
         assertEquals(listOf(group), mobile.listQuarantinedShares())
     }
