@@ -12,11 +12,12 @@ class ApproverResetTest {
     private var opens = mutableListOf<String?>()
     private var damaged = mutableListOf<Boolean>()
     private var cleared = 0
+    private var keyDeleted = true
 
     private fun reset() = resetUnreadableApprover(
         open = { opens.removeAt(0) },
         damaged = { damaged.removeAt(0) },
-        clear = { cleared++ },
+        clear = { cleared++; keyDeleted },
     )
 
     @Test
@@ -44,8 +45,16 @@ class ApproverResetTest {
     fun aStateDamagedTwiceIsClearedAndOpensFresh() {
         opens = mutableListOf(null, null, "unpaired")
         damaged = mutableListOf(true, true)
-        assertEquals(ApproverReset.Cleared("unpaired"), reset())
+        assertEquals(ApproverReset.Cleared("unpaired", keyDeleted = true), reset())
         assertEquals(1, cleared)
+    }
+
+    @Test
+    fun aClearThatLeavesTheKeySaysSo() {
+        opens = mutableListOf(null, null, "unpaired")
+        damaged = mutableListOf(true, true)
+        keyDeleted = false
+        assertEquals(ApproverReset.Cleared("unpaired", keyDeleted = false), reset())
     }
 
     @Test

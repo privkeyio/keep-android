@@ -221,8 +221,7 @@ class KeepMobileApp : Application() {
             damaged = ::approverDamaged,
             clear = {
                 store.deleteShareByKey(AndroidKeystoreStorage.APPROVER_STATE_KEY)
-                // A key left behind is logged and replaced by the next pairing.
-                val _ = ApproverKey.delete()
+                ApproverKey.delete()
             },
         )
     }

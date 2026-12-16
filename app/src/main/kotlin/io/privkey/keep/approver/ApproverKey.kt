@@ -39,9 +39,9 @@ internal object ApproverKey {
                 generate(challenge, strongBox = true)
                 return
             } catch (e: ProviderException) {
-                delete()
+                val _ = delete()
             } catch (e: InvalidAlgorithmParameterException) {
-                delete()
+                val _ = delete()
             }
         }
         generate(challenge, strongBox = false)
