@@ -128,6 +128,11 @@
     <string name="connections_bunker_legacy_discard_auth">Confirm discarding the old bunker settings</string>
     <string name="connections_bunker_legacy_discard_auth_subtitle">Authenticate to discard the old bunker settings</string>
     <string name="connections_bunker_legacy_discard_failed">The old bunker settings could not be discarded. Try again.</string>
+    <string name="connections_bunker_legacy_discard_other_account">The old bunker settings may belong to another account on this device, so they were kept. Select that account, then discard them.</string>
+    <string name="connections_bunker_legacy_discard_active_set_aside">The account Keep last used is set aside, so the old bunker settings were kept. Select one of your other accounts, then try again.</string>
+    <string name="connections_bunker_legacy_discard_other_set_aside">Another set-aside account may own the old bunker settings, so they were kept. Restore that account first.</string>
+    <string name="connections_bunker_legacy_discard_restore_first">The set-aside account still loads and may own the old bunker settings, so they were kept. Restore it instead.</string>
+    <string name="connections_bunker_legacy_discard_unchecked">The set-aside account could not be checked, so the old bunker settings were kept. Try again, or restore it.</string>
     <string name="connections_bunker_legacy_marks_stuck">Revokes made in an earlier version of Keep could not be applied, so the bunker cannot run. If this keeps happening after a retry, reset the bunker connections.</string>
     <string name="connections_bunker_owed_revokes_stuck">Revokes Keep still has to apply could not be read, so the bunker cannot run. If this keeps happening after a retry, reset the bunker connections.</string>
     <string name="connections_bunker_legacy_marks_reset_button">Reset bunker connections</string>

@@ -8,6 +8,7 @@ import java.util.concurrent.atomic.AtomicReference
 import android.util.Log
 import android.widget.Toast
 import io.privkey.keep.storage.AndroidKeystoreStorage
+import io.privkey.keep.uniffi.BunkerHandler
 import io.privkey.keep.uniffi.DkgConfig
 import io.privkey.keep.uniffi.DkgProgressCallback
 import io.privkey.keep.uniffi.DkgProgressUpdate
@@ -466,6 +467,20 @@ internal class AccountActions(
                 }
             }
             onResult(outcome)
+        }
+    }
+
+    /**
+     * Discards the bunker settings saved before accounts, for [account], or for no account
+     * when it is null. The core refuses with its reason when another account may own them.
+     * With no account it probes the one set-aside share, so [cipher] is as for
+     * [removeUnreadableShare].
+     */
+    suspend fun discardOldBunkerSettings(account: String?, cipher: Cipher?) {
+        accountMutex.withLock {
+            withContext(NonCancellable + Dispatchers.IO) {
+                withProbeCipher(cipher) { BunkerHandler(keepMobile).use { it.discardUnreadableBunkerRecord(account) } }
+            }
         }
     }
 

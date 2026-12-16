@@ -55,6 +55,7 @@ import io.privkey.keep.descriptor.WalletDescriptorScreen
 import io.privkey.keep.navigation.Route
 import io.privkey.keep.nip46.BunkerScreen
 import io.privkey.keep.nip46.BunkerService
+import io.privkey.keep.nip46.bunkerDiscardFailureMessage
 import io.privkey.keep.nip55.AUDIT_OP_ACCOUNT_DELETE
 import io.privkey.keep.nip55.AppPermissionsScreen
 import io.privkey.keep.nip55.ConnectedAppsScreen
@@ -78,7 +79,6 @@ import io.privkey.keep.uniffi.ShareStoreStatus
 import io.privkey.keep.uniffi.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -1124,11 +1124,16 @@ fun MainScreen(
     // A fresh authentication for changing a share. A key that needs the owner's
     // authentication is unlocked by the prompt itself, so the probe can decrypt with it.
     // Otherwise the owner confirms with a strong biometric or the device credential.
-    suspend fun authorizeShareChange(group: String, title: String): Pair<Boolean, Cipher?> {
+    suspend fun authorizeShareChange(
+        group: String,
+        title: String,
+        subtitle: String = appContext.getString(R.string.share_unreadable_remove_auth_subtitle),
+        confirmOwner: OwnerConfirmation = confirmShareRemovalOwner,
+    ): Pair<Boolean, Cipher?> {
         val cipher = withContext(Dispatchers.IO) { storage.cipherForShareProbe(group) }
-            ?: return confirmShareRemovalOwner(title) to null
+            ?: return confirmOwner(title) to null
         val authed = suspendCancellableCoroutine { cont ->
-            onBiometricRequest(title, appContext.getString(R.string.share_unreadable_remove_auth_subtitle), cipher) {
+            onBiometricRequest(title, subtitle, cipher) {
                 if (cont.isActive) cont.resume(it)
             }
         }
@@ -1241,20 +1246,22 @@ fun MainScreen(
             onDiscardOldSettings = {
                 discardBlocked = null
                 changeShare {
-                    if (!confirmBunkerDiscardOwner(appContext.getString(R.string.connections_bunker_legacy_discard_auth))) return@changeShare
+                    // With no account active the core probes the set-aside share before it
+                    // discards, so the prompt unlocks that share's key when it needs one.
+                    val (authorized, cipher) = authorizeShareChange(
+                        group,
+                        appContext.getString(R.string.connections_bunker_legacy_discard_auth),
+                        appContext.getString(R.string.connections_bunker_legacy_discard_auth_subtitle),
+                        confirmBunkerDiscardOwner,
+                    )
+                    if (!authorized) return@changeShare
                     // The active account, read from storage now rather than the last poll, is
                     // named so the core checks it. With none the core discards for no account.
                     val account = withContext(Dispatchers.IO) { storage.getActiveShareKey() }
-                    val discarded = runCatching {
-                        withContext(NonCancellable + Dispatchers.IO) {
-                            BunkerHandler(keepMobile).use { it.discardUnreadableBunkerRecord(account) }
-                        }
-                    }.onFailure { if (it is CancellationException) throw it }
-                    if (discarded.isFailure) {
-                        // With no account active the core also refuses while another account is
-                        // held or set aside, so the message says how to get past that too.
-                        val message = if (account == null) R.string.share_set_aside_old_bunker_discard_failed else R.string.connections_bunker_legacy_discard_failed
-                        Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
+                    val discarded = runCatching { accountActions.discardOldBunkerSettings(account, cipher) }
+                        .onFailure { if (it is CancellationException) throw it }
+                    discarded.exceptionOrNull()?.let {
+                        Toast.makeText(appContext, bunkerDiscardFailureMessage(it), Toast.LENGTH_LONG).show()
                         return@changeShare
                     }
                     discardSetAside(group, retry = true)
