@@ -79,9 +79,31 @@ abstract class Nip55Database : RoomDatabase() {
             }
         }
 
+        // Version 5 made nip55_permissions.eventKind NOT NULL, which SQLite can only add by
+        // rebuilding the table. The unique index treats NULL kinds as distinct, so two grants
+        // for one caller and request type can both hold NULL, and the newest of them is kept.
         private val MIGRATION_4_5 = object : Migration(4, 5) {
             override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
-                db.execSQL("UPDATE nip55_permissions SET eventKind = -1 WHERE eventKind IS NULL")
+                db.execSQL("""
+                    CREATE TABLE nip55_permissions_v5 (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        callerPackage TEXT NOT NULL,
+                        requestType TEXT NOT NULL,
+                        eventKind INTEGER NOT NULL,
+                        decision TEXT NOT NULL,
+                        expiresAt INTEGER,
+                        createdAt INTEGER NOT NULL
+                    )
+                """)
+                db.execSQL("DROP INDEX IF EXISTS index_nip55_permissions_callerPackage_requestType_eventKind")
+                db.execSQL("CREATE UNIQUE INDEX index_nip55_permissions_callerPackage_requestType_eventKind ON nip55_permissions_v5(callerPackage, requestType, eventKind)")
+                db.execSQL("""
+                    INSERT OR IGNORE INTO nip55_permissions_v5 (id, callerPackage, requestType, eventKind, decision, expiresAt, createdAt)
+                    SELECT id, callerPackage, requestType, COALESCE(eventKind, -1), decision, expiresAt, createdAt
+                    FROM nip55_permissions ORDER BY id DESC
+                """)
+                db.execSQL("DROP TABLE nip55_permissions")
+                db.execSQL("ALTER TABLE nip55_permissions_v5 RENAME TO nip55_permissions")
                 db.execSQL("UPDATE nip55_audit_log SET eventKind = -1 WHERE eventKind IS NULL")
                 db.execSQL("UPDATE velocity_tracker SET eventKind = -1 WHERE eventKind IS NULL")
             }
@@ -145,7 +167,8 @@ abstract class Nip55Database : RoomDatabase() {
             }
         }
 
-        private val MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
+        @androidx.annotation.VisibleForTesting
+        internal val MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
 
         private fun getEncryptedPrefs(context: Context) =
             auditPrefs ?: synchronized(this) {
