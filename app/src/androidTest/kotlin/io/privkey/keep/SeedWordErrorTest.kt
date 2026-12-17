@@ -4,6 +4,8 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -95,6 +97,19 @@ class SeedWordErrorTest {
         showScreen()
         field(1).performTextInput("abandon qq aban about")
         assertEquals("qq and the cut-off aban, not the words around them", 2, marked())
+    }
+
+    @Test
+    fun aPartLastWordIsMarkedWhenImportIsTapped() {
+        showScreen()
+        field(1).performTextInput(
+            "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon aban"
+        )
+        field(12).performClick()
+        assertEquals(0, marked())
+
+        compose.onNodeWithText(context.getString(R.string.import_share_import)).performClick()
+        assertEquals(1, marked())
     }
 
     private companion object {

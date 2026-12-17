@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -40,6 +41,7 @@ fun MnemonicRecoveryScreen(
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
+    val focusManager = LocalFocusManager.current
     var wordCount by remember { mutableIntStateOf(12) }
     val words = remember { mutableStateListOf(*Array(12) { "" }) }
     val defaultKeyName = stringResource(R.string.create_account_default_key_name)
@@ -222,6 +224,8 @@ fun MnemonicRecoveryScreen(
                 canImport = filledCount == wordCount && keyName.trim().isNotBlank() && isInputEnabled,
                 onDismiss = onDismiss,
                 onImportClick = { onError ->
+                    // Unfocused, the last word field also marks a part word.
+                    focusManager.clearFocus()
                     if (isValidating) return@ImportButtons
                     val name = keyName.trim()
                     if (name.isBlank()) return@ImportButtons
