@@ -36,8 +36,7 @@ class SeedWordErrorTest {
         keyStore.aliases().toList().filter { it.startsWith(ALIAS) }.forEach { keyStore.deleteEntry(it) }
     }
 
-    @Test
-    fun aWordNoTypingCanCompleteIsMarkedWhileAPrefixIsNot() {
+    private fun showScreen() {
         val storage = AndroidKeystoreStorage(context, requireUserAuth = false, keystoreAlias = ALIAS, prefsSuffix = SUFFIX)
         val mobile = KeepMobile(storage)
         compose.setContent {
@@ -52,19 +51,50 @@ class SeedWordErrorTest {
                 )
             }
         }
-        val first = compose.onNode(hasSetTextAction() and hasText("1. "))
+    }
 
-        first.performTextInput("aban")
-        compose.waitForIdle()
-        assertEquals(0, compose.onAllNodesWithText(notAWord).fetchSemanticsNodes().size)
+    private fun field(n: Int) = compose.onNode(hasSetTextAction() and hasText("$n. "))
 
-        first.performTextReplacement("qq")
+    private fun marked(): Int {
         compose.waitForIdle()
-        assertEquals(1, compose.onAllNodesWithText(notAWord).fetchSemanticsNodes().size)
+        return compose.onAllNodesWithText(notAWord).fetchSemanticsNodes().size
+    }
 
-        first.performTextReplacement("abandon")
-        compose.waitForIdle()
-        assertEquals(0, compose.onAllNodesWithText(notAWord).fetchSemanticsNodes().size)
+    @Test
+    fun theFieldBeingTypedInIsMarkedOnlyOnceNoTypingCanCompleteIt() {
+        showScreen()
+        field(1).performTextInput("aban")
+        assertEquals(0, marked())
+
+        field(1).performTextReplacement("qq")
+        assertEquals(1, marked())
+
+        field(1).performTextReplacement("abandon")
+        assertEquals(0, marked())
+    }
+
+    @Test
+    fun aPartWordIsMarkedOnceFocusLeavesIt() {
+        showScreen()
+        field(1).performTextInput("aban")
+        assertEquals(0, marked())
+
+        field(2).performTextInput("zoo")
+        assertEquals(1, marked())
+    }
+
+    @Test
+    fun aWordEndedWithASpaceIsNotMarked() {
+        showScreen()
+        field(1).performTextInput("abandon ")
+        assertEquals(0, marked())
+    }
+
+    @Test
+    fun aPasteMarksEachWordThatIsNotOnTheList() {
+        showScreen()
+        field(1).performTextInput("abandon qq aban about")
+        assertEquals("qq and the cut-off aban, not the words around them", 2, marked())
     }
 
     private companion object {

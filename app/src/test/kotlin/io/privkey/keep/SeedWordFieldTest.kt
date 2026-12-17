@@ -29,4 +29,19 @@ class SeedWordFieldTest {
         assertFalse(canBecomeSeedWord("qq"))
         assertFalse(canBecomeSeedWord("xyz"))
     }
+
+    @Test
+    fun aFocusedFieldIsMarkedOnlyWhenNoTypingCanCompleteIt() {
+        assertFalse(isNotASeedWord("aban", focused = true))
+        assertTrue(isNotASeedWord("qq", focused = true))
+        assertFalse(isNotASeedWord("", focused = true))
+    }
+
+    @Test
+    fun anUnfocusedFieldIsMarkedUnlessItHoldsAWholeWord() {
+        assertTrue(isNotASeedWord("aban", focused = false))
+        assertTrue(isNotASeedWord("qq", focused = false))
+        assertFalse(isNotASeedWord("abandon", focused = false))
+        assertFalse(isNotASeedWord("", focused = false))
+    }
 }
