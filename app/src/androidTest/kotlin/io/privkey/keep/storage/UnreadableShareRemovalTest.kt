@@ -282,6 +282,26 @@ class UnreadableShareRemovalTest {
         assertEquals(listOf(group), mobile.listQuarantinedShares())
     }
 
+    // The owner confirmed the discard for the one share set aside, with no account active, and
+    // an account was selected before it ran. The confirmation does not cover that account, so
+    // the core refuses and the app asks again.
+    @Test
+    fun oldBunkerSettingsAreKeptWhenAnAccountIsSelectedAfterTheAppLooked() {
+        val group = import(share())
+        storage.quarantineShareByKey(group)
+        writeOldBunkerConfigWithUnreadableRelays()
+        mobile = KeepMobile(storage)
+        assertEquals("the core names the share it would probe", group, runBlocking { actions().oldSettingsProbeTarget() })
+
+        val selected = import(share())
+        storage.setActiveShareKey(selected)
+        val oldSettings = rawPrefs(context, storage.sharePrefsNameFor(OLD_BUNKER_CONFIG)).all
+
+        assertEquals(BunkerDiscardRefusal.SET_ASIDE_SHARE_CHANGED, refusalOfDiscardForNoAccount(group))
+        assertEquals("the old settings are kept", oldSettings, rawPrefs(context, storage.sharePrefsNameFor(OLD_BUNKER_CONFIG)).all)
+        assertEquals(listOf(group), mobile.listQuarantinedShares())
+    }
+
     // The set-aside list cannot be read, so which share the discard would probe cannot be told.
     // The discard fails with the fault and the owner is not asked to unlock anything.
     @Test
