@@ -49,11 +49,16 @@ class SignPolicySelectionPrefsTest {
 
     private fun newStore() = SignPolicyStore(SignPolicySelectionPrefs(context))
 
+    // The migration writes the generated enum's ordinal and the core parses it with its own
+    // explicit mapping, so every tier must come back as itself, not only one.
     @Test
-    fun legacyIntOrdinalMigratesIntoTheCoreStore() {
-        writeLegacyOrdinal(SignPolicy.BASIC.ordinal)
+    fun everyLegacyTierMigratesIntoTheCoreStoreAsItself() {
+        for (policy in SignPolicy.entries) {
+            clearPrefs()
+            writeLegacyOrdinal(policy.ordinal)
 
-        assertEquals(SignPolicySelection.BASIC, newStore().globalPolicy())
+            assertEquals(policy.name, policy.toSelection(), newStore().globalPolicy())
+        }
     }
 
     @Test
