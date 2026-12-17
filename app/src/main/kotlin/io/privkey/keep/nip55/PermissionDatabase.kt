@@ -79,10 +79,39 @@ abstract class Nip55Database : RoomDatabase() {
             }
         }
 
+        // Version 5 made nip55_permissions.eventKind NOT NULL, which SQLite can only add by
+        // rebuilding the table. The unique index treats NULL kinds as distinct, so two grants
+        // for one caller and request type can both hold NULL. The highest id is kept, because
+        // that is the row v0.3.0's lookup returned, so each caller keeps the decision it had.
+        // A lower row under an expiring one is dropped, so once that expires the app asks
+        // again. The id sequence is carried over so a deleted grant's id is never reused.
         private val MIGRATION_4_5 = object : Migration(4, 5) {
             override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
-                db.execSQL("UPDATE nip55_permissions SET eventKind = -1 WHERE eventKind IS NULL")
+                db.execSQL("""
+                    CREATE TABLE nip55_permissions_v5 (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        callerPackage TEXT NOT NULL,
+                        requestType TEXT NOT NULL,
+                        eventKind INTEGER NOT NULL,
+                        decision TEXT NOT NULL,
+                        expiresAt INTEGER,
+                        createdAt INTEGER NOT NULL
+                    )
+                """)
+                db.execSQL("DROP INDEX IF EXISTS index_nip55_permissions_callerPackage_requestType_eventKind")
+                db.execSQL("CREATE UNIQUE INDEX index_nip55_permissions_callerPackage_requestType_eventKind ON nip55_permissions_v5(callerPackage, requestType, eventKind)")
+                db.execSQL("""
+                    INSERT OR IGNORE INTO nip55_permissions_v5 (id, callerPackage, requestType, eventKind, decision, expiresAt, createdAt)
+                    SELECT id, callerPackage, requestType, COALESCE(eventKind, -1), decision, expiresAt, createdAt
+                    FROM nip55_permissions ORDER BY id DESC
+                """)
+                db.execSQL("UPDATE sqlite_sequence SET seq = max(seq, (SELECT seq FROM sqlite_sequence WHERE name = 'nip55_permissions')) WHERE name = 'nip55_permissions_v5'")
+                db.execSQL("DROP TABLE nip55_permissions")
+                db.execSQL("ALTER TABLE nip55_permissions_v5 RENAME TO nip55_permissions")
                 db.execSQL("UPDATE nip55_audit_log SET eventKind = -1 WHERE eventKind IS NULL")
+                // Rows from before the hash chain carry an empty hash, and the core's verifier
+                // accepts at most 1024 of them, so an older log keeps only its newest 1024.
+                db.execSQL("DELETE FROM nip55_audit_log WHERE entryHash = '' AND id NOT IN (SELECT id FROM nip55_audit_log WHERE entryHash = '' ORDER BY id DESC LIMIT 1024)")
                 db.execSQL("UPDATE velocity_tracker SET eventKind = -1 WHERE eventKind IS NULL")
             }
         }
@@ -145,7 +174,8 @@ abstract class Nip55Database : RoomDatabase() {
             }
         }
 
-        private val MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
+        @androidx.annotation.VisibleForTesting
+        internal val MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
 
         private fun getEncryptedPrefs(context: Context) =
             auditPrefs ?: synchronized(this) {
