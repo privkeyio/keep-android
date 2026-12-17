@@ -161,9 +161,10 @@ internal class AccountActions(
     private val dkgCancelPending = AtomicBoolean(false)
 
     @Volatile
-    private var currentRelays: List<String> = emptyList()
+    // Null until the relays have been read, so a switch does not save an empty placeholder.
+    private var currentRelays: List<String>? = null
 
-    fun setCurrentRelays(relays: List<String>) {
+    fun setCurrentRelays(relays: List<String>?) {
         currentRelays = relays
     }
 
@@ -281,10 +282,11 @@ internal class AccountActions(
                 try {
                     withContext(Dispatchers.IO) {
                         val currentKey = storage.getActiveShareKey()
-                        if (currentKey != null) {
+                        val relaysToKeep = currentRelays
+                        if (currentKey != null && relaysToKeep != null) {
                             val existing = runCatching { keepMobile.getRelayConfig(currentKey) }.getOrNull()
                                 ?: EMPTY_RELAY_CONFIG
-                            keepMobile.saveRelayConfig(currentKey, RelayConfigInfo(currentRelays, existing.profileRelays, existing.bunkerRelays))
+                            keepMobile.saveRelayConfig(currentKey, RelayConfigInfo(relaysToKeep, existing.profileRelays, existing.bunkerRelays))
                         }
                     }
                     // Clear the previous account's permissions/state BEFORE

@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -26,11 +27,12 @@ class RelaysCardResetTest {
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
+    // An unreadable record leaves the relays unknown, as the app passes them.
     private fun render(unreadable: Boolean, onReset: () -> Unit) {
         compose.setContent {
             KeepAndroidTheme {
                 RelaysCard(
-                    relays = emptyList(),
+                    relays = if (unreadable) null else emptyList(),
                     onAddRelay = {},
                     onRemoveRelay = {},
                     profileRelays = emptyList(),
@@ -97,6 +99,15 @@ class RelaysCardResetTest {
 
         text(R.string.connections_relays_reset_button).assertIsDisplayed()
         text(R.string.connections_relays_reset_title).assertDoesNotExist()
+    }
+
+    @Test
+    fun anUnreadableConfigOffersTheResetButNoEdits() {
+        render(unreadable = true) {}
+
+        text(R.string.connections_relays_reset_button).assertIsDisplayed()
+        text(R.string.connections_relays_none).assertDoesNotExist()
+        text(R.string.connections_relays_edit_button).assertIsNotEnabled()
     }
 
     @Test

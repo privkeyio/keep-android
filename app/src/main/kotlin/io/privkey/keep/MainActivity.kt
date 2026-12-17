@@ -554,6 +554,8 @@ fun MainScreen(
     var createGroupRun by remember { mutableStateOf(0) }
     val coroutineScope = rememberCoroutineScope()
     var relays by remember { mutableStateOf<List<String>>(emptyList()) }
+    // False until the first account read, so an empty list is not shown as "no relays".
+    var relaysLoaded by remember { mutableStateOf(false) }
     var relayConfigUnreadable by remember { mutableStateOf(false) }
     var killSwitchEnabled by remember { mutableStateOf(runCatching { keepMobile.getKillSwitch() }.getOrDefault(true)) }
     var autoStartEnabled by remember { mutableStateOf(autoStartStore.isEnabled()) }
@@ -714,6 +716,7 @@ fun MainScreen(
                 activeAccountKey = state.activeAccountKey
                 allAccounts = state.allAccounts
                 relays = state.relays
+                relaysLoaded = !state.relayConfigUnreadable
                 profileRelays = state.profileRelays
                 relayConfigUnreadable = state.relayConfigUnreadable
                 activeDidBackup = state.activeDidBackup
@@ -721,8 +724,8 @@ fun MainScreen(
         )
     }
 
-    LaunchedEffect(relays) {
-        accountActions.setCurrentRelays(relays)
+    LaunchedEffect(relays, relaysLoaded) {
+        accountActions.setCurrentRelays(relays.takeIf { relaysLoaded })
     }
 
     suspend fun refreshCertificatePins() {
@@ -757,8 +760,8 @@ fun MainScreen(
     suspend fun saveProfileRelays(updated: List<String>) {
         val key = withContext(Dispatchers.IO) { storage.getActiveShareKey() } ?: return
         withContext(Dispatchers.IO) {
-            val existing = runCatching { keepMobile.getRelayConfig(key) }.getOrNull()
-                ?: RelayConfigInfo(emptyList(), emptyList(), emptyList())
+            // A failed read fails the save, so the frost relays are never replaced by a placeholder.
+            val existing = keepMobile.getRelayConfig(key)
             keepMobile.saveRelayConfig(key, RelayConfigInfo(existing.frostRelays, updated, existing.bunkerRelays))
         }
     }
@@ -784,6 +787,7 @@ fun MainScreen(
             allAccounts = initial.accounts
             activeAccountKey = initial.activeKey
             relays = initial.relays
+            relaysLoaded = !initial.relayConfigUnreadable
             profileRelays = initial.profileRelays
             relayConfigUnreadable = initial.relayConfigUnreadable
             // A discard/recover that bumps the epoch while this read was in flight has
@@ -850,6 +854,16 @@ fun MainScreen(
                 allAccounts = pollResult.allAccounts
                 activeAccountKey = pollResult.activeAccountKey
                 descriptorCount = pollResult.descriptorCount
+                // The first read failed before it reached the relays, so read them here.
+                if (!relaysLoaded) {
+                    val config = withContext(Dispatchers.IO) { readRelayConfig(pollResult.activeAccountKey, keepMobile::getRelayConfig) }
+                    // A switch or refresh that landed during the read has the newer relays.
+                    if (!relaysLoaded && activeAccountKey == pollResult.activeAccountKey) {
+                        relays = config.config.frostRelays
+                        relayConfigUnreadable = config.unreadable
+                        relaysLoaded = !config.unreadable
+                    }
+                }
                 activeDidBackup = pollResult.activeDidBackup
                 // Don't clobber the dialog state mid-recovery: an in-flight biometric
                 // chain hasn't cleared the marker yet, so a poll would re-show it.
@@ -1937,7 +1951,8 @@ fun MainScreen(
                     isConnected = isConnected,
                     isConnecting = isConnecting,
                     connectionError = connectionError,
-                    relays = relays,
+                    relays = relays.takeIf { relaysLoaded },
+                    relayConfigUnreadable = relayConfigUnreadable,
                     securityLevel = securityLevel,
                     killSwitchEnabled = killSwitchEnabled,
                     biometricAvailable = biometricAvailable,
@@ -1991,7 +2006,7 @@ fun MainScreen(
             composable(Route.Settings.route) {
                 SettingsTab(
                     hasShare = hasShare,
-                    relays = relays,
+                    relays = relays.takeIf { relaysLoaded },
                     profileRelays = profileRelays,
                     relayConfigUnreadable = relayConfigUnreadable,
                     // Null (not running) also covers a stale state left by a stop or error.
@@ -2004,7 +2019,8 @@ fun MainScreen(
                     foregroundServiceEnabled = foregroundServiceEnabled,
                     isConnected = isConnected,
                     onAddRelay = { relay ->
-                        if (!relays.contains(relay) && relays.size < 20) {
+                        // Before the relays are read, the empty list would replace them.
+                        if (relaysLoaded && !relays.contains(relay) && relays.size < 20) {
                             coroutineScope.launch {
                                 val check = withContext(Dispatchers.IO) { checkRelayHost(relay) }
                                 if (check == RelayHostCheck.REACHABLE) {
@@ -2019,7 +2035,8 @@ fun MainScreen(
                             }
                         }
                     },
-                    onRemoveRelay = { relay ->
+                    onRemoveRelay = remove@{ relay ->
+                        if (!relaysLoaded) return@remove
                         val updated = relays - relay
                         relays = updated
                         coroutineScope.launch {
@@ -2254,7 +2271,9 @@ private fun HomeTab(
     isConnected: Boolean,
     isConnecting: Boolean,
     connectionError: String?,
-    relays: List<String>,
+    // Null until the relays have been read.
+    relays: List<String>?,
+    relayConfigUnreadable: Boolean,
     securityLevel: String,
     killSwitchEnabled: Boolean,
     onShareDetailsClick: () -> Unit,
@@ -2391,7 +2410,8 @@ private fun HomeTab(
                 isConnected = isConnected,
                 isConnecting = isConnecting,
                 error = connectionError,
-                relaysConfigured = relays.isNotEmpty(),
+                relaysConfigured = relays?.isNotEmpty(),
+                relayConfigUnreadable = relayConfigUnreadable,
                 onConnect = onConnect
             )
             Spacer(modifier = Modifier.height(16.dp))
@@ -2479,7 +2499,8 @@ private fun AppsTab(
 @Composable
 private fun SettingsTab(
     hasShare: Boolean,
-    relays: List<String>,
+    // Null until the relays have been read.
+    relays: List<String>?,
     profileRelays: List<String>,
     relayConfigUnreadable: Boolean,
     relayHealth: List<RelayHealth>?,
@@ -2942,7 +2963,7 @@ internal fun PinMismatchDialog(
 
 @Composable
 private fun ShareSettingsSection(
-    relays: List<String>,
+    relays: List<String>?,
     profileRelays: List<String>,
     relayConfigUnreadable: Boolean,
     relayHealth: List<RelayHealth>?,
