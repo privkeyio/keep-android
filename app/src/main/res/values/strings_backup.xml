@@ -88,6 +88,7 @@
     <string name="mnemonic_recovery_24_words">24 words</string>
     <string name="mnemonic_recovery_entered_count"><xliff:g id="filled" example="6">%1$d</xliff:g> of <xliff:g id="total" example="12">%2$d</xliff:g> words entered</string>
     <string name="mnemonic_recovery_key_name_label">Key Name</string>
+    <string name="mnemonic_recovery_not_a_word">Not a seed word</string>
     <string name="mnemonic_recovery_invalid_seed">Invalid seed words. Please check and try again.</string>
     <string name="mnemonic_recovery_account_created">Account \'<xliff:g id="name" example="Mobile Key">%1$s</xliff:g>\' created successfully</string>
     <string name="mnemonic_recovery_biometric_invalidated">Biometric key invalidated. Please re-enroll biometrics.</string>

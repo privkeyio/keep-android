@@ -11,6 +11,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -39,6 +41,7 @@ fun MnemonicRecoveryScreen(
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
+    val focusManager = LocalFocusManager.current
     var wordCount by remember { mutableIntStateOf(12) }
     val words = remember { mutableStateListOf(*Array(12) { "" }) }
     val defaultKeyName = stringResource(R.string.create_account_default_key_name)
@@ -221,6 +224,8 @@ fun MnemonicRecoveryScreen(
                 canImport = filledCount == wordCount && keyName.trim().isNotBlank() && isInputEnabled,
                 onDismiss = onDismiss,
                 onImportClick = { onError ->
+                    // Unfocused, the last word field also marks a part word.
+                    focusManager.clearFocus()
                     if (isValidating) return@ImportButtons
                     val name = keyName.trim()
                     if (name.isBlank()) return@ImportButtons
@@ -325,6 +330,20 @@ private fun WordInputColumn(
     }
 }
 
+/** False once [value] cannot begin any BIP39 word, so no more typing can make it valid. */
+internal fun canBecomeSeedWord(value: String): Boolean =
+    value.isEmpty() || BIP39_WORD_LIST.any { it.startsWith(value) }
+
+/**
+ * Whether a word field shows "Not a seed word": while it is being typed in, only once no
+ * typing can complete it, and otherwise whenever it is not a whole word.
+ */
+internal fun isNotASeedWord(value: String, focused: Boolean): Boolean = when {
+    value.isEmpty() -> false
+    focused -> !canBecomeSeedWord(value)
+    else -> value !in BIP39_WORD_LIST
+}
+
 @Composable
 private fun WordInputField(
     index: Int,
@@ -336,6 +355,8 @@ private fun WordInputField(
     onPaste: () -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
+    val notAWord = remember(value, focused) { isNotASeedWord(value, focused) }
     val suggestions = remember(value) {
         if (value.length >= 2) {
             BIP39_WORD_LIST.filter { it.startsWith(value) }.take(5)
@@ -358,9 +379,16 @@ private fun WordInputField(
             prefix = { Text(stringResource(R.string.mnemonic_word_number, index + 1)) },
             modifier = Modifier
                 .fillMaxWidth()
-                .focusRequester(focusRequester),
+                .focusRequester(focusRequester)
+                .onFocusChanged { focused = it.isFocused },
             singleLine = true,
-            enabled = enabled
+            enabled = enabled,
+            isError = notAWord,
+            supportingText = if (notAWord) {
+                { Text(stringResource(R.string.mnemonic_recovery_not_a_word)) }
+            } else {
+                null
+            }
         )
 
         DropdownMenu(
