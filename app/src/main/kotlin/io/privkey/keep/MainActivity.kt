@@ -844,13 +844,6 @@ fun MainScreen(
                         .onFailure { if (it is CancellationException) throw it }
                     PollResult(h, s, a, k, dc, db, pdkg, keepMobile.shareStoreStatus(), readSetAside(keepMobile))
                 }
-                // The first read failed before it reached the relays, so read them here.
-                if (!relaysLoaded) {
-                    val config = withContext(Dispatchers.IO) { readRelayConfig(pollResult.activeAccountKey, keepMobile::getRelayConfig) }
-                    relays = config.config.frostRelays
-                    relayConfigUnreadable = config.unreadable
-                    relaysLoaded = true
-                }
                 if (!shareStoreRetrying && !shareRemovalInFlight && shareStoreEpoch == shareEpochAtRead) {
                     shareStoreStatus = pollResult.shareStoreStatus
                     setAsideShares = pollResult.setAside
@@ -861,6 +854,16 @@ fun MainScreen(
                 allAccounts = pollResult.allAccounts
                 activeAccountKey = pollResult.activeAccountKey
                 descriptorCount = pollResult.descriptorCount
+                // The first read failed before it reached the relays, so read them here.
+                if (!relaysLoaded) {
+                    val config = withContext(Dispatchers.IO) { readRelayConfig(pollResult.activeAccountKey, keepMobile::getRelayConfig) }
+                    // A switch or refresh that landed during the read has the newer relays.
+                    if (!relaysLoaded && activeAccountKey == pollResult.activeAccountKey) {
+                        relays = config.config.frostRelays
+                        relayConfigUnreadable = config.unreadable
+                        relaysLoaded = true
+                    }
+                }
                 activeDidBackup = pollResult.activeDidBackup
                 // Don't clobber the dialog state mid-recovery: an in-flight biometric
                 // chain hasn't cleared the marker yet, so a poll would re-show it.
