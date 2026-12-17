@@ -325,6 +325,10 @@ private fun WordInputColumn(
     }
 }
 
+/** False once [value] cannot begin any BIP39 word, so no more typing can make it valid. */
+internal fun canBecomeSeedWord(value: String): Boolean =
+    value.isEmpty() || BIP39_WORD_LIST.any { it.startsWith(value) }
+
 @Composable
 private fun WordInputField(
     index: Int,
@@ -360,7 +364,11 @@ private fun WordInputField(
                 .fillMaxWidth()
                 .focusRequester(focusRequester),
             singleLine = true,
-            enabled = enabled
+            enabled = enabled,
+            isError = !canBecomeSeedWord(value),
+            supportingText = if (canBecomeSeedWord(value)) null else {
+                { Text(stringResource(R.string.mnemonic_recovery_not_a_word)) }
+            }
         )
 
         DropdownMenu(
