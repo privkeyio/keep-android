@@ -554,6 +554,8 @@ fun MainScreen(
     var createGroupRun by remember { mutableStateOf(0) }
     val coroutineScope = rememberCoroutineScope()
     var relays by remember { mutableStateOf<List<String>>(emptyList()) }
+    // False until the first account read, so an empty list is not shown as "no relays".
+    var relaysLoaded by remember { mutableStateOf(false) }
     var relayConfigUnreadable by remember { mutableStateOf(false) }
     var killSwitchEnabled by remember { mutableStateOf(runCatching { keepMobile.getKillSwitch() }.getOrDefault(true)) }
     var autoStartEnabled by remember { mutableStateOf(autoStartStore.isEnabled()) }
@@ -714,6 +716,7 @@ fun MainScreen(
                 activeAccountKey = state.activeAccountKey
                 allAccounts = state.allAccounts
                 relays = state.relays
+                relaysLoaded = true
                 profileRelays = state.profileRelays
                 relayConfigUnreadable = state.relayConfigUnreadable
                 activeDidBackup = state.activeDidBackup
@@ -784,6 +787,7 @@ fun MainScreen(
             allAccounts = initial.accounts
             activeAccountKey = initial.activeKey
             relays = initial.relays
+            relaysLoaded = true
             profileRelays = initial.profileRelays
             relayConfigUnreadable = initial.relayConfigUnreadable
             // A discard/recover that bumps the epoch while this read was in flight has
@@ -1937,7 +1941,7 @@ fun MainScreen(
                     isConnected = isConnected,
                     isConnecting = isConnecting,
                     connectionError = connectionError,
-                    relays = relays,
+                    relays = relays.takeIf { relaysLoaded },
                     securityLevel = securityLevel,
                     killSwitchEnabled = killSwitchEnabled,
                     biometricAvailable = biometricAvailable,
@@ -2254,7 +2258,8 @@ private fun HomeTab(
     isConnected: Boolean,
     isConnecting: Boolean,
     connectionError: String?,
-    relays: List<String>,
+    // Null until the relays have been read.
+    relays: List<String>?,
     securityLevel: String,
     killSwitchEnabled: Boolean,
     onShareDetailsClick: () -> Unit,
@@ -2391,7 +2396,7 @@ private fun HomeTab(
                 isConnected = isConnected,
                 isConnecting = isConnecting,
                 error = connectionError,
-                relaysConfigured = relays.isNotEmpty(),
+                relaysConfigured = relays?.isNotEmpty(),
                 onConnect = onConnect
             )
             Spacer(modifier = Modifier.height(16.dp))

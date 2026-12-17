@@ -344,7 +344,8 @@ fun ConnectCard(
     isConnected: Boolean,
     isConnecting: Boolean,
     error: String?,
-    relaysConfigured: Boolean,
+    // Null while the relays are still being read.
+    relaysConfigured: Boolean?,
     onConnect: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -356,7 +357,7 @@ fun ConnectCard(
         isConnecting -> connecting to colors.onSurfaceVariant
         isConnected -> connectedToRelays to colors.primary
         error != null -> error to colors.error
-        !relaysConfigured -> addRelaysFirst to colors.onSurfaceVariant
+        relaysConfigured == false -> addRelaysFirst to colors.onSurfaceVariant
         else -> notConnected to colors.onSurfaceVariant
     }
 
@@ -373,7 +374,7 @@ fun ConnectCard(
                 }
                 Button(
                     onClick = onConnect,
-                    enabled = !isConnecting && !isConnected && relaysConfigured
+                    enabled = !isConnecting && !isConnected && relaysConfigured == true
                 ) {
                     if (isConnecting) {
                         CircularProgressIndicator(
