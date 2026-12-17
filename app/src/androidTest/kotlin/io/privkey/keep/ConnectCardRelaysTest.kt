@@ -57,4 +57,33 @@ class ConnectCardRelaysTest {
         assertEquals(1, shown(notConnected))
         compose.onNodeWithText(connect).assertIsEnabled()
     }
+
+    @Test
+    fun theRelayCardDoesNotSayNoneOrOfferEditsBeforeTheRead() {
+        var relays by mutableStateOf<List<String>?>(null)
+        val none = context.getString(R.string.connections_relays_none)
+        val edit = context.getString(R.string.connections_relays_edit_button)
+        compose.setContent {
+            KeepAndroidTheme {
+                RelaysCard(
+                    relays = relays,
+                    onAddRelay = {},
+                    onRemoveRelay = {},
+                    profileRelays = emptyList(),
+                    onAddProfileRelay = {},
+                    onRemoveProfileRelay = {},
+                    relayConfigUnreadable = false,
+                    onResetRelayConfig = {},
+                    relayHealth = null,
+                )
+            }
+        }
+
+        assertEquals(0, shown(none))
+        compose.onNodeWithText(edit).assertIsNotEnabled()
+
+        relays = emptyList()
+        assertEquals(1, shown(none))
+        compose.onNodeWithText(edit).assertIsEnabled()
+    }
 }

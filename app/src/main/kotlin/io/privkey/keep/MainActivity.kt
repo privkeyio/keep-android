@@ -724,8 +724,8 @@ fun MainScreen(
         )
     }
 
-    LaunchedEffect(relays) {
-        accountActions.setCurrentRelays(relays)
+    LaunchedEffect(relays, relaysLoaded) {
+        accountActions.setCurrentRelays(relays.takeIf { relaysLoaded })
     }
 
     suspend fun refreshCertificatePins() {
@@ -843,6 +843,13 @@ fun MainScreen(
                     val pdkg = runCatching { keepMobile.pendingDkgShare() }
                         .onFailure { if (it is CancellationException) throw it }
                     PollResult(h, s, a, k, dc, db, pdkg, keepMobile.shareStoreStatus(), readSetAside(keepMobile))
+                }
+                // The first read failed before it reached the relays, so read them here.
+                if (!relaysLoaded) {
+                    val config = withContext(Dispatchers.IO) { readRelayConfig(pollResult.activeAccountKey, keepMobile::getRelayConfig) }
+                    relays = config.config.frostRelays
+                    relayConfigUnreadable = config.unreadable
+                    relaysLoaded = true
                 }
                 if (!shareStoreRetrying && !shareRemovalInFlight && shareStoreEpoch == shareEpochAtRead) {
                     shareStoreStatus = pollResult.shareStoreStatus
@@ -1995,7 +2002,7 @@ fun MainScreen(
             composable(Route.Settings.route) {
                 SettingsTab(
                     hasShare = hasShare,
-                    relays = relays,
+                    relays = relays.takeIf { relaysLoaded },
                     profileRelays = profileRelays,
                     relayConfigUnreadable = relayConfigUnreadable,
                     // Null (not running) also covers a stale state left by a stop or error.
@@ -2008,7 +2015,8 @@ fun MainScreen(
                     foregroundServiceEnabled = foregroundServiceEnabled,
                     isConnected = isConnected,
                     onAddRelay = { relay ->
-                        if (!relays.contains(relay) && relays.size < 20) {
+                        // Before the relays are read, the empty list would replace them.
+                        if (relaysLoaded && !relays.contains(relay) && relays.size < 20) {
                             coroutineScope.launch {
                                 val check = withContext(Dispatchers.IO) { checkRelayHost(relay) }
                                 if (check == RelayHostCheck.REACHABLE) {
@@ -2023,7 +2031,8 @@ fun MainScreen(
                             }
                         }
                     },
-                    onRemoveRelay = { relay ->
+                    onRemoveRelay = remove@{ relay ->
+                        if (!relaysLoaded) return@remove
                         val updated = relays - relay
                         relays = updated
                         coroutineScope.launch {
@@ -2484,7 +2493,8 @@ private fun AppsTab(
 @Composable
 private fun SettingsTab(
     hasShare: Boolean,
-    relays: List<String>,
+    // Null until the relays have been read.
+    relays: List<String>?,
     profileRelays: List<String>,
     relayConfigUnreadable: Boolean,
     relayHealth: List<RelayHealth>?,
@@ -2947,7 +2957,7 @@ internal fun PinMismatchDialog(
 
 @Composable
 private fun ShareSettingsSection(
-    relays: List<String>,
+    relays: List<String>?,
     profileRelays: List<String>,
     relayConfigUnreadable: Boolean,
     relayHealth: List<RelayHealth>?,

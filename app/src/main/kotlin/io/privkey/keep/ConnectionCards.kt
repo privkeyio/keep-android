@@ -29,7 +29,8 @@ import io.privkey.keep.uniffi.formatTimestampDetailed
 
 @Composable
 fun RelaysCard(
-    relays: List<String>,
+    // Null while the relays are still being read.
+    relays: List<String>?,
     onAddRelay: (String) -> Unit,
     onRemoveRelay: (String) -> Unit,
     profileRelays: List<String>,
@@ -73,7 +74,7 @@ fun RelaysCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(modifier = Modifier.height(8.dp))
-            if (relays.isEmpty()) {
+            if (relays?.isEmpty() == true) {
                 Text(
                     stringResource(R.string.connections_relays_none),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -81,7 +82,7 @@ fun RelaysCard(
                 )
             } else {
                 val links = relayHealth.orEmpty().map { it.toLink() }
-                relays.forEach { relay ->
+                relays.orEmpty().forEach { relay ->
                     val link = relayLinkFor(relay, links)
                     RelayHealthRow(relay, link, relayRowStatus(link, poolUp = links.isNotEmpty()))
                 }
@@ -89,6 +90,7 @@ fun RelaysCard(
             Spacer(modifier = Modifier.height(8.dp))
             OutlinedButton(
                 onClick = { showEditDialog = true },
+                enabled = relays != null,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(stringResource(R.string.connections_relays_edit_button))
@@ -145,7 +147,7 @@ fun RelaysCard(
         )
     }
 
-    if (showEditDialog) {
+    if (showEditDialog && relays != null) {
         EditRelaysDialog(
             title = stringResource(R.string.connections_relays_dialog_edit_title),
             relays = relays,
