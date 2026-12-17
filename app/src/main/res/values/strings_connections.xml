@@ -44,6 +44,7 @@
     <string name="connections_connect_connecting">Connecting...</string>
     <string name="connections_connect_connected_to_relays">Connected to relays</string>
     <string name="connections_connect_add_relays_first">Add relays first</string>
+    <string name="connections_connect_relays_unreadable">Relay settings cannot be read. Reset them in Settings.</string>
     <string name="connections_connect_not_connected">Not connected</string>
     <string name="connections_connect_title">Connection</string>
     <string name="connections_connect_button_connected">Connected</string>

@@ -348,17 +348,20 @@ fun ConnectCard(
     error: String?,
     // Null while the relays are still being read.
     relaysConfigured: Boolean?,
+    relayConfigUnreadable: Boolean,
     onConnect: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     val connecting = stringResource(R.string.connections_connect_connecting)
     val connectedToRelays = stringResource(R.string.connections_connect_connected_to_relays)
     val addRelaysFirst = stringResource(R.string.connections_connect_add_relays_first)
+    val relaysUnreadable = stringResource(R.string.connections_connect_relays_unreadable)
     val notConnected = stringResource(R.string.connections_connect_not_connected)
     val (statusText, statusColor) = when {
         isConnecting -> connecting to colors.onSurfaceVariant
         isConnected -> connectedToRelays to colors.primary
         error != null -> error to colors.error
+        relayConfigUnreadable -> relaysUnreadable to colors.error
         relaysConfigured == false -> addRelaysFirst to colors.onSurfaceVariant
         else -> notConnected to colors.onSurfaceVariant
     }

@@ -40,7 +40,7 @@ class ConnectCardRelaysTest {
         var configured by mutableStateOf<Boolean?>(null)
         compose.setContent {
             KeepAndroidTheme {
-                ConnectCard(isConnected = false, isConnecting = false, error = null, relaysConfigured = configured, onConnect = {})
+                ConnectCard(isConnected = false, isConnecting = false, error = null, relaysConfigured = configured, relayConfigUnreadable = false, onConnect = {})
             }
         }
 
@@ -56,6 +56,20 @@ class ConnectCardRelaysTest {
         assertEquals(0, shown(addRelaysFirst))
         assertEquals(1, shown(notConnected))
         compose.onNodeWithText(connect).assertIsEnabled()
+    }
+
+    @Test
+    fun anUnreadableRecordSaysWhyConnectIsDisabled() {
+        val unreadable = context.getString(R.string.connections_connect_relays_unreadable)
+        compose.setContent {
+            KeepAndroidTheme {
+                ConnectCard(isConnected = false, isConnecting = false, error = null, relaysConfigured = null, relayConfigUnreadable = true, onConnect = {})
+            }
+        }
+
+        assertEquals(1, shown(unreadable))
+        assertEquals(0, shown(notConnected))
+        compose.onNodeWithText(connect).assertIsNotEnabled()
     }
 
     @Test

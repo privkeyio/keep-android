@@ -760,8 +760,8 @@ fun MainScreen(
     suspend fun saveProfileRelays(updated: List<String>) {
         val key = withContext(Dispatchers.IO) { storage.getActiveShareKey() } ?: return
         withContext(Dispatchers.IO) {
-            val existing = runCatching { keepMobile.getRelayConfig(key) }.getOrNull()
-                ?: RelayConfigInfo(emptyList(), emptyList(), emptyList())
+            // A failed read fails the save, so the frost relays are never replaced by a placeholder.
+            val existing = keepMobile.getRelayConfig(key)
             keepMobile.saveRelayConfig(key, RelayConfigInfo(existing.frostRelays, updated, existing.bunkerRelays))
         }
     }
@@ -1952,6 +1952,7 @@ fun MainScreen(
                     isConnecting = isConnecting,
                     connectionError = connectionError,
                     relays = relays.takeIf { relaysLoaded },
+                    relayConfigUnreadable = relayConfigUnreadable,
                     securityLevel = securityLevel,
                     killSwitchEnabled = killSwitchEnabled,
                     biometricAvailable = biometricAvailable,
@@ -2272,6 +2273,7 @@ private fun HomeTab(
     connectionError: String?,
     // Null until the relays have been read.
     relays: List<String>?,
+    relayConfigUnreadable: Boolean,
     securityLevel: String,
     killSwitchEnabled: Boolean,
     onShareDetailsClick: () -> Unit,
@@ -2409,6 +2411,7 @@ private fun HomeTab(
                 isConnecting = isConnecting,
                 error = connectionError,
                 relaysConfigured = relays?.isNotEmpty(),
+                relayConfigUnreadable = relayConfigUnreadable,
                 onConnect = onConnect
             )
             Spacer(modifier = Modifier.height(16.dp))
