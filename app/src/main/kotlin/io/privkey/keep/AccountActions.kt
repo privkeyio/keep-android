@@ -487,34 +487,28 @@ internal class AccountActions(
         }
     }
 
-    /**
-     * The set-aside share a discard of the old bunker settings would probe now: the only one
-     * set aside while no account is active, else null.
-     */
-    // Stopgap: this mirrors the core's own rule until the core names its probe target, and is
-    // removed when that query is adopted.
+    /** The set-aside share the core's discard of the old bunker settings would probe now. */
     suspend fun oldSettingsProbeTarget(): String? = withContext(Dispatchers.IO) {
-        if (storage.getActiveShareKey() != null) return@withContext null
-        runCatching { keepMobile.listQuarantinedShares() }
-            .onFailure { if (it is CancellationException) throw it }
-            .getOrNull()?.singleOrNull()
+        BunkerHandler(keepMobile).use { it.oldSettingsDiscardProbeTarget() }
     }
 
     /**
-     * Asks the owner, through [authorize], and then discards the old bunker settings for the
-     * account active by then, naming [expectedSetAside] as the share [authorize] unlocked a
-     * cipher for. Null when the owner declined, else the discard's outcome.
+     * Asks the core which set-aside share the discard would probe, asks the owner through
+     * [authorize] with that share, and then discards the old bunker settings, passing that
+     * share back, null included, so the core refuses if the
+     * shares set aside changed meanwhile. Null when the owner declined, else the outcome.
      */
     suspend fun authorizeAndDiscardOldBunkerSettings(
-        expectedSetAside: String?,
         authorize: suspend (expectedSetAside: String?) -> Pair<Boolean, Cipher?>,
     ): Result<Unit>? {
+        val expectedSetAside = runCatching { oldSettingsProbeTarget() }
+            .onFailure { if (it is CancellationException) throw it }
+            .getOrElse { return Result.failure(it) }
         val (authorized, cipher) = authorize(expectedSetAside)
         if (!authorized) return null
-        // The active account, read from storage now rather than the last poll, is named so
-        // the core checks it. With none the core discards for no account.
-        val account = withContext(Dispatchers.IO) { storage.getActiveShareKey() }
-        return runCatching { discardOldBunkerSettings(account, cipher, expectedSetAside) }
+        // No account is named, so the discard resolves the account under the share locks the
+        // same way the query did.
+        return runCatching { discardOldBunkerSettings(null, cipher, expectedSetAside) }
             .onFailure { if (it is CancellationException) throw it }
     }
 

@@ -89,7 +89,7 @@ class BunkerLegacyRecordUnreadableTest {
                     onToggleBunker = { _, _ -> }, onDismiss = {},
                     discardOldSettings = {
                         val actions = actions()
-                        actions.authorizeAndDiscardOldBunkerSettings(actions.oldSettingsProbeTarget()) { expected ->
+                        actions.authorizeAndDiscardOldBunkerSettings { expected ->
                             assertEquals("with an account active no share is probed", null, expected)
                             asked++
                             allow to null

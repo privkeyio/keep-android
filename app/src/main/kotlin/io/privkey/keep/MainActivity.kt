@@ -1149,11 +1149,12 @@ fun MainScreen(
     }
 
     // Discards the bunker settings from before accounts. With no account active the core
-    // probes the one set-aside share, so the prompt unlocks [expectedSetAside]'s key when it
-    // needs one and the core is told which share that was. Null when the owner declined.
-    suspend fun discardOldBunkerSettings(expectedSetAside: String?): Result<Unit>? {
+    // probes the one set-aside share it names, so the prompt unlocks that share's key. A
+    // refusal because the shares set aside changed reloads them, and the next try asks the
+    // core again. Null when the owner declined.
+    suspend fun discardOldBunkerSettings(): Result<Unit>? {
         val title = appContext.getString(R.string.connections_bunker_legacy_discard_auth)
-        val discarded = accountActions.authorizeAndDiscardOldBunkerSettings(expectedSetAside) { expected ->
+        val discarded = accountActions.authorizeAndDiscardOldBunkerSettings { expected ->
             if (expected == null) return@authorizeAndDiscardOldBunkerSettings confirmBunkerDiscardOwner(title) to null
             authorizeShareChange(
                 expected,
@@ -1265,7 +1266,7 @@ fun MainScreen(
             onDiscardOldSettings = {
                 discardBlocked = null
                 changeShare {
-                    val discarded = discardOldBunkerSettings(group) ?: return@changeShare
+                    val discarded = discardOldBunkerSettings() ?: return@changeShare
                     discarded.exceptionOrNull()?.let {
                         Toast.makeText(appContext, bunkerDiscardFailureMessage(it), Toast.LENGTH_LONG).show()
                         return@changeShare
@@ -1432,7 +1433,7 @@ fun MainScreen(
             bunkerStatus = bunkerStatus,
             onToggleBunker = onBunkerServiceChanged,
             onDismiss = { showBunkerScreen = false },
-            discardOldSettings = { discardOldBunkerSettings(accountActions.oldSettingsProbeTarget()) },
+            discardOldSettings = { discardOldBunkerSettings() },
         )
         return
     }
