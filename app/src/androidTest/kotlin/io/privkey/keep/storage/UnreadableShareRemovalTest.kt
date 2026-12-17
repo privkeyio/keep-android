@@ -295,6 +295,7 @@ class UnreadableShareRemovalTest {
 
         val selected = import(share())
         storage.setActiveShareKey(selected)
+        assertEquals("a retry asks no share unlock", null, runBlocking { actions().oldSettingsProbeTarget() })
         val oldSettings = rawPrefs(context, storage.sharePrefsNameFor(OLD_BUNKER_CONFIG)).all
 
         assertEquals(BunkerDiscardRefusal.SET_ASIDE_SHARE_CHANGED, refusalOfDiscardForNoAccount(group))
