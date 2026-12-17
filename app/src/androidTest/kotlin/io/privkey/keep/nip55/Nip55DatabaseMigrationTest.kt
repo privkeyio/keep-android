@@ -5,6 +5,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.privkey.keep.uniffi.Nip55ChainStatus
+import io.privkey.keep.uniffi.nip55VerifyAuditChain
+import kotlinx.coroutines.runBlocking
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 import org.json.JSONObject
 import org.junit.After
@@ -87,36 +90,83 @@ class Nip55DatabaseMigrationTest {
         }
     }
 
-    // v0.3.0 shipped version 3, where a grant could have no event kind, and two such grants
-    // for one caller and request type did not collide on the unique index.
+    private fun seedLegacyAudit(db: SupportSQLiteDatabase, rows: Int) = db.execSQL(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < $rows) " +
+            "INSERT INTO nip55_audit_log (id, timestamp, callerPackage, requestType, eventKind, decision, wasAutomatic) " +
+            "SELECT i, i, 'com.example.a', 'SIGN_EVENT', 1, 'allow', 0 FROM n"
+    )
+
+    private fun verifyMigratedAuditChain(): Nip55ChainStatus {
+        val entries = runBlocking { opened.last().auditLogDao().getPage(Int.MAX_VALUE, 0) }
+            .sortedBy { it.id }
+            .map { it.toRustAuditEntry() }
+        return nip55VerifyAuditChain(entries, ByteArray(32) { 7 })
+    }
+
+    // v0.3.0 kept 30 days of audit rows with no cap, all of them from before the hash chain.
     @Test
-    fun grantsWithoutAKindFromVersion3KeepTheNewestPerCallerAndType() {
+    fun aLegacyAuditLogOverTheVerifierCapKeepsItsNewest1024Rows() {
+        val db = migrate(createAt(3) { seedLegacyAudit(it, 1030) })
+        db.query("SELECT COUNT(*), MIN(id), MAX(id) FROM nip55_audit_log").use { c ->
+            c.moveToNext()
+            assertEquals(1024, c.getInt(0))
+            assertEquals(7, c.getInt(1))
+            assertEquals(1030, c.getInt(2))
+        }
+        assertEquals(Nip55ChainStatus.PartiallyVerified(1024u), verifyMigratedAuditChain())
+    }
+
+    @Test
+    fun aLegacyAuditLogAtTheCapIsLeftWhole() {
+        val db = migrate(createAt(3) { seedLegacyAudit(it, 1024) })
+        db.query("SELECT COUNT(*), MIN(id) FROM nip55_audit_log").use { c ->
+            c.moveToNext()
+            assertEquals(1024, c.getInt(0))
+            assertEquals(1, c.getInt(1))
+        }
+        assertEquals(Nip55ChainStatus.PartiallyVerified(1024u), verifyMigratedAuditChain())
+    }
+
+    // v0.3.0 shipped version 3, where a grant could have no event kind, two such grants for
+    // one caller and request type did not collide on the unique index, and its lookup
+    // returned the highest id among them. Each caller keeps that row, allow or deny.
+    @Test
+    fun grantsWithoutAKindFromVersion3KeepTheRowV030Enforced() {
         val name = createAt(3) { db ->
             db.execSQL("INSERT INTO nip55_permissions (id, callerPackage, requestType, eventKind, decision, expiresAt, createdAt) VALUES (1, 'com.example.a', 'GET_PUBLIC_KEY', NULL, 'deny', NULL, 100)")
             db.execSQL("INSERT INTO nip55_permissions (id, callerPackage, requestType, eventKind, decision, expiresAt, createdAt) VALUES (2, 'com.example.a', 'GET_PUBLIC_KEY', NULL, 'allow', NULL, 200)")
             db.execSQL("INSERT INTO nip55_permissions (id, callerPackage, requestType, eventKind, decision, expiresAt, createdAt) VALUES (3, 'com.example.a', 'SIGN_EVENT', 1, 'allow', NULL, 300)")
+            db.execSQL("INSERT INTO nip55_permissions (id, callerPackage, requestType, eventKind, decision, expiresAt, createdAt) VALUES (4, 'com.example.b', 'GET_PUBLIC_KEY', NULL, 'allow', NULL, 400)")
+            db.execSQL("INSERT INTO nip55_permissions (id, callerPackage, requestType, eventKind, decision, expiresAt, createdAt) VALUES (5, 'com.example.b', 'GET_PUBLIC_KEY', NULL, 'deny', NULL, 500)")
+            // A deleted grant leaves its id in the sequence, and it must not be handed out again.
+            db.execSQL("INSERT INTO nip55_permissions (id, callerPackage, requestType, eventKind, decision, expiresAt, createdAt) VALUES (9, 'com.example.c', 'GET_PUBLIC_KEY', NULL, 'allow', NULL, 900)")
+            db.execSQL("DELETE FROM nip55_permissions WHERE id = 9")
             db.execSQL("INSERT INTO nip55_audit_log (timestamp, callerPackage, requestType, eventKind, decision, wasAutomatic) VALUES (400, 'com.example.a', 'GET_PUBLIC_KEY', NULL, 'allow', 0)")
         }
 
         val db = migrate(name)
         db.query("SELECT id, requestType, eventKind, decision FROM nip55_permissions ORDER BY id").use { c ->
-            assertEquals(2, c.count)
+            assertEquals(3, c.count)
             c.moveToNext()
             assertEquals(2, c.getInt(0))
             assertEquals(-1, c.getInt(2))
-            assertEquals("the newer of the two grants is kept", "allow", c.getString(3))
+            assertEquals("allow", c.getString(3))
             c.moveToNext()
             assertEquals(3, c.getInt(0))
             assertEquals(1, c.getInt(2))
+            c.moveToNext()
+            assertEquals(5, c.getInt(0))
+            assertEquals(-1, c.getInt(2))
+            assertEquals("a later deny is kept over an earlier allow", "deny", c.getString(3))
         }
         db.query("SELECT eventKind FROM nip55_audit_log").use { c ->
             c.moveToNext()
             assertEquals(-1, c.getInt(0))
         }
-        db.execSQL("INSERT INTO nip55_permissions (callerPackage, requestType, eventKind, decision, expiresAt, createdAt, createdAtElapsed, durationMs, relay) VALUES ('com.example.b', 'SIGN_EVENT', 1, 'allow', NULL, 500, 0, NULL, '')")
+        db.execSQL("INSERT INTO nip55_permissions (callerPackage, requestType, eventKind, decision, expiresAt, createdAt, createdAtElapsed, durationMs, relay) VALUES ('com.example.d', 'SIGN_EVENT', 1, 'allow', NULL, 1000, 0, NULL, '')")
         db.query("SELECT MAX(id) FROM nip55_permissions").use { c ->
             c.moveToNext()
-            assertEquals("ids keep counting past the copied rows", 4, c.getInt(0))
+            assertEquals("ids keep counting past the deleted grant", 10, c.getInt(0))
         }
     }
 

@@ -163,7 +163,7 @@ android {
         }
     }
 
-    // Room's exported schemas, which MigrationTestHelper reads from the test APK's assets.
+    // Room's exported schemas, which the migration test reads from the test APK's assets.
     sourceSets.getByName("androidTest").assets.srcDir("$projectDir/schemas")
 
     testOptions {
@@ -309,7 +309,6 @@ dependencies {
     // 3.5.0 reflects into the removed InputManager.getInstance and dies in Compose
     // test setup on Android 17. 3.7.0 uses getSystemService for SDK_INT >= 23 (gh #481).
     androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
-    androidTestImplementation("androidx.room:room-testing:$roomVersion")
     androidTestImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
     androidTestImplementation(platform("androidx.compose:compose-bom:2026.09.00"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
