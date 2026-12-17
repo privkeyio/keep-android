@@ -716,7 +716,7 @@ fun MainScreen(
                 activeAccountKey = state.activeAccountKey
                 allAccounts = state.allAccounts
                 relays = state.relays
-                relaysLoaded = true
+                relaysLoaded = !state.relayConfigUnreadable
                 profileRelays = state.profileRelays
                 relayConfigUnreadable = state.relayConfigUnreadable
                 activeDidBackup = state.activeDidBackup
@@ -787,7 +787,7 @@ fun MainScreen(
             allAccounts = initial.accounts
             activeAccountKey = initial.activeKey
             relays = initial.relays
-            relaysLoaded = true
+            relaysLoaded = !initial.relayConfigUnreadable
             profileRelays = initial.profileRelays
             relayConfigUnreadable = initial.relayConfigUnreadable
             // A discard/recover that bumps the epoch while this read was in flight has
@@ -861,7 +861,7 @@ fun MainScreen(
                     if (!relaysLoaded && activeAccountKey == pollResult.activeAccountKey) {
                         relays = config.config.frostRelays
                         relayConfigUnreadable = config.unreadable
-                        relaysLoaded = true
+                        relaysLoaded = !config.unreadable
                     }
                 }
                 activeDidBackup = pollResult.activeDidBackup
