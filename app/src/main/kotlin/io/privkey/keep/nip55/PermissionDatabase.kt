@@ -35,6 +35,7 @@ abstract class Nip55Database : RoomDatabase() {
         private const val KEY_AUDIT_ANCHOR_COUNT = "audit_anchor_count"
         private const val KEY_AUDIT_TAMPER = "audit_tamper_detected"
         private const val KEY_AUDIT_CLEAR_PENDING = "audit_clear_pending"
+        private const val KEY_AUDIT_ANCHOR_STATE = "audit_anchor_state"
 
         @Volatile
         private var hmacKey: ByteArray? = null
@@ -330,6 +331,7 @@ abstract class Nip55Database : RoomDatabase() {
         ): ByteArray =
             getOrCreateKey(context, KEY_HMAC_SECRET, prefsName = prefsName) { store ->
                 val chained = auditChainExists(
+                    store.readString(KEY_AUDIT_ANCHOR_STATE),
                     store.readLong(KEY_AUDIT_ANCHOR_COUNT),
                     store.readString(KEY_AUDIT_ANCHOR_HASH)
                 )
@@ -346,7 +348,7 @@ abstract class Nip55Database : RoomDatabase() {
         // Audit tail anchor lives in the Keystore-backed encrypted prefs (same trust
         // tier as the HMAC key), out of reach of an attacker with Room write access.
         //
-        // Read three-way, and in one call: the decision is over all three values, and
+        // Read three-way, and in one call: the decision is over every value, and
         // reporting a value that will not decrypt as the default it would have had is
         // what lets the anchor be re-pinned to a table that was truncated under it.
         internal fun readAuditAnchorState(): AuditAnchorState {
@@ -354,60 +356,64 @@ abstract class Nip55Database : RoomDatabase() {
             // rather than an unreadable one.
             val ctx = appContext
                 ?: return AuditAnchorState(null, flagged = false, clearPending = false, unreadable = false)
-            val prefs = getEncryptedPrefs(ctx)
-            return resolveAuditAnchorState(
-                prefs.readLong(KEY_AUDIT_ANCHOR_COUNT),
-                prefs.readString(KEY_AUDIT_ANCHOR_HASH),
-                prefs.readBoolean(KEY_AUDIT_TAMPER),
-                prefs.readBoolean(KEY_AUDIT_CLEAR_PENDING)
-            )
+            return readAuditAnchorState(getEncryptedPrefs(ctx))
         }
 
-        fun setAuditAnchor(anchor: AuditAnchor) {
+        private fun readAuditAnchorState(prefs: ReadablePrefs): AuditAnchorState =
+            resolveStoredAuditAnchorState(prefs.readString(KEY_AUDIT_ANCHOR_STATE)) {
+                resolveAuditAnchorState(
+                    prefs.readLong(KEY_AUDIT_ANCHOR_COUNT),
+                    prefs.readString(KEY_AUDIT_ANCHOR_HASH),
+                    prefs.readBoolean(KEY_AUDIT_TAMPER),
+                    prefs.readBoolean(KEY_AUDIT_CLEAR_PENDING)
+                )
+            }
+
+        private val anchorLock = Any()
+
+        // Every write rewrites the one entry whole from a read of it, so no value can be
+        // deleted apart from the rest, and an unreadable read is written back as the
+        // tamper it is. The first write after an upgrade drops the four entries an earlier
+        // version kept, in the same commit.
+        private fun updateAuditAnchorState(change: (AuditAnchorState) -> AuditAnchorState) {
             val ctx = appContext ?: return
-            getEncryptedPrefs(ctx).edit()
-                .putString(KEY_AUDIT_ANCHOR_HASH, anchor.latestEntryHash)
-                .putLong(KEY_AUDIT_ANCHOR_COUNT, anchor.entryCount)
-                .commit()
+            synchronized(anchorLock) {
+                val prefs = getEncryptedPrefs(ctx)
+                val next = change(readAuditAnchorState(prefs))
+                prefs.edit()
+                    .putString(KEY_AUDIT_ANCHOR_STATE, encodeAuditAnchorState(next.anchor, next.flagged, next.clearPending))
+                    .remove(KEY_AUDIT_ANCHOR_HASH)
+                    .remove(KEY_AUDIT_ANCHOR_COUNT)
+                    .remove(KEY_AUDIT_TAMPER)
+                    .remove(KEY_AUDIT_CLEAR_PENDING)
+                    .commit()
+            }
         }
+
+        fun setAuditAnchor(anchor: AuditAnchor) =
+            updateAuditAnchorState { it.copy(anchor = anchor, flagged = it.tamperDetected) }
 
         // Sticky evidence that the audit table was mutated out-of-band between two
         // sanctioned writes; once set it stays set until a full clearAuditLog reset.
         // Read with the anchor, in readAuditAnchorState.
-        fun setAuditTamperDetected() {
-            val ctx = appContext ?: return
-            getEncryptedPrefs(ctx).edit().putBoolean(KEY_AUDIT_TAMPER, true).commit()
-        }
+        fun setAuditTamperDetected() = updateAuditAnchorState { it.copy(flagged = true) }
 
         // Recoverable intent marker for clear(): the tail goes empty, which is otherwise
         // indistinguishable from total truncation, so a crash between the clear commit and
         // the anchor reset needs a Keystore-backed (attacker-unforgeable) breadcrumb to
         // prove the empty DB is a sanctioned clear rather than a wipe.
         //
-        // Read with the anchor, in readAuditAnchorState, which is also where the one
-        // asymmetry in these four reads is documented: a marker that will not decrypt is
+        // Read with the anchor, in readAuditAnchorState: a marker that will not decrypt,
+        // alone on the earlier version's entries or inside an unreadable entry, is
         // recorded as a fault but is not acted on as a pending clear.
-        fun setAuditClearPending() {
-            val ctx = appContext ?: return
-            getEncryptedPrefs(ctx).edit().putBoolean(KEY_AUDIT_CLEAR_PENDING, true).commit()
-        }
+        fun setAuditClearPending() =
+            updateAuditAnchorState { it.copy(flagged = it.tamperDetected, clearPending = true) }
 
-        fun clearAuditClearPending() {
-            val ctx = appContext ?: return
-            getEncryptedPrefs(ctx).edit().putBoolean(KEY_AUDIT_CLEAR_PENDING, false).commit()
-        }
+        fun clearAuditClearPending() =
+            updateAuditAnchorState { it.copy(flagged = it.tamperDetected, clearPending = false) }
 
-        // Single commit so the anchor, the sticky flag and the clear-pending marker can
-        // never diverge on reset.
-        fun resetAuditAnchor() {
-            val ctx = appContext ?: return
-            getEncryptedPrefs(ctx).edit()
-                .putString(KEY_AUDIT_ANCHOR_HASH, "")
-                .putLong(KEY_AUDIT_ANCHOR_COUNT, 0L)
-                .putBoolean(KEY_AUDIT_TAMPER, false)
-                .putBoolean(KEY_AUDIT_CLEAR_PENDING, false)
-                .commit()
-        }
+        fun resetAuditAnchor() =
+            updateAuditAnchorState { AuditAnchorState(AuditAnchor("", 0L), flagged = false, clearPending = false, unreadable = false) }
 
         fun getInstance(context: Context): Nip55Database {
             return INSTANCE ?: synchronized(this) {

@@ -132,12 +132,12 @@ internal class AuditLogWriter(private val database: Nip55Database) {
         }
     }
 
-    // One read of the four anchor values, then finish a clear() whose post-commit anchor
+    // One read of the anchor entry, then finish a clear() whose post-commit anchor
     // reset was lost to a crash: an empty DB means the wipe committed, so complete the
     // reset; a non-empty DB means the clear transaction rolled back, so just drop the
     // (attacker-unforgeable) marker.
     //
-    // The reset rewrites all four entries readably, so the state it leaves has to be
+    // The reset rewrites the entry readably, so the state it leaves has to be
     // read again, and a fault the first read saw has to be carried across it. Otherwise
     // the reconcile erases the only evidence of that fault before anything records it.
     private suspend fun reconcile(): AuditAnchorState {

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.privkey.keep.storage.KeystoreEncryptedPrefs
+import io.privkey.keep.storage.PrefRead
 import io.privkey.keep.storage.corruptStoredValue
 import io.privkey.keep.storage.forgetWriteProbe
 import io.privkey.keep.storage.writeAndFindStoredName
@@ -11,6 +12,7 @@ import io.privkey.keep.uniffi.Nip55RequestType
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -44,8 +46,8 @@ class AuditChainVerificationTest {
 
     @After
     fun teardown() = runBlocking {
-        // Rewrites all four anchor entries readably, which is what undoes the staged
-        // faults below.
+        // Rewrites the anchor entry readably and drops the four an earlier version kept,
+        // which is what undoes the staged faults below.
         if (::store.isInitialized) store.clearAuditLog()
         forgetWriteProbe(context, DB_PREFS)
     }
@@ -61,6 +63,32 @@ class AuditChainVerificationTest {
     private fun corruptStored(key: String, rewrite: () -> Unit) {
         KeystoreEncryptedPrefs.create(context, DB_PREFS).edit().remove(key).commit()
         corruptStoredValue(context, DB_PREFS, writeAndFindStoredName(context, DB_PREFS, rewrite))
+    }
+
+    private fun prefs() = KeystoreEncryptedPrefs.create(context, DB_PREFS)
+
+    /** Corrupts the one anchor entry in place, holding [entry] until then. */
+    private fun corruptAnchorEntry(entry: String = checkNotNull(prefs().getString(KEY_STATE, null))) {
+        corruptStored(KEY_STATE) { prefs().edit().putString(KEY_STATE, entry).commit() }
+    }
+
+    /** Replaces the one entry with the four an earlier version kept, for the current anchor. */
+    private fun stageEarlierFourEntries(tamper: Boolean?, clearPending: Boolean? = null) {
+        val anchor = checkNotNull(Nip55Database.readAuditAnchorState().anchor)
+        val editor = prefs().edit()
+            .remove(KEY_STATE)
+            .putLong(KEY_ANCHOR_COUNT, anchor.entryCount)
+            .putString(KEY_ANCHOR_HASH, anchor.latestEntryHash)
+        tamper?.let { editor.putBoolean(KEY_TAMPER, it) }
+        clearPending?.let { editor.putBoolean(KEY_CLEAR_PENDING, it) }
+        editor.commit()
+    }
+
+    private fun assertMovedToTheOneEntry() {
+        assertTrue("the write must leave the one entry", prefs().contains(KEY_STATE))
+        for (key in listOf(KEY_ANCHOR_COUNT, KEY_ANCHOR_HASH, KEY_TAMPER, KEY_CLEAR_PENDING)) {
+            assertFalse("$key must be dropped in the same commit", prefs().contains(key))
+        }
     }
 
     @Test
@@ -166,16 +194,13 @@ class AuditChainVerificationTest {
     }
 
     @Test
-    fun anUnreadableAnchorCountIsTamperRatherThanAnUnpinnedChain() = runBlocking {
+    fun anUnreadableAnchorEntryIsTamperRatherThanAnUnpinnedChain() = runBlocking {
         store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
         store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
         store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
         assertEquals(ChainVerificationResult.Valid, store.verifyAuditChain())
-        val count = store.getAuditLogCount().toLong()
 
-        corruptStored(KEY_ANCHOR_COUNT) {
-            KeystoreEncryptedPrefs.create(context, DB_PREFS).edit().putLong(KEY_ANCHOR_COUNT, count).commit()
-        }
+        corruptAnchorEntry()
 
         // Read as an absence this is an install with no anchor yet, which is seeded from
         // whatever the table holds. An attacker who truncates the table and corrupts this
@@ -185,38 +210,54 @@ class AuditChainVerificationTest {
     }
 
     @Test
-    fun anUnreadableTamperFlagIsTamperRatherThanNoEvidence() = runBlocking {
+    fun aRecordedTamperCannotBeDeletedApartFromTheAnchor() = runBlocking {
+        // Tamper is caught at the next write, which then re-pins the anchor to the live
+        // table, so the anchor alone no longer evidences anything and the flag is all that
+        // is left. It is held in the one entry with the anchor, so there is no flag entry
+        // to delete on its own.
         store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
-        assertEquals(ChainVerificationResult.Valid, store.verifyAuditChain())
+        store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
+        database.openHelper.writableDatabase.execSQL("DELETE FROM nip55_audit_log WHERE id = (SELECT MAX(id) FROM nip55_audit_log)")
+        store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
+        assertTrue("the write must have caught the truncation", Nip55Database.readAuditAnchorState().flagged)
 
-        // Corrupted while it reads false, which is where the sticky flag sits until
-        // something sets it. Reading it as its default is how evidence already recorded
-        // gets dropped by the same access that recorded it.
-        corruptStored(KEY_TAMPER) {
-            KeystoreEncryptedPrefs.create(context, DB_PREFS).edit().putBoolean(KEY_TAMPER, false).commit()
-        }
+        assertFalse("no flag entry is left to delete", prefs().contains(KEY_TAMPER))
 
         val result = store.verifyAuditChain()
         assertTrue("expected Tampered but was $result", result is ChainVerificationResult.Tampered)
     }
 
     @Test
-    fun anUnreadableClearMarkerDoesNotCompleteAClearNobodyRequested() = runBlocking {
-        // The deliberate asymmetry: this one marker keeps its default when it will not
-        // decrypt. Reading it as a pending clear resets the anchor against an empty
-        // table, which is exactly the state a full truncation leaves and the only state
-        // where the anchor still holds the evidence of it.
+    fun anUnreadableEntryCarryingAPendingClearDoesNotCompleteIt() = runBlocking {
+        // A clear marker inside an entry that will not decrypt is not acted on. Acting on
+        // it resets the anchor against an empty table, which is exactly the state a full
+        // truncation leaves and the only state where the anchor still holds the evidence.
         store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
         store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
         database.openHelper.writableDatabase.execSQL("DELETE FROM nip55_audit_log")
-        corruptStored(KEY_CLEAR_PENDING) {
-            KeystoreEncryptedPrefs.create(context, DB_PREFS).edit().putBoolean(KEY_CLEAR_PENDING, true).commit()
-        }
+        val anchor = Nip55Database.readAuditAnchorState().anchor
+        corruptAnchorEntry(encodeAuditAnchorState(anchor, flagged = false, clearPending = true))
 
         store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
 
         val result = store.verifyAuditChain()
         assertTrue("expected Tampered but was $result", result is ChainVerificationResult.Tampered)
+    }
+
+    @Test
+    fun theClearMarkerWritesCarryAnUnreadableEntryAsTheFlag() = runBlocking {
+        // A clear whose transaction fails sets and then drops the marker over whatever it
+        // read. Over an unreadable entry both writes must keep the fault, or the pair
+        // leaves no anchor and no flag, which reads as a chain never pinned.
+        store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
+        corruptAnchorEntry()
+
+        Nip55Database.setAuditClearPending()
+        Nip55Database.clearAuditClearPending()
+
+        val state = Nip55Database.readAuditAnchorState()
+        assertTrue("the fault must be written down as the flag", state.flagged)
+        assertFalse(state.clearPending)
     }
 
     private fun removeStored(vararg keys: String) {
@@ -226,31 +267,11 @@ class AuditChainVerificationTest {
     }
 
     @Test
-    fun anUnreadableAnchorHashIsTamperRatherThanAnEmptyTail() = runBlocking {
-        // The read whose old default was "", which pinned a bogus anchor with a real
-        // count rather than reporting that the tail could not be read.
+    fun anUnreadableAnchorEntryIsRecordedInTheStickyFlag() = runBlocking {
+        // The verify pass is where this one is seen when no write follows, and it has to
+        // write the fault down where the next write keeps it.
         store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
-        store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
-        assertEquals(ChainVerificationResult.Valid, store.verifyAuditChain())
-        val tail = store.getAuditLog(10).sortedBy { it.id }.last().entryHash
-
-        corruptStored(KEY_ANCHOR_HASH) {
-            KeystoreEncryptedPrefs.create(context, DB_PREFS).edit().putString(KEY_ANCHOR_HASH, tail).commit()
-        }
-
-        val result = store.verifyAuditChain()
-        assertTrue("expected Tampered but was $result", result is ChainVerificationResult.Tampered)
-    }
-
-    @Test
-    fun anUnreadableClearMarkerIsRecordedInTheStickyFlag() = runBlocking {
-        // The marker is not acted on as a pending clear, but the fault is still written
-        // down, and the verify pass is where this one is seen: nothing else in the file
-        // ever rewrites that entry.
-        store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
-        corruptStored(KEY_CLEAR_PENDING) {
-            KeystoreEncryptedPrefs.create(context, DB_PREFS).edit().putBoolean(KEY_CLEAR_PENDING, false).commit()
-        }
+        corruptAnchorEntry()
 
         val result = store.verifyAuditChain()
         assertTrue("expected Tampered but was $result", result is ChainVerificationResult.Tampered)
@@ -258,19 +279,14 @@ class AuditChainVerificationTest {
     }
 
     @Test
-    fun theEvidenceOutlivesTheEntryThatCarriedIt() = runBlocking {
-        // One write observes the corrupted anchor and records it in the sticky flag,
-        // after which the anchor advance replaces the corrupted entry with a readable
-        // one. Deleting the anchor outright then reads as a fresh install, and only the
-        // flag still says otherwise.
+    fun theEvidenceOutlivesTheRewriteOfTheEntryThatCarriedIt() = runBlocking {
+        // One write observes the corrupted entry, and the anchor advance after it replaces
+        // the entry with a readable one, which has to carry the tamper flag forward.
         store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
-        val count = store.getAuditLogCount().toLong()
-        corruptStored(KEY_ANCHOR_COUNT) {
-            KeystoreEncryptedPrefs.create(context, DB_PREFS).edit().putLong(KEY_ANCHOR_COUNT, count).commit()
-        }
+        corruptAnchorEntry()
 
         store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
-        removeStored(KEY_ANCHOR_COUNT, KEY_ANCHOR_HASH)
+        assertTrue("the rewritten entry must be readable", prefs().readString(KEY_STATE) is PrefRead.Found)
 
         val result = store.verifyAuditChain()
         assertTrue("expected Tampered but was $result", result is ChainVerificationResult.Tampered)
@@ -279,15 +295,14 @@ class AuditChainVerificationTest {
     @Test
     fun aFaultSurvivesTheResetThatFinishesAnInterruptedClear() = runBlocking {
         // A clear whose anchor reset was lost to a crash leaves a readable pending marker
-        // over an empty table, and the reconcile that finishes it rewrites all four
-        // entries readably. A fault seen by the read before it has to outlive that, or
-        // the reconcile erases the only evidence of it before anything records it.
+        // over an empty table, and the reconcile that finishes it rewrites the anchor
+        // readably. A fault seen by the read before it has to outlive that, or the
+        // reconcile erases the only evidence of it before anything records it. Only the
+        // four entries an earlier version kept can hold a readable marker beside a fault.
         store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
         database.openHelper.writableDatabase.execSQL("DELETE FROM nip55_audit_log")
-        corruptStored(KEY_TAMPER) {
-            KeystoreEncryptedPrefs.create(context, DB_PREFS).edit().putBoolean(KEY_TAMPER, false).commit()
-        }
-        Nip55Database.setAuditClearPending()
+        stageEarlierFourEntries(tamper = null, clearPending = true)
+        corruptStored(KEY_TAMPER) { prefs().edit().putBoolean(KEY_TAMPER, false).commit() }
 
         store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
 
@@ -301,16 +316,45 @@ class AuditChainVerificationTest {
     fun anInstallWithNoAnchorAtAllStillSeedsRatherThanFlagging() = runBlocking {
         // The benign direction, and the regression this change could most plausibly
         // cause in the field: an install that predates the anchor has a populated table
-        // and none of the four entries, and has to be seeded rather than flagged.
+        // and no anchor entry, and has to be seeded rather than flagged.
         store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
         store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
-        removeStored(KEY_ANCHOR_COUNT, KEY_ANCHOR_HASH, KEY_TAMPER, KEY_CLEAR_PENDING)
+        removeStored(KEY_STATE, KEY_ANCHOR_COUNT, KEY_ANCHOR_HASH, KEY_TAMPER, KEY_CLEAR_PENDING)
 
         assertEquals(ChainVerificationResult.Valid, store.verifyAuditChain())
 
         val seeded = Nip55Database.readAuditAnchorState()
         assertEquals(2L, seeded.anchor?.entryCount)
         assertEquals(store.getAuditLog(10).sortedBy { it.id }.last().entryHash, seeded.anchor?.latestEntryHash)
+    }
+
+    @Test
+    fun anUpgradedInstallCarriesItsTamperFlagIntoTheOneEntry() = runBlocking {
+        store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
+        stageEarlierFourEntries(tamper = true)
+        assertTrue("the earlier entries are read while the one entry is absent", Nip55Database.readAuditAnchorState().flagged)
+
+        store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
+
+        assertMovedToTheOneEntry()
+        assertTrue(Nip55Database.readAuditAnchorState().flagged)
+        val result = store.verifyAuditChain()
+        assertTrue("expected Tampered but was $result", result is ChainVerificationResult.Tampered)
+    }
+
+    @Test
+    fun anUpgradedInstallWithNoTamperMovesOverValid() = runBlocking {
+        // The steady state of every install in the field: an anchor and no flag entry.
+        store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
+        store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
+        stageEarlierFourEntries(tamper = null)
+        assertEquals(ChainVerificationResult.Valid, store.verifyAuditChain())
+
+        store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
+
+        assertMovedToTheOneEntry()
+        assertEquals(ChainVerificationResult.Valid, store.verifyAuditChain())
+        assertEquals(3L, Nip55Database.readAuditAnchorState().anchor?.entryCount)
     }
 
     private companion object {
@@ -321,5 +365,6 @@ class AuditChainVerificationTest {
         const val KEY_ANCHOR_HASH = "audit_anchor_hash"
         const val KEY_TAMPER = "audit_tamper_detected"
         const val KEY_CLEAR_PENDING = "audit_clear_pending"
+        const val KEY_STATE = "audit_anchor_state"
     }
 }
