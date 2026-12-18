@@ -219,6 +219,34 @@ class DatabaseKeyMintTest {
     }
 
     @Test
+    fun an_absent_audit_secret_over_an_anchor_entry_that_chains_rows_is_refused() {
+        // The one entry the anchor is now held in, which the first write after an upgrade
+        // replaces the two halves with.
+        open().edit().putString(ANCHOR_STATE, encodeAuditAnchorState(AuditAnchor("hashB", 3L), flagged = false, clearPending = false)).commit()
+
+        val thrown = assertThrows(KeepMobileException.StorageException::class.java) { auditSecret() }
+        assertEquals("No stored $HMAC_KEY for an audit chain that exists", thrown.msg)
+    }
+
+    @Test
+    fun an_unreadable_anchor_entry_refuses_the_audit_secret_mint() {
+        val storedName = writeAndFindStoredName(context, PREFS) {
+            open().edit().putString(ANCHOR_STATE, encodeAuditAnchorState(AuditAnchor("", 0L), flagged = false, clearPending = false)).commit()
+        }
+        corruptStoredValue(context, PREFS, storedName)
+
+        val thrown = assertThrows(KeepMobileException.StorageException::class.java) { auditSecret() }
+        assertEquals("No stored $HMAC_KEY for an audit chain that exists", thrown.msg)
+    }
+
+    @Test
+    fun an_absent_audit_secret_with_a_reset_anchor_entry_still_mints() {
+        open().edit().putString(ANCHOR_STATE, encodeAuditAnchorState(AuditAnchor("", 0L), flagged = false, clearPending = false)).commit()
+
+        assertEquals(32, auditSecret().size)
+    }
+
+    @Test
     fun a_key_that_decrypts_but_will_not_decode_is_reported_the_same_way() {
         // Reported as unreadable rather than raising out of the decoder: it is a stored
         // value that cannot be used, which is the case this function refuses on.
@@ -342,5 +370,6 @@ class DatabaseKeyMintTest {
         const val HMAC_KEY = "hmac_secret"
         const val ANCHOR_COUNT = "audit_anchor_count"
         const val ANCHOR_HASH = "audit_anchor_hash"
+        const val ANCHOR_STATE = "audit_anchor_state"
     }
 }

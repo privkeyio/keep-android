@@ -23,13 +23,12 @@ data class AuditAnchor(val latestEntryHash: String, val entryCount: Long)
  * [flagged] is the stored flag alone, so the append path can tell evidence it has
  * already recorded from evidence it still has to write down.
  *
- * The rule is not applied to an absent tamper flag, because [setAuditAnchor] writes only
- * the two anchor halves and [resetAuditAnchor] is the only writer that touches all four,
- * so a pinned anchor beside an absent flag is the steady state of every install that has
- * never flagged a tamper and never cleared its history. Deleting the flag entry after it
- * was set therefore reads as that state, which is a hole this cannot close from the read
- * side; closing it means holding the four values in one entry so an absence is not
- * representable. Tracked separately.
+ * The four values are held in one entry ([encodeAuditAnchorState]), so none of them can
+ * be deleted alone: deleting the entry deletes the whole anchor. Four separate entries,
+ * as an earlier version wrote them, are read until the first write replaces them, and
+ * there the rule is not applied to an absent tamper flag, since a pinned anchor beside
+ * none was that version's steady state. Ceiling: deleting the flag entry of such an
+ * install before that first write reads as no tamper.
  */
 internal data class AuditAnchorState(
     val anchor: AuditAnchor?,
@@ -38,6 +37,65 @@ internal data class AuditAnchorState(
     val unreadable: Boolean
 ) {
     val tamperDetected: Boolean get() = flagged || unreadable
+}
+
+private const val ANCHOR_STATE_VERSION = "1"
+private const val ANCHOR_STATE_SEPARATOR = "|"
+
+/**
+ * The one entry holding all four values: version, count, tamper flag, clear marker, then
+ * the tail hash, last so nothing it contains can shift the fields before it. An absent
+ * anchor is an empty count and hash, which a write over an unreadable read leaves.
+ */
+internal fun encodeAuditAnchorState(anchor: AuditAnchor?, flagged: Boolean, clearPending: Boolean): String =
+    listOf(
+        ANCHOR_STATE_VERSION,
+        anchor?.entryCount?.toString() ?: "",
+        if (flagged) "1" else "0",
+        if (clearPending) "1" else "0",
+        anchor?.latestEntryHash ?: "",
+    ).joinToString(ANCHOR_STATE_SEPARATOR)
+
+/**
+ * Decides the anchor from the one entry, or from the four an earlier version wrote,
+ * [legacy], when it is absent. An entry that will not decrypt or does not parse is tamper,
+ * and its clear marker is not acted on, as with a marker of its own.
+ *
+ * Pure function: no storage, no native calls, fully unit-testable.
+ */
+internal fun resolveStoredAuditAnchorState(
+    stored: PrefRead<String>,
+    legacy: () -> AuditAnchorState
+): AuditAnchorState = when (stored) {
+    PrefRead.Absent -> legacy()
+    PrefRead.Unreadable -> UNREADABLE_ANCHOR_STATE
+    is PrefRead.Found -> decodeAuditAnchorState(stored.value)
+}
+
+private val UNREADABLE_ANCHOR_STATE = AuditAnchorState(null, flagged = false, clearPending = false, unreadable = true)
+
+private fun decodeAuditAnchorState(value: String): AuditAnchorState {
+    val fields = value.split(ANCHOR_STATE_SEPARATOR, limit = 5)
+    if (fields.size != 5 || fields[0] != ANCHOR_STATE_VERSION) return UNREADABLE_ANCHOR_STATE
+    val flagged = bit(fields[2]) ?: return UNREADABLE_ANCHOR_STATE
+    val clearPending = bit(fields[3]) ?: return UNREADABLE_ANCHOR_STATE
+    val count: PrefRead<Long>
+    val hash: PrefRead<String>
+    if (fields[1].isEmpty()) {
+        if (fields[4].isNotEmpty()) return UNREADABLE_ANCHOR_STATE
+        count = PrefRead.Absent
+        hash = PrefRead.Absent
+    } else {
+        count = PrefRead.Found(fields[1].toLongOrNull() ?: return UNREADABLE_ANCHOR_STATE)
+        hash = PrefRead.Found(fields[4])
+    }
+    return resolveAuditAnchorState(count, hash, PrefRead.Found(flagged), PrefRead.Found(clearPending))
+}
+
+private fun bit(field: String): Boolean? = when (field) {
+    "1" -> true
+    "0" -> false
+    else -> null
 }
 
 /**
@@ -152,6 +210,19 @@ internal fun auditChainExists(count: PrefRead<Long>, hash: PrefRead<String>): Bo
         is AnchorPair.Pinned -> pair.anchor.entryCount > 0L
         AnchorPair.Unusable -> true
     }
+
+/**
+ * [auditChainExists] over the one entry, or over the earlier version's two anchor halves
+ * when it is absent. An anchor the entry does not carry is a chain only when the tamper
+ * flag says one was there, since a write over an unreadable read is what leaves it out.
+ */
+internal fun auditChainExists(stored: PrefRead<String>, legacyCount: PrefRead<Long>, legacyHash: PrefRead<String>): Boolean {
+    if (stored is PrefRead.Absent) return auditChainExists(legacyCount, legacyHash)
+    val state = resolveStoredAuditAnchorState(stored) { UNREADABLE_ANCHOR_STATE }
+    if (state.unreadable) return true
+    val anchor = state.anchor ?: return state.flagged
+    return anchor.entryCount > 0L
+}
 
 /**
  * Whether the rows an audit write is about to change disagree with the anchor they were

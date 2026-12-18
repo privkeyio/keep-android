@@ -601,6 +601,108 @@ class AuditAnchorTest {
         assertTrue(auditChainExists(PrefRead.Found(-1L), PrefRead.Found("hashB")))
     }
 
+    @Test
+    fun theOneEntryReadsBackWhatWasWritten() {
+        val stored = encodeAuditAnchorState(AuditAnchor("hashB", 2L), flagged = true, clearPending = true)
+        val state = resolveStoredAuditAnchorState(PrefRead.Found(stored), ::legacyMustNotBeRead)
+
+        assertEquals(AuditAnchor("hashB", 2L), state.anchor)
+        assertTrue(state.flagged)
+        assertTrue(state.clearPending)
+        assertFalse(state.unreadable)
+    }
+
+    @Test
+    fun aTailHashHoldingTheSeparatorDoesNotShiftTheOtherFields() {
+        val stored = encodeAuditAnchorState(AuditAnchor("a|b|c", 3L), flagged = false, clearPending = false)
+        val state = resolveStoredAuditAnchorState(PrefRead.Found(stored), ::legacyMustNotBeRead)
+
+        assertEquals(AuditAnchor("a|b|c", 3L), state.anchor)
+        assertFalse(state.tamperDetected)
+    }
+
+    @Test
+    fun theResetEntryIsAPinnedZeroAnchor() {
+        val stored = encodeAuditAnchorState(AuditAnchor("", 0L), flagged = false, clearPending = false)
+        val state = resolveStoredAuditAnchorState(PrefRead.Found(stored), ::legacyMustNotBeRead)
+
+        assertEquals(AuditAnchor("", 0L), state.anchor)
+        assertFalse(state.tamperDetected)
+    }
+
+    @Test
+    fun anEntryWithNoAnchorKeepsItsFlag() {
+        // What a write over an unreadable read leaves.
+        val stored = encodeAuditAnchorState(null, flagged = true, clearPending = false)
+        val state = resolveStoredAuditAnchorState(PrefRead.Found(stored), ::legacyMustNotBeRead)
+
+        assertNull(state.anchor)
+        assertTrue(state.tamperDetected)
+        assertFalse(state.unreadable)
+    }
+
+    @Test
+    fun anUnreadableEntryIsTamperAndNoPendingClear() {
+        val state = resolveStoredAuditAnchorState(PrefRead.Unreadable, ::legacyMustNotBeRead)
+
+        assertTrue(state.tamperDetected)
+        assertFalse(state.clearPending)
+        assertNull(state.anchor)
+    }
+
+    @Test
+    fun anEntryNothingHereWroteIsTamper() {
+        for (stored in listOf(
+            "",
+            "garbage",
+            "2|2|0|0|hashB",
+            "1|2|0|0",
+            "1|x|0|0|hashB",
+            "1|2|yes|0|hashB",
+            "1|2|0|2|hashB",
+            "1||1|0|hashB",
+            "1|-1|0|0|hashB",
+            "1|0|0|0|hashB",
+        )) {
+            val state = resolveStoredAuditAnchorState(PrefRead.Found(stored), ::legacyMustNotBeRead)
+            assertTrue("\"$stored\" must read as tamper", state.unreadable)
+            assertFalse("\"$stored\" must not act as a pending clear", state.clearPending)
+        }
+    }
+
+    @Test
+    fun anAbsentEntryReadsTheEarlierFourEntries() {
+        val legacy = AuditAnchorState(AuditAnchor("hashB", 2L), flagged = true, clearPending = false, unreadable = false)
+
+        assertEquals(legacy, resolveStoredAuditAnchorState(PrefRead.Absent) { legacy })
+    }
+
+    @Test
+    fun theMintIsRefusedOverAnEntryThatChainsRows() {
+        val chained = encodeAuditAnchorState(AuditAnchor("hashB", 2L), flagged = false, clearPending = false)
+
+        assertTrue(auditChainExists(PrefRead.Found(chained), PrefRead.Absent, PrefRead.Absent))
+        assertTrue(auditChainExists(PrefRead.Unreadable, PrefRead.Absent, PrefRead.Absent))
+        assertTrue(auditChainExists(PrefRead.Found("garbage"), PrefRead.Absent, PrefRead.Absent))
+        assertTrue(auditChainExists(PrefRead.Found(encodeAuditAnchorState(null, flagged = true, clearPending = false)), PrefRead.Absent, PrefRead.Absent))
+    }
+
+    @Test
+    fun theMintGoesAheadOverAnEntryWithNoRows() {
+        val reset = encodeAuditAnchorState(AuditAnchor("", 0L), flagged = false, clearPending = false)
+
+        assertFalse(auditChainExists(PrefRead.Found(reset), PrefRead.Absent, PrefRead.Absent))
+        assertFalse(auditChainExists(PrefRead.Found(encodeAuditAnchorState(null, flagged = false, clearPending = true)), PrefRead.Absent, PrefRead.Absent))
+    }
+
+    @Test
+    fun theMintFallsBackToTheEarlierAnchorHalvesWhenTheEntryIsAbsent() {
+        assertTrue(auditChainExists(PrefRead.Absent, PrefRead.Found(2L), PrefRead.Found("hashB")))
+        assertFalse(auditChainExists(PrefRead.Absent, PrefRead.Absent, PrefRead.Absent))
+    }
+
+    private fun legacyMustNotBeRead(): AuditAnchorState = throw AssertionError("the earlier entries must not be read while the one entry exists")
+
     private fun pinned(anchor: AuditAnchor?) =
         AuditAnchorState(anchor, flagged = false, clearPending = false, unreadable = false)
 }
