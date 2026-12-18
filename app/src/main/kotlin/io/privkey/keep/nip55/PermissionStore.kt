@@ -456,13 +456,7 @@ class PermissionStore(private val database: Nip55Database) {
         val latestHash = scan.latestHash
         val latestId = scan.latestId
         if (anchor == null) {
-            if (tamperDetected) return ChainVerificationResult.Tampered(latestId)
-            // First verify on an upgraded/fresh install: trust-on-first-use seed the
-            // anchor from the current intact tail rather than flagging it.
-            if (shouldSeed(anchor, rustResult)) {
-                auditWriter.reconcileAnchor(count, latestHash)
-            }
-            return rustResult
+            return resolveChainVerification(tamperDetected, null, count, latestHash, latestId, rustResult)
         }
         val rustIntact = rustResult is ChainVerificationResult.Valid ||
             rustResult is ChainVerificationResult.PartiallyVerified
@@ -797,7 +791,7 @@ class PermissionStore(private val database: Nip55Database) {
         val rustIntact = rustResult is ChainVerificationResult.Valid ||
             rustResult is ChainVerificationResult.PartiallyVerified
         if (tamperDetected) return false
-        if (anchor == null) return rustIntact
+        if (anchor == null) return rustIntact && scan.count == 0L
         val count = scan.count
         val latestHash = scan.latestHash
         if (isResumableAppend(anchor, count, scan.latestPreviousHash, latestHash, rustIntact) ||

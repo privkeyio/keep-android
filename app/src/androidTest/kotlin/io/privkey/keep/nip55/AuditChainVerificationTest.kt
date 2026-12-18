@@ -202,9 +202,8 @@ class AuditChainVerificationTest {
 
         corruptAnchorEntry()
 
-        // Read as an absence this is an install with no anchor yet, which is seeded from
-        // whatever the table holds. An attacker who truncates the table and corrupts this
-        // one entry would have the remains anchored as the whole history.
+        // Read as an absence this would be rows with no anchor, which is tamper too, but
+        // the fault itself has to be what flags it.
         val result = store.verifyAuditChain()
         assertTrue("expected Tampered but was $result", result is ChainVerificationResult.Tampered)
     }
@@ -313,19 +312,101 @@ class AuditChainVerificationTest {
     }
 
     @Test
-    fun anInstallWithNoAnchorAtAllStillSeedsRatherThanFlagging() = runBlocking {
-        // The benign direction, and the regression this change could most plausibly
-        // cause in the field: an install that predates the anchor has a populated table
-        // and no anchor entry, and has to be seeded rather than flagged.
+    fun deletingTheAnchorEntryAfterATruncationIsTamperNotAFreshStart() = runBlocking {
+        // Every sanctioned write leaves an anchor beside its rows, so rows with none mean
+        // the entry was deleted. Trusting the table then would pin a truncated tail as the
+        // whole history.
+        repeat(3) { store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false) }
+        val newest = store.getAuditLog(10).maxBy { it.id }
+        database.openHelper.writableDatabase.execSQL("DELETE FROM nip55_audit_log WHERE id = ?", arrayOf<Any?>(newest.id))
+        removeStored(KEY_STATE, KEY_ANCHOR_COUNT, KEY_ANCHOR_HASH, KEY_TAMPER, KEY_CLEAR_PENDING)
+
+        val result = store.verifyAuditChain()
+        assertTrue("expected Tampered but was $result", result is ChainVerificationResult.Tampered)
         store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
+        assertTrue("the next write must record it", Nip55Database.readAuditAnchorState().flagged)
+    }
+
+    @Test
+    fun theLaunchPruneFlagsRowsWithNoAnchor() = runBlocking {
+        // An install upgraded straight from before the anchor looks the same as one whose
+        // anchor was deleted, so it is flagged too, and clearing the log is the way out.
         store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
         removeStored(KEY_STATE, KEY_ANCHOR_COUNT, KEY_ANCHOR_HASH, KEY_TAMPER, KEY_CLEAR_PENDING)
 
+        store.cleanupExpired()
+
+        assertTrue(Nip55Database.readAuditAnchorState().flagged)
+        store.clearAuditLog()
+        assertEquals(ChainVerificationResult.Valid, store.verifyAuditChain())
+    }
+
+    @Test
+    fun anAnchoredLogCountsAKindAsSignedBefore() = runBlocking {
+        store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
+        assertTrue(store.hasSignedKindBefore("com.test.app", 1))
+    }
+
+    @Test
+    fun rowsWithNoAnchorDoNotCountAKindAsSignedBefore() = runBlocking {
+        // Otherwise deleting the anchor entry beside forged rows would lift the first-kind
+        // risk factor for the forging app.
+        store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
+        removeStored(KEY_STATE, KEY_ANCHOR_COUNT, KEY_ANCHOR_HASH, KEY_TAMPER, KEY_CLEAR_PENDING)
+        assertFalse(store.hasSignedKindBefore("com.test.app", 1))
+    }
+
+    @Test
+    fun aCrashAfterTheFirstInsertIsHealedNotFlagged() = runBlocking {
+        // Rolls the anchor back to the empty pin the first append writes before its row,
+        // which is what a crash between the insert and the advance leaves. The pin itself
+        // is covered by theFirstAppendPinsAnEmptyAnchorBeforeItsRow.
+        removeStored(KEY_STATE, KEY_ANCHOR_COUNT, KEY_ANCHOR_HASH, KEY_TAMPER, KEY_CLEAR_PENDING)
+        store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
+        Nip55Database.setAuditAnchor(AuditAnchor("", 0L))
+
+        assertEquals(ChainVerificationResult.Valid, store.verifyAuditChain())
+        assertFalse(Nip55Database.readAuditAnchorState().flagged)
+    }
+
+    @Test
+    fun anAppendOverAnEmptiedTableDoesNotRepinItsAnchor() = runBlocking {
+        // The pin is written again over an empty anchor, never over one that counts rows,
+        // or wiping the table would erase the evidence the anchor holds.
+        repeat(2) { store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false) }
+        database.openHelper.writableDatabase.execSQL("DELETE FROM nip55_audit_log")
+
+        store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
+
+        assertTrue(Nip55Database.readAuditAnchorState().flagged)
+    }
+
+    @Test
+    fun theFirstAppendPinsAnEmptyAnchorBeforeItsRow() = runBlocking {
+        // An append that fails inside its transaction leaves whatever was pinned before
+        // it, which has to be an anchor, or a crash after a first insert reads as tamper.
+        removeStored(KEY_STATE, KEY_ANCHOR_COUNT, KEY_ANCHOR_HASH, KEY_TAMPER, KEY_CLEAR_PENDING)
+        val failed = runCatching {
+            AuditLogWriter(database).append(
+                buildLog = { error("the transaction fails before a row is built") },
+                extraInTransaction = { error("interrupted") },
+            )
+        }
+        assertTrue(failed.isFailure)
+
+        assertEquals(0, store.getAuditLogCount())
+        assertEquals(AuditAnchor("", 0L), Nip55Database.readAuditAnchorState().anchor)
+    }
+
+    @Test
+    fun anEmptyLogWithNoAnchorIsValidAndItsFirstAppendIsAnchored() = runBlocking {
+        removeStored(KEY_STATE, KEY_ANCHOR_COUNT, KEY_ANCHOR_HASH, KEY_TAMPER, KEY_CLEAR_PENDING)
         assertEquals(ChainVerificationResult.Valid, store.verifyAuditChain())
 
-        val seeded = Nip55Database.readAuditAnchorState()
-        assertEquals(2L, seeded.anchor?.entryCount)
-        assertEquals(store.getAuditLog(10).sortedBy { it.id }.last().entryHash, seeded.anchor?.latestEntryHash)
+        store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
+
+        assertEquals(ChainVerificationResult.Valid, store.verifyAuditChain())
+        assertEquals(1L, Nip55Database.readAuditAnchorState().anchor?.entryCount)
     }
 
     @Test

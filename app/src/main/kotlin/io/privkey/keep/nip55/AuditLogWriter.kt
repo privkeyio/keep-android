@@ -1,6 +1,7 @@
 package io.privkey.keep.nip55
 
 import androidx.room.withTransaction
+import io.privkey.keep.uniffi.KeepMobileException
 import io.privkey.keep.uniffi.Nip55AuditChainVerifier
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
@@ -28,7 +29,21 @@ internal class AuditLogWriter(private val database: Nip55Database) {
         familiar: Boolean = true
     ): Boolean = mutex.withLock {
         if (!claim()) return@withLock false
-        val state = reconcile()
+        var state = reconcile()
+        // Pinned before the first row, so a crash between its insert and the anchor
+        // advance leaves the one-row-ahead append the next write heals, never rows with
+        // no anchor, which are tamper. Pinned again over an empty anchor, since a failed
+        // commit leaves the value in memory without it reaching disk, but never over a
+        // non-empty one, which an emptied table has to mismatch.
+        if (!state.tamperDetected && (state.anchor?.entryCount ?: 0L) == 0L && auditDao.getCount() == 0) {
+            // Its advance would fail the same way, leaving the row with no anchor. Thrown
+            // rather than returned, so a caller's change made with the row is not taken
+            // for done.
+            if (!Nip55Database.setAuditAnchor(AuditAnchor("", 0L))) {
+                throw KeepMobileException.StorageException("Audit anchor not saved")
+            }
+            state = Nip55Database.readAuditAnchorState()
+        }
         var tamper = false
         lateinit var row: Nip55AuditLog
         database.withTransaction {
