@@ -573,11 +573,16 @@ class PermissionStore(private val database: Nip55Database) {
         if (permission.requestType != requestType.name) {
             throw IllegalArgumentException("RequestType mismatch for permission $id: expected ${permission.requestType}, got ${requestType.name}")
         }
+        if (permission.eventKind != (eventKind ?: EVENT_KIND_GENERIC)) {
+            throw IllegalArgumentException("EventKind mismatch for permission $id")
+        }
         val storedRequestType = findRequestType(permission.requestType)
             ?: throw IllegalArgumentException("Unknown requestType in permission $id: ${permission.requestType}")
         val clamped = if (decision == PermissionDecision.ALLOW) clampOnAllow(permission) else null
         logOperation(permission.callerPackage, storedRequestType, permission.eventKind, decision.toString(), wasAutomatic = false) {
-            if (decision != PermissionDecision.ALLOW) {
+            // Ids are never reused, so a row replaced since the read above matches nothing.
+            // Thrown inside the transaction, so no audit row claims a change that did not land.
+            val updated = if (decision != PermissionDecision.ALLOW) {
                 dao.updateDecisionClearingLifetime(id, decision.toString())
             } else if (clamped == null) {
                 dao.updateDecision(id, decision.toString())
@@ -592,6 +597,7 @@ class PermissionStore(private val database: Nip55Database) {
                     durationMs = clamped.millis
                 )
             }
+            if (updated != 1) throw IllegalStateException("Permission $id changed before its decision was saved")
         }
     }
 

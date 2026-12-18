@@ -452,6 +452,39 @@ class PermissionStoreIntegrationTest {
     }
 
     @Test
+    fun aDecisionUpdateThatChangesNoRowIsRefusedAndNotAudited() = runBlocking {
+        // Stands in for the row being replaced between the read and the update: the
+        // update then matches nothing, and no audit row may claim it landed.
+        store.grantPermission("com.test.app", Nip55RequestType.SIGN_EVENT, 1, PermissionDuration.FOREVER)
+        val id = store.getPermissionsForCaller("com.test.app").single().id
+        val audited = store.getAuditLogCount()
+        database.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER skip_update BEFORE UPDATE ON nip55_permissions BEGIN SELECT RAISE(IGNORE); END"
+        )
+
+        val result = runCatching {
+            store.updatePermissionDecision(id, PermissionDecision.DENY, "com.test.app", Nip55RequestType.SIGN_EVENT, 1)
+        }
+
+        assertTrue(result.exceptionOrNull() is IllegalStateException)
+        assertEquals(audited, store.getAuditLogCount())
+        assertEquals(PermissionDecision.ALLOW, store.getPermissionDecision("com.test.app", Nip55RequestType.SIGN_EVENT, 1))
+    }
+
+    @Test
+    fun aDecisionUpdateForAnotherKindIsRefused() = runBlocking {
+        store.grantPermission("com.test.app", Nip55RequestType.SIGN_EVENT, 1, PermissionDuration.FOREVER)
+        val id = store.getPermissionsForCaller("com.test.app").single().id
+
+        val result = runCatching {
+            store.updatePermissionDecision(id, PermissionDecision.DENY, "com.test.app", Nip55RequestType.SIGN_EVENT, 2)
+        }
+
+        assertTrue(result.exceptionOrNull() is IllegalArgumentException)
+        assertEquals(PermissionDecision.ALLOW, store.getPermissionDecision("com.test.app", Nip55RequestType.SIGN_EVENT, 1))
+    }
+
+    @Test
     fun appSignPolicyOverride() = runBlocking {
         assertNull(store.getAppSignPolicyOverride("com.test.app"))
 
