@@ -35,7 +35,5 @@ class AutoSigningSafeguards(context: Context) {
     fun clearOptIn(packageName: String): Boolean =
         prefs.edit().remove(KEY_PREFIX_OPTED_IN + packageName).commit()
 
-    fun clearAll() {
-        prefs.edit().clear().commit()
-    }
+    fun clearAll(): Boolean = prefs.edit().clear().commit()
 }
