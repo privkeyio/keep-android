@@ -305,6 +305,14 @@ object KeystoreEncryptedPrefs {
         /// truncation this exists to prevent.
         private var registrySeeded = false
 
+        /**
+         * The current registry copy as this instance last folded or wrote it. Another
+         * instance over the same file rewrites that copy with keys this cache lacks, so
+         * a different one on disk means the fold is stale and must run again before a
+         * rewrite from this cache would drop them.
+         */
+        private var foldedRegistry: String? = null
+
         /** Failed folds so far; bounds the retry so an unreadable copy cannot cost a decrypt per commit forever. */
         private var foldAttempts = 0
 
@@ -759,7 +767,14 @@ object KeystoreEncryptedPrefs {
          *   spend the budget and change what a later write is allowed to do.
          */
         private fun ensureRegistrySeeded(countAttempt: Boolean = false) {
-            if (registrySeeded) return
+            // Named before the flag is read: resolving the key can find it replaced and
+            // unseed this instance, and the move copies the registry blob unchanged.
+            val current = basePrefs.getString(calculateKeyHash(KEY_REGISTRY), null)
+            if (registrySeeded) {
+                if (current == foldedRegistry) return
+                registrySeeded = false
+                foldAttempts = 0
+            }
             rebuildKeyCacheFromRegistry()
             if (currentRegistryReadable) {
                 registrySeeded = true
@@ -917,6 +932,7 @@ object KeystoreEncryptedPrefs {
          */
         private fun rebuildKeyCacheFromRegistry() {
             val currentHash = calculateKeyHash(KEY_REGISTRY)
+            foldedRegistry = basePrefs.getString(currentHash, null)
             val fallbackHash = fallbackHashOf(KEY_REGISTRY)
             val names = if (fallbackHash == currentHash) listOf(currentHash) else listOf(currentHash, fallbackHash)
 
@@ -1483,6 +1499,7 @@ object KeystoreEncryptedPrefs {
                 val encKey = getEncryptedKeyName(KEY_REGISTRY)
                 val encValue = encryptValue(registryContent, KEY_REGISTRY)
                 baseEditor.putString(encKey, encValue)
+                foldedRegistry = encValue
                 // The current name now carries the full list, so drop a registry
                 // stranded under the previous epoch. The read path falls back to
                 // that name, and leaving it would let a stale key list resurface

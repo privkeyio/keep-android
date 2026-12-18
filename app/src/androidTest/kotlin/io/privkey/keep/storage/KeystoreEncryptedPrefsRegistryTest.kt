@@ -162,6 +162,22 @@ class KeystoreEncryptedPrefsRegistryTest {
         assertTrue(visible.contains("fromB"))
     }
 
+    @Test
+    fun aLongLivedInstanceKeepsKeysAnotherRegisteredAfterIt() {
+        val a = reopen()
+        a.edit().putString("fromA", "1").commit()
+
+        // Registered after a folded the registry, so only the file knows it.
+        reopen().edit().putString("fromB", "2").commit()
+
+        a.edit().putString("laterFromA", "3").commit()
+
+        val visible = reopen().all.keys
+        assertTrue("a key written through another instance must survive", visible.contains("fromB"))
+        assertTrue(visible.contains("fromA"))
+        assertTrue(visible.contains("laterFromA"))
+    }
+
     companion object {
         private const val PREFS_NAME = "keystore_prefs_registry_test"
     }

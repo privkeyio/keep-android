@@ -231,6 +231,20 @@ class KeystoreEncryptedPrefsRotationTest {
         )
     }
 
+    // The move copies the index to its new name unchanged, so an instance that
+    // folded it before must not take the copy for one it already holds.
+    @Test
+    fun anInstanceStillListsItsKeysAfterAnotherMovedTheFile() {
+        carryThePublishedKey()
+        val early = reopen()
+        assertTrue(early.edit().putBoolean(VICTIM, true).commit())
+
+        assertTrue(reopen().getBoolean(VICTIM, false))
+        assertFalse("the move must have happened", raw().contains(globalEpochNameOf(VICTIM)))
+
+        assertEquals(mapOf(VICTIM to true), early.all)
+    }
+
     // The same after a clear through another instance, which empties the file
     // and its key from under every other one.
     @Test
