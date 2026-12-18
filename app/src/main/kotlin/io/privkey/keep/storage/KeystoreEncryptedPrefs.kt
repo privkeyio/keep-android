@@ -53,6 +53,14 @@ object KeystoreEncryptedPrefs {
      */
     internal fun canHoldSetMember(member: String): Boolean =
         member.isNotEmpty() && STRING_SET_DELIMITER !in member
+
+    /**
+     * Whether a key survives a round trip through the registry, which joins names on NUL
+     * and drops on read any it could not have written. One that fails would be stored but
+     * left out of the list, so getAll and the re-hash after a key change would never see it.
+     */
+    internal fun canRegisterKey(key: String): Boolean =
+        key.isNotEmpty() && key.length <= MAX_KEY_NAME_LENGTH && key.none(Char::isISOControl) && key != KEY_REGISTRY
     private const val KEY_REGISTRY = "__keys__"
     private const val KEY_REGISTRY_DELIMITER = "\u0000"
     private const val HMAC_KEY_PREF = "__hmac_key__"
@@ -1230,8 +1238,7 @@ object KeystoreEncryptedPrefs {
 
             override fun putString(key: String, value: String?): SharedPreferences.Editor {
                 if (value == null) return remove(key)
-                pendingPuts[key] = value
-                return this
+                return stage(key, value)
             }
 
             override fun putStringSet(key: String, values: MutableSet<String>?): SharedPreferences.Editor {
@@ -1239,29 +1246,22 @@ object KeystoreEncryptedPrefs {
                 require(values.all(::canHoldSetMember)) {
                     "string set members must be non-empty and free of NUL"
                 }
-                pendingPuts[key] = values
-                return this
+                return stage(key, values)
             }
 
-            override fun putInt(key: String, value: Int): SharedPreferences.Editor {
+            private fun stage(key: String, value: Any): SharedPreferences.Editor {
+                require(canRegisterKey(key)) { "key cannot be listed in the registry" }
                 pendingPuts[key] = value
                 return this
             }
 
-            override fun putLong(key: String, value: Long): SharedPreferences.Editor {
-                pendingPuts[key] = value
-                return this
-            }
+            override fun putInt(key: String, value: Int): SharedPreferences.Editor = stage(key, value)
 
-            override fun putFloat(key: String, value: Float): SharedPreferences.Editor {
-                pendingPuts[key] = value
-                return this
-            }
+            override fun putLong(key: String, value: Long): SharedPreferences.Editor = stage(key, value)
 
-            override fun putBoolean(key: String, value: Boolean): SharedPreferences.Editor {
-                pendingPuts[key] = value
-                return this
-            }
+            override fun putFloat(key: String, value: Float): SharedPreferences.Editor = stage(key, value)
+
+            override fun putBoolean(key: String, value: Boolean): SharedPreferences.Editor = stage(key, value)
 
             override fun remove(key: String): SharedPreferences.Editor {
                 pendingRemoves.add(key)

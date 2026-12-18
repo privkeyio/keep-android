@@ -178,6 +178,32 @@ class KeystoreEncryptedPrefsRegistryTest {
         assertTrue(visible.contains("laterFromA"))
     }
 
+    // The registry joins names on NUL and drops on read any it could not have written,
+    // so a key that fails that would be stored yet missing from every listing.
+    @Test
+    fun aKeyTheRegistryCannotListIsRefusedOnPut() {
+        val prefs = reopen()
+        val refused = listOf("a\u0000b", "tab\there", "x".repeat(513), "", "__keys__")
+        for (key in refused) {
+            val editor = prefs.edit()
+            val puts = listOf<() -> Unit>(
+                { editor.putString(key, "v") },
+                { editor.putInt(key, 1) },
+                { editor.putLong(key, 1L) },
+                { editor.putFloat(key, 1f) },
+                { editor.putBoolean(key, true) },
+                { editor.putStringSet(key, mutableSetOf("v")) },
+            )
+            for (put in puts) {
+                assertTrue("put of ${key.take(8)} must be refused", runCatching(put).exceptionOrNull() is IllegalArgumentException)
+            }
+        }
+
+        val longest = "x".repeat(512)
+        assertTrue(prefs.edit().putString(longest, "v").commit())
+        assertTrue(reopen().all.keys.contains(longest))
+    }
+
     companion object {
         private const val PREFS_NAME = "keystore_prefs_registry_test"
     }

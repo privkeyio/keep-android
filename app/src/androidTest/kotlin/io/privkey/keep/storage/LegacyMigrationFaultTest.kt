@@ -123,6 +123,21 @@ class LegacyMigrationFaultTest {
         assertTrue(markers().getBoolean(FILE_MARKER, false))
     }
 
+    @Test
+    fun aLegacyKeyTheNewStoreCannotListIsDroppedWithoutLosingTheRest() {
+        assertTrue(
+            legacyStore().edit()
+                .putString("tab\there", "unlistable")
+                .putString(KEY, "legacy-secret")
+                .commit()
+        )
+
+        val migrated = LegacyPrefsMigration.migrateIfNeeded(context, TEST_PREFS, newStore())
+
+        assertEquals("legacy-secret", migrated.getString(KEY, null))
+        assertTrue(markers().getBoolean(FILE_MARKER, false))
+    }
+
     private companion object {
         const val TEST_PREFS = "test_legacy_migration_fault"
         const val FILE_MARKER = "${TEST_PREFS}_migrated_v1"
