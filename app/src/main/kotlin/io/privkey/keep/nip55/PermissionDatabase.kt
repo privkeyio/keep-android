@@ -375,9 +375,9 @@ abstract class Nip55Database : RoomDatabase() {
         // deleted apart from the rest, and an unreadable read is written back as the
         // tamper it is. The first write after an upgrade drops the four entries an earlier
         // version kept, in the same commit.
-        private fun updateAuditAnchorState(change: (AuditAnchorState) -> AuditAnchorState) {
-            val ctx = appContext ?: return
-            synchronized(anchorLock) {
+        private fun updateAuditAnchorState(change: (AuditAnchorState) -> AuditAnchorState): Boolean {
+            val ctx = appContext ?: return false
+            return synchronized(anchorLock) {
                 val prefs = getEncryptedPrefs(ctx)
                 val next = change(readAuditAnchorState(prefs))
                 prefs.edit()

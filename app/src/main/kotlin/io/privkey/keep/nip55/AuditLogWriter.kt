@@ -33,7 +33,8 @@ internal class AuditLogWriter(private val database: Nip55Database) {
         // advance leaves the one-row-ahead append the next write heals, never rows with
         // no anchor, which are tamper.
         if (state.anchor == null && !state.tamperDetected && auditDao.getCount() == 0) {
-            Nip55Database.setAuditAnchor(AuditAnchor("", 0L))
+            // Its advance would fail the same way, leaving the row with no anchor.
+            if (!Nip55Database.setAuditAnchor(AuditAnchor("", 0L))) return@withLock false
             state = Nip55Database.readAuditAnchorState()
         }
         var tamper = false

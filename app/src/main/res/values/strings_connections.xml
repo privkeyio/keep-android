@@ -272,7 +272,7 @@
     <string name="connections_history_chain_partial">Verified (<xliff:g id="legacy" example="3">%1$d</xliff:g> legacy entries)</string>
     <string name="connections_history_chain_truncated">Verified (older entries pruned)</string>
     <string name="connections_history_chain_broken">Chain integrity issue detected</string>
-    <string name="connections_history_chain_tampered">Tampering detected in audit log</string>
+    <string name="connections_history_chain_tampered">Audit log could not be verified</string>
     <string name="connections_history_chain_verifying">Verifying...</string>
     <string name="connections_history_type_connect">Connect</string>
     <string name="connections_history_type_get_public_key">Get public key</string>

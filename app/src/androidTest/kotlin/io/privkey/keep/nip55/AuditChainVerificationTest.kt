@@ -202,9 +202,8 @@ class AuditChainVerificationTest {
 
         corruptAnchorEntry()
 
-        // Read as an absence this is an install with no anchor yet, which is seeded from
-        // whatever the table holds. An attacker who truncates the table and corrupts this
-        // one entry would have the remains anchored as the whole history.
+        // Read as an absence this would be rows with no anchor, which is tamper too, but
+        // the fault itself has to be what flags it.
         val result = store.verifyAuditChain()
         assertTrue("expected Tampered but was $result", result is ChainVerificationResult.Tampered)
     }
@@ -329,6 +328,20 @@ class AuditChainVerificationTest {
     }
 
     @Test
+    fun theLaunchPruneFlagsRowsWithNoAnchor() = runBlocking {
+        // An install upgraded straight from before the anchor looks the same as one whose
+        // anchor was deleted, so it is flagged too, and clearing the log is the way out.
+        store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
+        removeStored(KEY_STATE, KEY_ANCHOR_COUNT, KEY_ANCHOR_HASH, KEY_TAMPER, KEY_CLEAR_PENDING)
+
+        store.cleanupExpired()
+
+        assertTrue(Nip55Database.readAuditAnchorState().flagged)
+        store.clearAuditLog()
+        assertEquals(ChainVerificationResult.Valid, store.verifyAuditChain())
+    }
+
+    @Test
     fun anAnchoredLogCountsAKindAsSignedBefore() = runBlocking {
         store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
         assertTrue(store.hasSignedKindBefore("com.test.app", 1))
@@ -345,8 +358,9 @@ class AuditChainVerificationTest {
 
     @Test
     fun aCrashAfterTheFirstInsertIsHealedNotFlagged() = runBlocking {
-        // The first append pins an empty anchor before its row, so losing the advance
-        // after the insert leaves the one-row-ahead state an append heals.
+        // Rolls the anchor back to the empty pin the first append writes before its row,
+        // which is what a crash between the insert and the advance leaves. The pin itself
+        // is covered by theFirstAppendPinsAnEmptyAnchorBeforeItsRow.
         removeStored(KEY_STATE, KEY_ANCHOR_COUNT, KEY_ANCHOR_HASH, KEY_TAMPER, KEY_CLEAR_PENDING)
         store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
         Nip55Database.setAuditAnchor(AuditAnchor("", 0L))
