@@ -472,6 +472,35 @@ class PermissionStoreIntegrationTest {
     }
 
     @Test
+    fun anAllowThatChangesNoRowIsRefusedAndNotAudited() = runBlocking {
+        store.grantPermission("com.test.app", Nip55RequestType.SIGN_EVENT, 1, PermissionDuration.FOREVER)
+        val id = store.getPermissionsForCaller("com.test.app").single().id
+        store.updatePermissionDecision(id, PermissionDecision.DENY, "com.test.app", Nip55RequestType.SIGN_EVENT, 1)
+        val audited = store.getAuditLogCount()
+        database.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER skip_update BEFORE UPDATE ON nip55_permissions BEGIN SELECT RAISE(IGNORE); END"
+        )
+
+        val result = runCatching {
+            store.updatePermissionDecision(id, PermissionDecision.ALLOW, "com.test.app", Nip55RequestType.SIGN_EVENT, 1)
+        }
+
+        assertTrue(result.exceptionOrNull() is IllegalStateException)
+        assertEquals(audited, store.getAuditLogCount())
+        assertEquals(PermissionDecision.DENY, store.getPermissionDecision("com.test.app", Nip55RequestType.SIGN_EVENT, 1))
+    }
+
+    @Test
+    fun aNullKindUpdatesAGenericRow() = runBlocking {
+        store.grantPermission("com.test.app", Nip55RequestType.GET_PUBLIC_KEY, null, PermissionDuration.FOREVER)
+        val id = store.getPermissionsForCaller("com.test.app").single().id
+
+        store.updatePermissionDecision(id, PermissionDecision.DENY, "com.test.app", Nip55RequestType.GET_PUBLIC_KEY, null)
+
+        assertEquals(PermissionDecision.DENY, store.getPermissionDecision("com.test.app", Nip55RequestType.GET_PUBLIC_KEY, null))
+    }
+
+    @Test
     fun aDecisionUpdateForAnotherKindIsRefused() = runBlocking {
         store.grantPermission("com.test.app", Nip55RequestType.SIGN_EVENT, 1, PermissionDuration.FOREVER)
         val id = store.getPermissionsForCaller("com.test.app").single().id

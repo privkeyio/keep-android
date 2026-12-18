@@ -566,22 +566,23 @@ class PermissionStore(private val database: Nip55Database) {
         requestType: Nip55RequestType,
         eventKind: Int?
     ) {
-        val permission = dao.getById(id) ?: throw IllegalArgumentException("Permission not found: $id")
-        if (permission.callerPackage != callerPackage) {
-            throw IllegalArgumentException("CallerPackage mismatch for permission $id")
-        }
-        if (permission.requestType != requestType.name) {
-            throw IllegalArgumentException("RequestType mismatch for permission $id: expected ${permission.requestType}, got ${requestType.name}")
-        }
-        if (permission.eventKind != (eventKind ?: EVENT_KIND_GENERIC)) {
-            throw IllegalArgumentException("EventKind mismatch for permission $id")
-        }
-        val storedRequestType = findRequestType(permission.requestType)
-            ?: throw IllegalArgumentException("Unknown requestType in permission $id: ${permission.requestType}")
-        val clamped = if (decision == PermissionDecision.ALLOW) clampOnAllow(permission) else null
-        logOperation(permission.callerPackage, storedRequestType, permission.eventKind, decision.toString(), wasAutomatic = false) {
-            // Ids are never reused, so a row replaced since the read above matches nothing.
-            // Thrown inside the transaction, so no audit row claims a change that did not land.
+        val kind = eventKind ?: EVENT_KIND_GENERIC
+        // The row is read, checked and clamped inside the audit transaction, under the
+        // writer's lock, so a change landing between the read and the update cannot leave
+        // an allow on a lifetime the clamp never saw. Anything thrown here rolls back the
+        // audit row with the update.
+        logOperation(callerPackage, requestType, kind, decision.toString(), wasAutomatic = false) {
+            val permission = dao.getById(id) ?: throw IllegalArgumentException("Permission not found: $id")
+            if (permission.callerPackage != callerPackage) {
+                throw IllegalArgumentException("CallerPackage mismatch for permission $id")
+            }
+            if (permission.requestType != requestType.name) {
+                throw IllegalArgumentException("RequestType mismatch for permission $id: expected ${permission.requestType}, got ${requestType.name}")
+            }
+            if (permission.eventKind != kind) {
+                throw IllegalArgumentException("EventKind mismatch for permission $id")
+            }
+            val clamped = if (decision == PermissionDecision.ALLOW) clampOnAllow(permission) else null
             val updated = if (decision != PermissionDecision.ALLOW) {
                 dao.updateDecisionClearingLifetime(id, decision.toString())
             } else if (clamped == null) {
