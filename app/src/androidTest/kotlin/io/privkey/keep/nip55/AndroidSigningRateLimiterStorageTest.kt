@@ -233,6 +233,36 @@ class AndroidSigningRateLimiterStorageTest {
         }
     }
 
+    // The account-switch wipe fails its step on a false here, so a true must mean
+    // the previous account's usage is gone.
+    @Test
+    fun clearAllReportsTheWipeAndDropsTheUsage() {
+        val limiter = SigningRateLimiter(storage)
+        val pkg = "com.example.app"
+        limiter.checkAndRecord(pkg, SystemClock.elapsedRealtime().toULong(), System.currentTimeMillis().toULong())
+        assertEquals(1u, limiter.getUsageStats(pkg, SystemClock.elapsedRealtime().toULong(), System.currentTimeMillis().toULong()).hourlyCount)
+
+        assertTrue(limiter.clearAll())
+
+        val after = SigningRateLimiter(AndroidSigningRateLimiterStorage(context))
+        assertEquals(0u, after.getUsageStats(pkg, SystemClock.elapsedRealtime().toULong(), System.currentTimeMillis().toULong()).hourlyCount)
+    }
+
+    @Test
+    fun safeguardsClearAllReportsTheWipeAndDropsTheOptIn() {
+        try {
+            val safeguards = AutoSigningSafeguards(context)
+            safeguards.setOptedIn("com.example.app", true)
+            assertTrue(safeguards.isOptedIn("com.example.app"))
+
+            assertTrue(safeguards.clearAll())
+
+            assertFalse(AutoSigningSafeguards(context).isOptedIn("com.example.app"))
+        } finally {
+            context.deleteSharedPreferences("nip55_auto_signing")
+        }
+    }
+
     @Test
     fun aNeverWrittenKeyReadsAbsentSoTheWindowCanStartFresh() {
         assertEquals(StorageRead.Absent, storage.load("com.example.never.written"))

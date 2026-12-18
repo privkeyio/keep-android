@@ -622,9 +622,15 @@ class KeepMobileApp : Application() {
             runAccountSwitchCleanup("clear app settings") { permissionStore?.clearAllAppSettings() }
             runAccountSwitchCleanup("revoke permissions") { permissionStore?.revokeAllPermissions() }
             runAccountSwitchCleanup("clear velocity") { permissionStore?.clearAllVelocity() }
-            runAccountSwitchCleanup("clear caller trust") { callerVerificationStore?.clearAllTrust() }
-            runAccountSwitchCleanup("clear auto-signing state") { autoSigningSafeguards?.clearAll() }
-            runAccountSwitchCleanup("clear auto-sign rate limits") { signingRateLimiter?.clearAll() }
+            runAccountSwitchCleanup("clear caller trust") {
+                check(callerVerificationStore?.clearAllTrust() != false) { "not saved" }
+            }
+            runAccountSwitchCleanup("clear auto-signing state") {
+                check(autoSigningSafeguards?.clearAll() != false) { "not saved" }
+            }
+            runAccountSwitchCleanup("clear auto-sign rate limits") {
+                check(signingRateLimiter?.clearAll() != false) { "not saved" }
+            }
             runAccountSwitchCleanup("clear signing audit log") { permissionStore?.clearAuditLog() }
             runAccountSwitchCleanup("clear activity log") { eventLogStore?.clear() }
             // Genesis entry for the new account's fresh audit chain: the per-account wipe
