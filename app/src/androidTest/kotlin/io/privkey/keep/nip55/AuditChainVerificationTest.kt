@@ -370,6 +370,18 @@ class AuditChainVerificationTest {
     }
 
     @Test
+    fun anAppendOverAnEmptiedTableDoesNotRepinItsAnchor() = runBlocking {
+        // The pin is written again over an empty anchor, never over one that counts rows,
+        // or wiping the table would erase the evidence the anchor holds.
+        repeat(2) { store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false) }
+        database.openHelper.writableDatabase.execSQL("DELETE FROM nip55_audit_log")
+
+        store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
+
+        assertTrue(Nip55Database.readAuditAnchorState().flagged)
+    }
+
+    @Test
     fun theFirstAppendPinsAnEmptyAnchorBeforeItsRow() = runBlocking {
         // An append that fails inside its transaction leaves whatever was pinned before
         // it, which has to be an anchor, or a crash after a first insert reads as tamper.
