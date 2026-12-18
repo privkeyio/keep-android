@@ -228,11 +228,10 @@ class AuditChainVerificationTest {
     }
 
     @Test
-    fun anUnreadableClearMarkerDoesNotCompleteAClearNobodyRequested() = runBlocking {
-        // The deliberate asymmetry: this one marker keeps its default when it will not
-        // decrypt. Reading it as a pending clear resets the anchor against an empty
-        // table, which is exactly the state a full truncation leaves and the only state
-        // where the anchor still holds the evidence of it.
+    fun anUnreadableEntryCarryingAPendingClearDoesNotCompleteIt() = runBlocking {
+        // A clear marker inside an entry that will not decrypt is not acted on. Acting on
+        // it resets the anchor against an empty table, which is exactly the state a full
+        // truncation leaves and the only state where the anchor still holds the evidence.
         store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
         store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
         database.openHelper.writableDatabase.execSQL("DELETE FROM nip55_audit_log")
@@ -243,6 +242,22 @@ class AuditChainVerificationTest {
 
         val result = store.verifyAuditChain()
         assertTrue("expected Tampered but was $result", result is ChainVerificationResult.Tampered)
+    }
+
+    @Test
+    fun theClearMarkerWritesCarryAnUnreadableEntryAsTheFlag() = runBlocking {
+        // A clear whose transaction fails sets and then drops the marker over whatever it
+        // read. Over an unreadable entry both writes must keep the fault, or the pair
+        // leaves no anchor and no flag, which reads as a chain never pinned.
+        store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
+        corruptAnchorEntry()
+
+        Nip55Database.setAuditClearPending()
+        Nip55Database.clearAuditClearPending()
+
+        val state = Nip55Database.readAuditAnchorState()
+        assertTrue("the fault must be written down as the flag", state.flagged)
+        assertFalse(state.clearPending)
     }
 
     private fun removeStored(vararg keys: String) {

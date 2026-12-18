@@ -701,6 +701,16 @@ class AuditAnchorTest {
         assertFalse(auditChainExists(PrefRead.Absent, PrefRead.Absent, PrefRead.Absent))
     }
 
+    // Parses, but a zero count beside a tail hash is a pair nothing here writes: tamper,
+    // and its clear marker is not acted on.
+    @Test
+    fun anUnusablePairInTheOneEntryDoesNotCarryItsClearMarker() {
+        val state = resolveStoredAuditAnchorState(PrefRead.Found("1|0|0|1|hashA"), ::legacyMustNotBeRead)
+        assertTrue(state.unreadable)
+        assertFalse(state.clearPending)
+        assertTrue(state.tamperDetected)
+    }
+
     private fun legacyMustNotBeRead(): AuditAnchorState = throw AssertionError("the earlier entries must not be read while the one entry exists")
 
     private fun pinned(anchor: AuditAnchor?) =

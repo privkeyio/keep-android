@@ -348,7 +348,7 @@ abstract class Nip55Database : RoomDatabase() {
         // Audit tail anchor lives in the Keystore-backed encrypted prefs (same trust
         // tier as the HMAC key), out of reach of an attacker with Room write access.
         //
-        // Read three-way, and in one call: the decision is over all three values, and
+        // Read three-way, and in one call: the decision is over every value, and
         // reporting a value that will not decrypt as the default it would have had is
         // what lets the anchor be re-pinned to a table that was truncated under it.
         internal fun readAuditAnchorState(): AuditAnchorState {
@@ -403,8 +403,8 @@ abstract class Nip55Database : RoomDatabase() {
         // the anchor reset needs a Keystore-backed (attacker-unforgeable) breadcrumb to
         // prove the empty DB is a sanctioned clear rather than a wipe.
         //
-        // Read with the anchor, in readAuditAnchorState, which is also where the one
-        // asymmetry in these four reads is documented: a marker that will not decrypt is
+        // Read with the anchor, in readAuditAnchorState: a marker that will not decrypt,
+        // alone on the earlier version's entries or inside an unreadable entry, is
         // recorded as a fault but is not acted on as a pending clear.
         fun setAuditClearPending() =
             updateAuditAnchorState { it.copy(flagged = it.tamperDetected, clearPending = true) }

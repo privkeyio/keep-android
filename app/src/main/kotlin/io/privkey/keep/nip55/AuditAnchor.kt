@@ -89,7 +89,8 @@ private fun decodeAuditAnchorState(value: String): AuditAnchorState {
         count = PrefRead.Found(fields[1].toLongOrNull() ?: return UNREADABLE_ANCHOR_STATE)
         hash = PrefRead.Found(fields[4])
     }
-    return resolveAuditAnchorState(count, hash, PrefRead.Found(flagged), PrefRead.Found(clearPending))
+    val state = resolveAuditAnchorState(count, hash, PrefRead.Found(flagged), PrefRead.Found(clearPending))
+    return if (state.unreadable) UNREADABLE_ANCHOR_STATE else state
 }
 
 private fun bit(field: String): Boolean? = when (field) {
