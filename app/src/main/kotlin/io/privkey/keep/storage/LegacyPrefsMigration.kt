@@ -39,6 +39,8 @@ object LegacyPrefsMigration {
 
             val editor = newPrefs.edit()
             for ((key, value) in legacyData) {
+                // Skipped for the same reason: refusing it would fail every other key.
+                if (!KeystoreEncryptedPrefs.canRegisterKey(key)) continue
                 when (value) {
                     is String -> editor.putString(key, value)
                     is Int -> editor.putInt(key, value)
