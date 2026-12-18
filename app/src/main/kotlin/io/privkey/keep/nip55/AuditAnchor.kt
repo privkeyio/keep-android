@@ -138,8 +138,8 @@ private fun anchorPair(count: PrefRead<Long>, hash: PrefRead<String>): AnchorPai
  * Decides the anchor from the four reads, treating one that produced no value as tamper
  * rather than as a fresh install.
  *
- * Only [AnchorPair.Absent] is a genuine absence: the first launch on an install that
- * predates the anchor, which the caller trust-on-first-use seeds.
+ * Only [AnchorPair.Absent] is a genuine absence, and it is valid only beside an empty
+ * table, since the first append pins an anchor before its row.
  *
  * [clearMarker] is the one value whose fault does not change what the caller does with
  * it: only a stored true is a pending clear. Acting on a marker that will not decrypt
@@ -241,7 +241,9 @@ internal fun anchorMismatchVerdict(
     newestPreviousHash: String?
 ): Boolean {
     if (state.unreadable) return true
-    val anchor = state.anchor ?: return false
+    // Rows with no anchor are tamper: the first append writes an empty anchor before its
+    // row, so no sanctioned write leaves rows behind none.
+    val anchor = state.anchor ?: return entryCount > 0L
     if (latestEntryHash == anchor.latestEntryHash && entryCount == anchor.entryCount) return false
     // A legit append whose post-commit anchor advance was lost to a crash leaves the DB
     // one row ahead, chained onto the anchored tail. Re-pin without flagging.
@@ -261,8 +263,8 @@ internal fun anchorMismatchVerdict(
  * would excuse as legacy / [ChainVerificationResult.PartiallyVerified]).
  *
  * A Rust integrity failure ([ChainVerificationResult.Broken]/[ChainVerificationResult.Tampered])
- * is never downgraded. A null anchor (first run on an upgraded install) defers to
- * the Rust result so the caller can trust-on-first-use seed it.
+ * is never downgraded. A null anchor defers to the Rust result only over an empty
+ * table: rows with no anchor mean the anchor was deleted.
  *
  * A set [tamperDetected] sticky flag (out-of-band mutation caught at append/prune
  * time) is authoritative: it overrides any now-consistent chain the walk reports.
@@ -281,7 +283,9 @@ internal fun resolveChainVerification(
     if (rustResult is ChainVerificationResult.Broken || rustResult is ChainVerificationResult.Tampered) {
         return rustResult
     }
-    if (anchor == null) return rustResult
+    if (anchor == null) {
+        return if (entryCount > 0L) ChainVerificationResult.Tampered(latestEntryId) else rustResult
+    }
     if (entryCount > anchor.entryCount) {
         return ChainVerificationResult.Tampered(latestEntryId)
     }
@@ -297,28 +301,6 @@ internal fun resolveChainVerification(
     if (rustResult is ChainVerificationResult.Truncated) return ChainVerificationResult.Valid
     return rustResult
 }
-
-/**
- * Trust-on-first-use seed decision: only seed the anchor when there is none yet
- * (fresh/upgraded install) AND the Rust walk reports an intact chain, so a
- * corrupt chain is never baselined as the source of truth.
- *
- * [ChainVerificationResult.PartiallyVerified] (leading legacy/empty-hash rows) is
- * intentionally seeded, NOT declined. Seeding pins the total count so any LATER
- * prepend or truncation is caught by [resolveChainVerification]; declining would
- * leave the anchor null and forfeit that forward protection. The only residual —
- * legacy rows prepended BEFORE this first seed — is already excused-as-legacy by
- * the Rust walk whether or not we seed, and is bounded to 1024 rows by the Rust
- * leading-legacy cap (keep PR #842). PartiallyVerified is also effectively
- * unreachable in the field: legacy rows are pruned at 30 days on every launch.
- * If a strict chained-count guarantee is ever required, wire the Rust tip MAC
- * (`nip55VerifyAuditChainWithTip`, already chained-count based) rather than
- * reworking this total-count anchor. See keep-android-6mjx.
- */
-internal fun shouldSeed(anchor: AuditAnchor?, rustResult: ChainVerificationResult): Boolean =
-    anchor == null &&
-        (rustResult is ChainVerificationResult.Valid ||
-            rustResult is ChainVerificationResult.PartiallyVerified)
 
 /**
  * True when the DB is exactly one append ahead of the [anchor] and that newest row

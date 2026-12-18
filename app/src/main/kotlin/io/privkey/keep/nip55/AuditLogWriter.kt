@@ -28,7 +28,14 @@ internal class AuditLogWriter(private val database: Nip55Database) {
         familiar: Boolean = true
     ): Boolean = mutex.withLock {
         if (!claim()) return@withLock false
-        val state = reconcile()
+        var state = reconcile()
+        // Pinned before the first row, so a crash between its insert and the anchor
+        // advance leaves the one-row-ahead append the next write heals, never rows with
+        // no anchor, which are tamper.
+        if (state.anchor == null && !state.tamperDetected && auditDao.getCount() == 0) {
+            Nip55Database.setAuditAnchor(AuditAnchor("", 0L))
+            state = Nip55Database.readAuditAnchorState()
+        }
         var tamper = false
         lateinit var row: Nip55AuditLog
         database.withTransaction {

@@ -67,8 +67,20 @@ class AuditAnchorTest {
     }
 
     @Test
-    fun firstRunWithoutAnchorDefersToRust() {
-        assertEquals(valid, resolveChainVerification(false, null, 2L, "hashB", 2L, valid))
+    fun rowsWithoutAnAnchorAreTampered() {
+        assertEquals(ChainVerificationResult.Tampered(2L), resolveChainVerification(false, null, 2L, "hashB", 2L, valid))
+    }
+
+    @Test
+    fun anEmptyLogWithoutAnAnchorDefersToRust() {
+        assertEquals(valid, resolveChainVerification(false, null, 0L, "", 0L, valid))
+    }
+
+    @Test
+    fun anAppendOverRowsWithoutAnAnchorIsAMismatch() {
+        val none = AuditAnchorState(null, flagged = false, clearPending = false, unreadable = false)
+        assertTrue(anchorMismatchVerdict(none, 1L, "hashA", null))
+        assertFalse(anchorMismatchVerdict(none, 0L, "", null))
     }
 
     @Test
@@ -168,25 +180,6 @@ class AuditAnchorTest {
             ChainVerificationResult.Tampered(2L),
             resolveChainVerification(true, null, 2L, "hashB", 2L, valid)
         )
-    }
-
-    @Test
-    fun seedOnlyWhenAnchorNullAndRustValid() {
-        assertTrue(shouldSeed(null, valid))
-        assertTrue(shouldSeed(null, ChainVerificationResult.PartiallyVerified(2)))
-    }
-
-    @Test
-    fun noSeedWhenRustChainIsBad() {
-        assertFalse(shouldSeed(null, ChainVerificationResult.Broken(1L)))
-        assertFalse(shouldSeed(null, ChainVerificationResult.Tampered(1L)))
-        assertFalse(shouldSeed(null, ChainVerificationResult.Truncated(1L)))
-    }
-
-    @Test
-    fun noSeedWhenAnchorPresent() {
-        assertFalse(shouldSeed(AuditAnchor("hashB", 2L), valid))
-        assertFalse(shouldSeed(AuditAnchor("", 0L), valid))
     }
 
     @Test
@@ -519,11 +512,6 @@ class AuditAnchorTest {
     @Test
     fun verdictIsFalseWhenTheRowsMatchTheAnchor() {
         assertFalse(anchorMismatchVerdict(pinned(AuditAnchor("hashB", 2L)), 2L, "hashB", "hashA"))
-    }
-
-    @Test
-    fun verdictIsFalseWithNoAnchorToCompareAgainst() {
-        assertFalse(anchorMismatchVerdict(pinned(null), 2L, "hashB", "hashA"))
     }
 
     @Test
