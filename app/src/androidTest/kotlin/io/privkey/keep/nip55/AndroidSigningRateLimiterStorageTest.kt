@@ -250,13 +250,17 @@ class AndroidSigningRateLimiterStorageTest {
 
     @Test
     fun safeguardsClearAllReportsTheWipeAndDropsTheOptIn() {
-        val safeguards = AutoSigningSafeguards(context)
-        safeguards.setOptedIn("com.example.app", true)
-        assertTrue(safeguards.isOptedIn("com.example.app"))
+        try {
+            val safeguards = AutoSigningSafeguards(context)
+            safeguards.setOptedIn("com.example.app", true)
+            assertTrue(safeguards.isOptedIn("com.example.app"))
 
-        assertTrue(safeguards.clearAll())
+            assertTrue(safeguards.clearAll())
 
-        assertFalse(AutoSigningSafeguards(context).isOptedIn("com.example.app"))
+            assertFalse(AutoSigningSafeguards(context).isOptedIn("com.example.app"))
+        } finally {
+            context.deleteSharedPreferences("nip55_auto_signing")
+        }
     }
 
     @Test

@@ -622,7 +622,9 @@ class KeepMobileApp : Application() {
             runAccountSwitchCleanup("clear app settings") { permissionStore?.clearAllAppSettings() }
             runAccountSwitchCleanup("revoke permissions") { permissionStore?.revokeAllPermissions() }
             runAccountSwitchCleanup("clear velocity") { permissionStore?.clearAllVelocity() }
-            runAccountSwitchCleanup("clear caller trust") { callerVerificationStore?.clearAllTrust() }
+            runAccountSwitchCleanup("clear caller trust") {
+                check(callerVerificationStore?.clearAllTrust() != false) { "not saved" }
+            }
             runAccountSwitchCleanup("clear auto-signing state") {
                 check(autoSigningSafeguards?.clearAll() != false) { "not saved" }
             }

@@ -81,9 +81,9 @@ class CallerVerificationStore(context: Context) {
         prefs.edit().remove(KEY_PREFIX_SIGNATURE + packageName).commit()
     }
 
-    fun clearAllTrust() {
-        prefs.edit().clear().commit()
+    fun clearAllTrust(): Boolean {
         nonceStore.clear()
+        return prefs.edit().clear().commit()
     }
 
     // Nonce freshness is measured on the boot-time clock (elapsedRealtime, which
