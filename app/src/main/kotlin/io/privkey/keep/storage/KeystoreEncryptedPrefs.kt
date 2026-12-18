@@ -767,8 +767,11 @@ object KeystoreEncryptedPrefs {
          *   spend the budget and change what a later write is allowed to do.
          */
         private fun ensureRegistrySeeded(countAttempt: Boolean = false) {
+            // Named before the flag is read: resolving the key can find it replaced and
+            // unseed this instance, and the move copies the registry blob unchanged.
+            val current = basePrefs.getString(calculateKeyHash(KEY_REGISTRY), null)
             if (registrySeeded) {
-                if (basePrefs.getString(calculateKeyHash(KEY_REGISTRY), null) == foldedRegistry) return
+                if (current == foldedRegistry) return
                 registrySeeded = false
                 foldAttempts = 0
             }
