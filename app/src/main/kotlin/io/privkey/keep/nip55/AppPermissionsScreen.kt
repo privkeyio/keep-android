@@ -397,6 +397,11 @@ internal fun AppPermissionsListContent(
                             } catch (e: Exception) {
                                 if (BuildConfig.DEBUG) Log.e("AppPermissions", "Failed to update permission", e)
                                 updateError = errUpdatePermission
+                                // The row may have been replaced since the list was read, so show
+                                // what is stored now rather than retrying against a gone id.
+                                runCatching {
+                                    withContext(Dispatchers.IO) { permissionStore.getPermissionsForCaller(packageName) }
+                                }.onSuccess { onAppStateChange(appState.copy(permissions = it)) }
                             }
                         }
                     },

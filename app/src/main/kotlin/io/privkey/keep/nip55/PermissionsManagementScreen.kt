@@ -132,6 +132,8 @@ fun PermissionsManagementScreen(
                                 refreshPermissions()
                             } catch (e: Exception) {
                                 loadError = errUpdate
+                                // The row may have been replaced since the list was read.
+                                val _ = runCatching { loadPermissionsData() }
                             }
                         }
                     },

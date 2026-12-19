@@ -95,7 +95,7 @@ interface Nip55PermissionDao {
     suspend fun getDistinctCallers(): List<String>
 
     @Query("UPDATE nip55_permissions SET decision = :decision WHERE id = :id")
-    suspend fun updateDecision(id: Long, decision: String)
+    suspend fun updateDecision(id: Long, decision: String): Int
 
     // Moving a row to allow can tighten its lifetime, which has to land with the
     // decision rather than after it: a row that is allow with its old unbounded
@@ -113,7 +113,7 @@ interface Nip55PermissionDao {
         createdAt: Long,
         createdAtElapsed: Long,
         durationMs: Long?
-    )
+    ): Int
 
     // A flip offers no duration, so a row moved to deny or ask drops whatever
     // lifetime it was carrying rather than inheriting one nobody chose. An
@@ -122,7 +122,7 @@ interface Nip55PermissionDao {
     // left here ends the refusal rather than the grant. A deny the user time-boxed
     // at the prompt is a different thing and is not written through here.
     @Query("UPDATE nip55_permissions SET decision = :decision, expiresAt = NULL, durationMs = NULL WHERE id = :id")
-    suspend fun updateDecisionClearingLifetime(id: Long, decision: String)
+    suspend fun updateDecisionClearingLifetime(id: Long, decision: String): Int
 
     @Query("SELECT * FROM nip55_permissions WHERE id = :id")
     suspend fun getById(id: Long): Nip55Permission?
