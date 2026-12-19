@@ -367,6 +367,83 @@ class PermissionStoreIntegrationTest {
         assertFalse(store.isAppExpired("com.test.app"))
     }
 
+    private suspend fun insertUnboundedAllow(
+        eventKind: Int,
+        createdAt: Long,
+        decision: String = "allow",
+        createdAtElapsed: Long = 0
+    ) =
+        database.permissionDao().insertPermission(Nip55Permission(
+            callerPackage = "com.test.app",
+            requestType = "SIGN_EVENT",
+            eventKind = eventKind,
+            decision = decision,
+            expiresAt = null,
+            createdAt = createdAt,
+            createdAtElapsed = createdAtElapsed,
+            durationMs = null
+        ))
+
+    private suspend fun storedRow(eventKind: Int) =
+        database.permissionDao().getPermission("com.test.app", "SIGN_EVENT", eventKind, "")
+
+    @Test
+    fun anOldUnboundedSensitiveAllowIsDroppedAtLaunch() = runBlocking {
+        insertUnboundedAllow(SENSITIVE_KIND, System.currentTimeMillis() - 400L * 24 * 60 * 60 * 1000)
+
+        store.cleanupExpired()
+
+        assertNull(storedRow(SENSITIVE_KIND))
+    }
+
+    @Test
+    fun aRecentUnboundedSensitiveAllowIsBoundedFromItsGrant() = runBlocking {
+        val createdAt = System.currentTimeMillis() - 60_000
+        insertUnboundedAllow(SENSITIVE_KIND, createdAt)
+
+        store.cleanupExpired()
+
+        val row = storedRow(SENSITIVE_KIND)
+        assertNotNull(row)
+        assertEquals(ONE_DAY_MS, row!!.durationMs)
+        assertEquals(createdAt + ONE_DAY_MS, row.expiresAt)
+        assertEquals("allow", row.decision)
+    }
+
+    @Test
+    fun aRecentUnboundedSensitiveAllowFromThisBootIsKeptBounded() = runBlocking {
+        insertUnboundedAllow(
+            SENSITIVE_KIND,
+            System.currentTimeMillis() - 60_000,
+            createdAtElapsed = SystemClock.elapsedRealtime() - 60_000
+        )
+
+        store.cleanupExpired()
+
+        assertEquals(ONE_DAY_MS, storedRow(SENSITIVE_KIND)?.durationMs)
+    }
+
+    @Test
+    fun aLegacyUppercaseUnboundedSensitiveAllowIsDropped() = runBlocking {
+        insertUnboundedAllow(SENSITIVE_KIND, System.currentTimeMillis() - 400L * 24 * 60 * 60 * 1000, decision = "ALLOW")
+
+        store.cleanupExpired()
+
+        assertNull(storedRow(SENSITIVE_KIND))
+    }
+
+    @Test
+    fun unboundedRowsTheClampDoesNotCoverAreLeftAlone() = runBlocking {
+        insertUnboundedAllow(PLAIN_KIND, System.currentTimeMillis() - 400L * 24 * 60 * 60 * 1000)
+        insertUnboundedAllow(SENSITIVE_KIND, System.currentTimeMillis() - 400L * 24 * 60 * 60 * 1000, decision = "deny")
+
+        store.cleanupExpired()
+
+        assertNull(storedRow(PLAIN_KIND)!!.durationMs)
+        assertEquals("deny", storedRow(SENSITIVE_KIND)!!.decision)
+        assertNull(storedRow(SENSITIVE_KIND)!!.durationMs)
+    }
+
     @Test
     fun cleanupExpiredRemovesOldPermissions() = runBlocking {
         val dao = database.permissionDao()
@@ -813,6 +890,7 @@ class PermissionStoreIntegrationTest {
     private companion object {
         const val SENSITIVE_KIND = 4
         const val PLAIN_KIND = 1
+        const val ONE_DAY_MS = 24L * 60 * 60 * 1000
         const val HOUR_MS = 60 * 60 * 1000L
         const val DAY_MS = 24 * HOUR_MS
     }

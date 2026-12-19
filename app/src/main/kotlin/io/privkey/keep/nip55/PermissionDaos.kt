@@ -42,6 +42,17 @@ interface Nip55PermissionDao {
     @Query("DELETE FROM nip55_permissions WHERE callerPackage = :callerPackage AND LOWER(decision) NOT IN ('deny', 'ask')")
     suspend fun deleteGrantsForCaller(callerPackage: String)
 
+    @Query("SELECT * FROM nip55_permissions WHERE LOWER(decision) = 'allow' AND expiresAt IS NULL AND durationMs IS NULL")
+    suspend fun getUnboundedAllows(): List<Nip55Permission>
+
+    // Bounds the lifetime only, and only while the row is still the unbounded allow it was
+    // read as, so a decision the user changed since is left as it stands.
+    @Query("""
+        UPDATE nip55_permissions SET expiresAt = :expiresAt, durationMs = :durationMs
+        WHERE id = :id AND LOWER(decision) = 'allow' AND expiresAt IS NULL AND durationMs IS NULL
+    """)
+    suspend fun boundUnboundedAllow(id: Long, expiresAt: Long, durationMs: Long): Int
+
     @Query("DELETE FROM nip55_permissions WHERE callerPackage LIKE 'nip46:%'")
     suspend fun deleteNip46Permissions()
 
