@@ -367,6 +367,57 @@ class PermissionStoreIntegrationTest {
         assertFalse(store.isAppExpired("com.test.app"))
     }
 
+    private suspend fun insertUnboundedAllow(eventKind: Int, createdAt: Long, decision: String = "allow") =
+        database.permissionDao().insertPermission(Nip55Permission(
+            callerPackage = "com.test.app",
+            requestType = "SIGN_EVENT",
+            eventKind = eventKind,
+            decision = decision,
+            expiresAt = null,
+            createdAt = createdAt,
+            createdAtElapsed = 0,
+            durationMs = null
+        ))
+
+    private suspend fun storedRow(eventKind: Int) =
+        database.permissionDao().getPermission("com.test.app", "SIGN_EVENT", eventKind, "")
+
+    @Test
+    fun anOldUnboundedSensitiveAllowIsDroppedAtLaunch() = runBlocking {
+        insertUnboundedAllow(SENSITIVE_KIND, System.currentTimeMillis() - 400L * 24 * 60 * 60 * 1000)
+
+        store.cleanupExpired()
+
+        assertNull(storedRow(SENSITIVE_KIND))
+    }
+
+    @Test
+    fun aRecentUnboundedSensitiveAllowIsBoundedFromItsGrant() = runBlocking {
+        val createdAt = System.currentTimeMillis() - 60_000
+        insertUnboundedAllow(SENSITIVE_KIND, createdAt)
+
+        store.cleanupExpired()
+
+        val row = storedRow(SENSITIVE_KIND)
+        assertNotNull(row)
+        val durationMs = row!!.durationMs
+        assertNotNull(durationMs)
+        assertEquals(createdAt + durationMs!!, row.expiresAt)
+        assertEquals("allow", row.decision)
+    }
+
+    @Test
+    fun unboundedRowsTheClampDoesNotCoverAreLeftAlone() = runBlocking {
+        insertUnboundedAllow(PLAIN_KIND, System.currentTimeMillis() - 400L * 24 * 60 * 60 * 1000)
+        insertUnboundedAllow(SENSITIVE_KIND, System.currentTimeMillis() - 400L * 24 * 60 * 60 * 1000, decision = "deny")
+
+        store.cleanupExpired()
+
+        assertNull(storedRow(PLAIN_KIND)!!.durationMs)
+        assertEquals("deny", storedRow(SENSITIVE_KIND)!!.decision)
+        assertNull(storedRow(SENSITIVE_KIND)!!.durationMs)
+    }
+
     @Test
     fun cleanupExpiredRemovesOldPermissions() = runBlocking {
         val dao = database.permissionDao()

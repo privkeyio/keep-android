@@ -81,6 +81,7 @@ class PermissionStore(private val database: Nip55Database) {
         val nowElapsed = SystemClock.elapsedRealtime()
         var expiredPackages = emptyList<String>()
         auditWriter.prune(now - 30 * DAY_MS) {
+            boundUnboundedSensitiveAllows()
             dao.deleteExpired(now, nowElapsed)
             dao.deleteNip46Permissions()
             expiredPackages = appSettingsDao.getExpiredPackages(now, nowElapsed)
@@ -94,6 +95,17 @@ class PermissionStore(private val database: Nip55Database) {
             }
         }
         for (pkg in expiredPackages) retireSettingsRow(pkg, signPolicyStore, autoSigning)
+    }
+
+    // The clamp is applied when a grant is written, so an allow written before its kind
+    // was sensitive, or before the clamp existed, would auto-approve forever. Its window
+    // runs from when it was granted, as the clamp would have set it, so one already past
+    // it is dropped by the expiry sweep that follows.
+    private suspend fun boundUnboundedSensitiveAllows() {
+        for (row in dao.getUnboundedAllows()) {
+            val millis = clampOnAllow(row)?.millis ?: continue
+            val _ = dao.boundUnboundedAllow(row.id, row.createdAt + millis, millis)
+        }
     }
 
     private suspend fun retireSettingsRow(
