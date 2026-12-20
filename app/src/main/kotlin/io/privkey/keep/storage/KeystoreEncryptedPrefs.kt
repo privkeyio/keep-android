@@ -144,7 +144,9 @@ object KeystoreEncryptedPrefs {
             .all { it == HMAC_KEY_PREF || it == STRANDED_EPOCH_PREF }
     }
 
-    private fun prefsFile(context: Context, prefsName: String) = File(context.dataDir, "shared_prefs/$prefsName.xml")
+    private fun prefsFile(context: Context, prefsName: String) = File(prefsDirectory(context), "$prefsName.xml")
+
+    internal fun prefsDirectory(context: Context) = File(context.dataDir, "shared_prefs")
 
     /** True only when [file] is reported missing. Any other failure to look throws, unlike [File.exists]. */
     private fun confirmedAbsent(file: File): Boolean = try {
