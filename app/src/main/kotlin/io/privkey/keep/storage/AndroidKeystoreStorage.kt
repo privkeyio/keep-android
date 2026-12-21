@@ -1349,7 +1349,7 @@ class AndroidKeystoreStorage(
             // stored share is this one. An index that will not read is not proof.
             val stored = sharePrefs.readInt(KEY_SHARE_INDEX)
             if (stored is PrefRead.Found && stored.value == metadata.identifier.toInt()) {
-                prefs.edit().clear().apply()
+                prefs.edit().clear().commit()
             }
             return
         }
@@ -1398,7 +1398,7 @@ class AndroidKeystoreStorage(
         if (multiSharePrefs.readString(KEY_ACTIVE_SHARE) == PrefRead.Absent) {
             multiSharePrefs.edit().putString(KEY_ACTIVE_SHARE, groupPubkeyHex).commit()
         }
-        prefs.edit().clear().apply()
+        prefs.edit().clear().commit()
     }
 
     // ---- Pending-DKG secret: auth-gated RSA hybrid envelope --------------------
