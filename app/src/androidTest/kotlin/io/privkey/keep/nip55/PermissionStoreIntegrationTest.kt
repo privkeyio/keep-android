@@ -444,6 +444,55 @@ class PermissionStoreIntegrationTest {
         assertNull(storedRow(SENSITIVE_KIND)!!.durationMs)
     }
 
+    private suspend fun insertBoundedAllow(eventKind: Int, createdAt: Long, expiresAt: Long) =
+        database.permissionDao().insertPermission(Nip55Permission(
+            callerPackage = "com.test.app",
+            requestType = "SIGN_EVENT",
+            eventKind = eventKind,
+            decision = "allow",
+            expiresAt = expiresAt,
+            createdAt = createdAt,
+            durationMs = expiresAt - createdAt
+        ))
+
+    @Test
+    fun aSensitiveAllowStoredPastItsCapIsDroppedAtLaunch() = runBlocking {
+        val createdAt = System.currentTimeMillis() - 2 * ONE_DAY_MS
+        insertBoundedAllow(SENSITIVE_KIND, createdAt, createdAt + 30 * ONE_DAY_MS)
+
+        store.cleanupExpired()
+
+        assertNull(storedRow(SENSITIVE_KIND))
+    }
+
+    @Test
+    fun aSensitiveAllowStoredPastItsCapReadsAsExpired() = runBlocking {
+        val createdAt = System.currentTimeMillis() - 2 * ONE_DAY_MS
+        insertBoundedAllow(SENSITIVE_KIND, createdAt, createdAt + 30 * ONE_DAY_MS)
+
+        assertTrue(storedRow(SENSITIVE_KIND)!!.isExpired())
+    }
+
+    @Test
+    fun aSensitiveAllowWithinItsCapIsKept() = runBlocking {
+        val createdAt = System.currentTimeMillis() - 60_000
+        insertBoundedAllow(SENSITIVE_KIND, createdAt, createdAt + 30 * ONE_DAY_MS)
+
+        store.cleanupExpired()
+
+        assertFalse(storedRow(SENSITIVE_KIND)!!.isExpired())
+    }
+
+    @Test
+    fun aLongAllowForAKindTheCapDoesNotCoverIsKept() = runBlocking {
+        val createdAt = System.currentTimeMillis() - 2 * ONE_DAY_MS
+        insertBoundedAllow(PLAIN_KIND, createdAt, createdAt + 30 * ONE_DAY_MS)
+
+        store.cleanupExpired()
+
+        assertFalse(storedRow(PLAIN_KIND)!!.isExpired())
+    }
+
     @Test
     fun cleanupExpiredRemovesOldPermissions() = runBlocking {
         val dao = database.permissionDao()

@@ -83,6 +83,7 @@ class PermissionStore(private val database: Nip55Database) {
         auditWriter.prune(now - 30 * DAY_MS) {
             boundUnboundedSensitiveAllows()
             dao.deleteExpired(now, nowElapsed)
+            deleteAllowsPastTheirCap(now, nowElapsed)
             dao.deleteNip46Permissions()
             expiredPackages = appSettingsDao.getExpiredPackages(now, nowElapsed)
             expiredPackages.forEach { pkg ->
@@ -105,6 +106,14 @@ class PermissionStore(private val database: Nip55Database) {
         for (row in dao.getUnboundedAllows()) {
             val millis = clampOnAllow(row)?.millis ?: continue
             val _ = dao.boundUnboundedAllow(row.id, row.createdAt + millis, millis)
+        }
+    }
+
+    // deleteExpired sees only each row's own bound, so an allow for a sensitive kind stored
+    // with a longer one than the core's cap now permits stays until this drops it.
+    private suspend fun deleteAllowsPastTheirCap(now: Long, nowElapsed: Long) {
+        for (row in dao.getAllows()) {
+            if (row.isExpired(nowElapsed, now)) dao.deleteById(row.id)
         }
     }
 
@@ -907,7 +916,7 @@ internal fun Nip55ChainStatus.toChainVerificationResult(): ChainVerificationResu
         is Nip55ChainStatus.Tampered -> ChainVerificationResult.Tampered(entryId)
     }
 
-private fun Nip55Permission.toStoredPermission(): Nip55StoredPermission =
+internal fun Nip55Permission.toStoredPermission(): Nip55StoredPermission =
     Nip55StoredPermission(
         decision = decision,
         expiresAt = expiresAt,

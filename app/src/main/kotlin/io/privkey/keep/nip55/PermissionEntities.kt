@@ -89,8 +89,9 @@ data class Nip55Permission(
         currentTimeMillis = System.currentTimeMillis()
     )
 
+    // Includes the core's cap on an allow for a sensitive kind, keyed on the row's own kind.
     fun isExpired(currentElapsed: Long, currentTimeMillis: Long): Boolean =
-        isTimestampExpired(expiresAt, createdAt, createdAtElapsed, durationMs, currentElapsed, currentTimeMillis)
+        io.privkey.keep.uniffi.nip55PermissionExpired(toStoredPermission(), eventKindOrNull, currentElapsed, currentTimeMillis)
 
     val permissionDecision: PermissionDecision
         get() = PermissionDecision.fromString(decision)
