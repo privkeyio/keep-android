@@ -83,6 +83,7 @@ class PermissionStore(private val database: Nip55Database) {
         auditWriter.prune(now - 30 * DAY_MS) {
             boundUnboundedSensitiveAllows()
             dao.deleteExpired(now, nowElapsed)
+            deleteAllowsPastTheirCap(now, nowElapsed)
             dao.deleteNip46Permissions()
             expiredPackages = appSettingsDao.getExpiredPackages(now, nowElapsed)
             expiredPackages.forEach { pkg ->
@@ -105,6 +106,14 @@ class PermissionStore(private val database: Nip55Database) {
         for (row in dao.getUnboundedAllows()) {
             val millis = clampOnAllow(row)?.millis ?: continue
             val _ = dao.boundUnboundedAllow(row.id, row.createdAt + millis, millis)
+        }
+    }
+
+    // deleteExpired sees only each row's own bound, so an allow for a sensitive kind stored
+    // with a longer one than the core's cap now permits stays until this drops it.
+    private suspend fun deleteAllowsPastTheirCap(now: Long, nowElapsed: Long) {
+        for (row in dao.getAllows()) {
+            if (row.isExpired(nowElapsed, now)) dao.deleteById(row.id)
         }
     }
 
@@ -507,11 +516,13 @@ class PermissionStore(private val database: Nip55Database) {
         val now = System.currentTimeMillis()
         val nowElapsed = SystemClock.elapsedRealtime()
         val packages = dao.getAllCallerPackages(now, nowElapsed)
-        return packages.map { pkg ->
+        return packages.mapNotNull { pkg ->
+            val live = liveRows(dao.getForCaller(pkg, now, nowElapsed), now, nowElapsed)
+            if (live.isEmpty()) return@mapNotNull null
             val appSettings = appSettingsDao.getSettings(pkg)
             ConnectedAppInfo(
                 packageName = pkg,
-                permissionCount = dao.getPermissionCountForCaller(pkg, now, nowElapsed),
+                permissionCount = live.size,
                 lastUsedTime = auditDao.getLastUsedTime(pkg),
                 expiresAt = appSettings?.expiresAt
             )
@@ -566,8 +577,16 @@ class PermissionStore(private val database: Nip55Database) {
         return settings.isExpired()
     }
 
-    suspend fun getPermissionsForCaller(callerPackage: String): List<Nip55Permission> =
-        dao.getForCaller(callerPackage, System.currentTimeMillis(), SystemClock.elapsedRealtime())
+    suspend fun getPermissionsForCaller(callerPackage: String): List<Nip55Permission> {
+        val now = System.currentTimeMillis()
+        val nowElapsed = SystemClock.elapsedRealtime()
+        return liveRows(dao.getForCaller(callerPackage, now, nowElapsed), now, nowElapsed)
+    }
+
+    // The SQL filters see only each row's own bound, not the core's cap on a sensitive
+    // allow, so a capped row would be listed as active until the next launch cleanup.
+    private fun liveRows(rows: List<Nip55Permission>, now: Long, nowElapsed: Long) =
+        rows.filterNot { it.isExpired(nowElapsed, now) }
 
     suspend fun deletePermission(id: Long) = dao.deleteById(id)
 
@@ -635,7 +654,10 @@ class PermissionStore(private val database: Nip55Database) {
      * prevent.
      */
     private fun clampOnAllow(permission: Nip55Permission): PermissionDuration? {
-        if (permission.expiresAt != null || permission.durationMs != null) return null
+        // A bound the cap has already expired would keep the new allow expired, so that
+        // row restarts on the clamp like an unbounded one.
+        val bounded = permission.expiresAt != null || permission.durationMs != null
+        if (bounded && !permission.isExpired()) return null
         val effective = nip55EffectiveGrantDuration(
             permission.eventKindOrNull,
             PermissionDuration.FOREVER.toUniffi()
@@ -907,7 +929,7 @@ internal fun Nip55ChainStatus.toChainVerificationResult(): ChainVerificationResu
         is Nip55ChainStatus.Tampered -> ChainVerificationResult.Tampered(entryId)
     }
 
-private fun Nip55Permission.toStoredPermission(): Nip55StoredPermission =
+internal fun Nip55Permission.toStoredPermission(): Nip55StoredPermission =
     Nip55StoredPermission(
         decision = decision,
         expiresAt = expiresAt,

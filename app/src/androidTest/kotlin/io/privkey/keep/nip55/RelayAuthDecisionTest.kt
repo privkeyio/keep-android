@@ -121,6 +121,7 @@ class RelayAuthDecisionTest {
                 permissionLookupOk = true,
                 storedExactPermission = exact,
                 storedGenericPermission = null,
+                v3Kind = null,
                 nowElapsedMs = SystemClock.elapsedRealtime(),
                 nowWallMs = System.currentTimeMillis()
             )

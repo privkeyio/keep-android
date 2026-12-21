@@ -441,6 +441,7 @@ class Nip55ContentProvider : ContentProvider() {
             permissionLookupOk = lookupOk,
             storedExactPermission = candidates?.first,
             storedGenericPermission = candidates?.second,
+            v3Kind = v3Kind,
             nowElapsedMs = SystemClock.elapsedRealtime(),
             nowWallMs = System.currentTimeMillis()
         )

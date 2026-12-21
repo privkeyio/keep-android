@@ -45,6 +45,9 @@ interface Nip55PermissionDao {
     @Query("SELECT * FROM nip55_permissions WHERE LOWER(decision) = 'allow' AND expiresAt IS NULL AND durationMs IS NULL")
     suspend fun getUnboundedAllows(): List<Nip55Permission>
 
+    @Query("SELECT * FROM nip55_permissions WHERE LOWER(decision) = 'allow'")
+    suspend fun getAllows(): List<Nip55Permission>
+
     // Bounds the lifetime only, and only while the row is still the unbounded allow it was
     // read as, so a decision the user changed since is left as it stands.
     @Query("""
