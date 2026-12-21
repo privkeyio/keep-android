@@ -474,6 +474,64 @@ class PermissionStoreIntegrationTest {
     }
 
     @Test
+    fun aSensitiveAllowStoredPastItsCapIsNotListed() = runBlocking {
+        val createdAt = System.currentTimeMillis() - 2 * ONE_DAY_MS
+        insertBoundedAllow(SENSITIVE_KIND, createdAt, createdAt + 30 * ONE_DAY_MS)
+        insertBoundedAllow(PLAIN_KIND, createdAt, createdAt + 30 * ONE_DAY_MS)
+
+        assertEquals(listOf(PLAIN_KIND), store.getPermissionsForCaller("com.test.app").map { it.eventKind })
+        assertEquals(1, store.getConnectedApps().single { it.packageName == "com.test.app" }.permissionCount)
+    }
+
+    @Test
+    fun anAppWhoseOnlyAllowIsPastItsCapIsNotListedAsConnected() = runBlocking {
+        val createdAt = System.currentTimeMillis() - 2 * ONE_DAY_MS
+        insertBoundedAllow(SENSITIVE_KIND, createdAt, createdAt + 30 * ONE_DAY_MS)
+
+        assertTrue(store.getConnectedApps().none { it.packageName == "com.test.app" })
+    }
+
+    @Test
+    fun allowingARowPastItsCapRestartsItsLifetime() = runBlocking {
+        val createdAt = System.currentTimeMillis() - 2 * ONE_DAY_MS
+        insertBoundedAllow(SENSITIVE_KIND, createdAt, createdAt + 30 * ONE_DAY_MS)
+        val id = storedRow(SENSITIVE_KIND)!!.id
+
+        store.updatePermissionDecision(id, PermissionDecision.ALLOW, "com.test.app", Nip55RequestType.SIGN_EVENT, SENSITIVE_KIND)
+
+        val row = storedRow(SENSITIVE_KIND)!!
+        assertFalse(row.isExpired())
+        assertEquals(ONE_DAY_MS, row.durationMs)
+    }
+
+    @Test
+    fun aRelayAllowPastItsCapNoLongerShadowsTheWildcard() = runBlocking {
+        val createdAt = System.currentTimeMillis() - 2 * ONE_DAY_MS
+        database.permissionDao().insertPermission(Nip55Permission(
+            callerPackage = "com.test.app",
+            requestType = "SIGN_EVENT",
+            eventKind = KIND_NIP42_AUTH,
+            relay = "relay.a.example.com",
+            decision = "allow",
+            expiresAt = createdAt + 30 * ONE_DAY_MS,
+            createdAt = createdAt,
+            durationMs = 30 * ONE_DAY_MS
+        ))
+        store.denyPermission(
+            callerPackage = "com.test.app",
+            requestType = Nip55RequestType.SIGN_EVENT,
+            eventKind = KIND_NIP42_AUTH,
+            duration = PermissionDuration.FOREVER,
+            relay = RELAY_WILDCARD
+        )
+
+        assertEquals(
+            PermissionDecision.DENY,
+            store.getPermissionDecision("com.test.app", Nip55RequestType.SIGN_EVENT, KIND_NIP42_AUTH, "relay.a.example.com")
+        )
+    }
+
+    @Test
     fun aSensitiveAllowWithinItsCapIsKept() = runBlocking {
         val createdAt = System.currentTimeMillis() - 60_000
         insertBoundedAllow(SENSITIVE_KIND, createdAt, createdAt + 30 * ONE_DAY_MS)
