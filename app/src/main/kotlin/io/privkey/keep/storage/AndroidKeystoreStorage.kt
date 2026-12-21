@@ -66,7 +66,11 @@ class AndroidKeystoreStorage(
     // instrumented test sets it so its storeShare/deleteShare write and clear an
     // isolated sandbox instead of the app's real share data.
     @get:VisibleForTesting
-    internal val prefsSuffix: String = ""
+    internal val prefsSuffix: String = "",
+    // Test seam: syncs the shared_prefs directory after every commit to this class's prefs,
+    // so an instrumented test can observe the call and make it fail.
+    @get:VisibleForTesting
+    internal val syncPrefsDirectory: (File) -> Unit = ::fsyncDir
 ) : SecureStorage {
 
     companion object {
@@ -144,7 +148,7 @@ class AndroidKeystoreStorage(
     }
 
     private fun createEncryptedPrefs(name: String): ReadablePrefs =
-        KeystoreEncryptedPrefs.create(context, name)
+        KeystoreEncryptedPrefs.create(context, name, syncPrefsDirectory)
 
     private val prefs: ReadablePrefs by lazy { createEncryptedPrefs("$PREFS_NAME$prefsSuffix") }
 
@@ -1345,7 +1349,7 @@ class AndroidKeystoreStorage(
             // stored share is this one. An index that will not read is not proof.
             val stored = sharePrefs.readInt(KEY_SHARE_INDEX)
             if (stored is PrefRead.Found && stored.value == metadata.identifier.toInt()) {
-                prefs.edit().clear().apply()
+                prefs.edit().clear().commit()
             }
             return
         }
@@ -1394,7 +1398,7 @@ class AndroidKeystoreStorage(
         if (multiSharePrefs.readString(KEY_ACTIVE_SHARE) == PrefRead.Absent) {
             multiSharePrefs.edit().putString(KEY_ACTIVE_SHARE, groupPubkeyHex).commit()
         }
-        prefs.edit().clear().apply()
+        prefs.edit().clear().commit()
     }
 
     // ---- Pending-DKG secret: auth-gated RSA hybrid envelope --------------------

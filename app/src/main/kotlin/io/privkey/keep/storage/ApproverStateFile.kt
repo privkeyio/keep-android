@@ -178,14 +178,14 @@ internal class ApproverStateFile(
         const val WRAPPED_SIZE = DEK_SIZE + TAG_SIZE
         // Version, wrap IV, wrapped key, body IV. The sealed body follows.
         const val HEADER_SIZE = 1 + IV_SIZE + WRAPPED_SIZE + IV_SIZE
+    }
+}
 
-        fun fsyncDir(dir: File) {
-            val fd = Os.open(dir.path, OsConstants.O_RDONLY, 0)
-            try {
-                Os.fsync(fd)
-            } finally {
-                Os.close(fd)
-            }
-        }
+internal fun fsyncDir(dir: File) {
+    val fd = Os.open(dir.path, OsConstants.O_RDONLY, 0)
+    try {
+        Os.fsync(fd)
+    } finally {
+        Os.close(fd)
     }
 }
