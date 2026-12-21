@@ -83,11 +83,15 @@ object KeystoreEncryptedPrefs {
     /** Refolds tolerated before an unreadable current registry stops being retried. */
     private const val MAX_FOLD_ATTEMPTS = 3
 
-    fun create(context: Context, prefsName: String): ReadablePrefs {
+    /**
+     * With [syncDirectory], a commit() reports true only once the prefs directory has
+     * also been synced, so power loss cannot restore the file's .bak over it.
+     */
+    fun create(context: Context, prefsName: String, syncDirectory: ((File) -> Unit)? = null): ReadablePrefs {
         val keyAlias = KEY_ALIAS_PREFIX + prefsName
         val secretKey = getOrCreateKey(context, keyAlias)
         val basePrefs = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
-        return EncryptingSharedPreferences(basePrefs, secretKey, prefsName, prefsFile(context, prefsName))
+        return EncryptingSharedPreferences(basePrefs, secretKey, prefsName, prefsFile(context, prefsName), syncDirectory)
     }
 
     /**
@@ -144,9 +148,7 @@ object KeystoreEncryptedPrefs {
             .all { it == HMAC_KEY_PREF || it == STRANDED_EPOCH_PREF }
     }
 
-    private fun prefsFile(context: Context, prefsName: String) = File(prefsDirectory(context), "$prefsName.xml")
-
-    internal fun prefsDirectory(context: Context) = File(context.dataDir, "shared_prefs")
+    private fun prefsFile(context: Context, prefsName: String) = File(context.dataDir, "shared_prefs/$prefsName.xml")
 
     /** True only when [file] is reported missing. Any other failure to look throws, unlike [File.exists]. */
     private fun confirmedAbsent(file: File): Boolean = try {
@@ -298,6 +300,7 @@ object KeystoreEncryptedPrefs {
         private val secretKey: SecretKey,
         private val prefsName: String,
         private val file: File,
+        private val syncDirectory: ((File) -> Unit)? = null,
     ) : ReadablePrefs {
 
         private val keyCache = ConcurrentHashMap<String, String>()
@@ -1292,7 +1295,21 @@ object KeystoreEncryptedPrefs {
                 val certified = applyChanges()
                 val written = baseEditor.commit()
                 if (written) onWritten()
-                written && certified
+                written && certified && synced()
+            }
+
+            // commit() fsyncs the file but not its directory, and the next load restores
+            // the .bak its rename left behind, so until the directory is synced a power
+            // loss can roll the write back, or keep a later write to another file instead.
+            private fun synced(): Boolean {
+                val sync = syncDirectory ?: return true
+                return try {
+                    sync(file.parentFile ?: return false)
+                    true
+                } catch (e: Exception) {
+                    Log.e("KeystoreEncryptedPrefs", "Prefs directory sync failed: ${e::class.simpleName}")
+                    false
+                }
             }
 
             // apply() has no result to carry an uncertified removal in, which is

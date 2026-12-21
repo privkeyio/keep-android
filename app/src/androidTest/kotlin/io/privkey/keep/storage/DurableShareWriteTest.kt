@@ -10,6 +10,7 @@ import io.privkey.keep.uniffi.ShareMetadataInfo
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -17,42 +18,53 @@ import java.io.File
 import java.security.KeyStore
 
 // A commit() that returned true can still be rolled back by a power loss until the
-// directory holding the prefs file is synced, so every share and metadata write syncs it
+// directory holding the prefs file is synced, so every write the storage commits syncs it
 // before it reports success.
 @RunWith(AndroidJUnit4::class)
 class DurableShareWriteTest {
 
     private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
-    private val stores = mutableListOf<AndroidKeystoreStorage>()
 
-    private fun storage(sync: ((File) -> Unit)? = null) =
-        (if (sync == null) {
-            AndroidKeystoreStorage(context, requireUserAuth = false, keystoreAlias = ALIAS, prefsSuffix = SUFFIX)
-        } else {
-            AndroidKeystoreStorage(
-                context, requireUserAuth = false, keystoreAlias = ALIAS, prefsSuffix = SUFFIX, syncPrefsDirectory = sync
-            )
-        }).also { stores += it }
+    private fun storage(sync: (File) -> Unit = ::fsyncDir) =
+        AndroidKeystoreStorage(
+            context, requireUserAuth = false, keystoreAlias = ALIAS, prefsSuffix = SUFFIX, syncPrefsDirectory = sync
+        )
 
     @After
     fun teardown() {
-        stores.forEach { context.deleteSharedPreferences(it.sharePrefsNameFor(KEY)) }
-        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        keyStore.aliases().toList().filter { it.startsWith(ALIAS) }.forEach { keyStore.deleteEntry(it) }
+        val name = storage().sharePrefsNameFor(KEY)
+        context.deleteSharedPreferences(name)
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            .deleteEntry(KeystoreEncryptedPrefs.keyAliasFor(name))
     }
 
     @Test
-    fun aMetadataWriteSyncsThePrefsDirectoryAfterItsFileIsWritten() {
-        val synced = mutableListOf<File>()
+    fun aWriteSyncsThePrefsDirectoryOnceTheValueIsStored() {
+        val seenAtSync = mutableListOf<ByteArray?>()
+        val dirs = mutableSetOf<File>()
         lateinit var store: AndroidKeystoreStorage
         store = storage { dir ->
-            assertTrue(File(dir, "${store.sharePrefsNameFor(KEY)}.xml").exists())
-            synced += dir
+            dirs += dir
+            seenAtSync += runCatching { store.loadShareByKey(KEY) }.getOrNull()
         }
 
         store.storeShareByKey(KEY, DATA, metadata())
 
-        assertEquals(listOf(File(context.dataDir, "shared_prefs")), synced)
+        assertEquals(setOf(File(context.dataDir, "shared_prefs")), dirs)
+        assertArrayEquals(DATA, seenAtSync.lastOrNull())
+    }
+
+    @Test
+    fun aDeleteSyncsThePrefsDirectory() {
+        var syncs = 0
+        val store = storage { syncs++ }
+        store.storeShareByKey(KEY, DATA, metadata())
+        val before = syncs
+
+        store.deleteShareByKey(KEY)
+
+        assertTrue("no sync after the delete", syncs > before)
+        assertFalse(runCatching { store.loadShareByKey(KEY) }.isSuccess)
     }
 
     @Test

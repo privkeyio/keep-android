@@ -67,8 +67,8 @@ class AndroidKeystoreStorage(
     // isolated sandbox instead of the app's real share data.
     @get:VisibleForTesting
     internal val prefsSuffix: String = "",
-    // Test seam: syncs the shared_prefs directory after a share or metadata commit, so an
-    // instrumented test can observe the call and make it fail.
+    // Test seam: syncs the shared_prefs directory after every commit to this class's prefs,
+    // so an instrumented test can observe the call and make it fail.
     @get:VisibleForTesting
     internal val syncPrefsDirectory: (File) -> Unit = ::fsyncDir
 ) : SecureStorage {
@@ -148,7 +148,7 @@ class AndroidKeystoreStorage(
     }
 
     private fun createEncryptedPrefs(name: String): ReadablePrefs =
-        KeystoreEncryptedPrefs.create(context, name)
+        KeystoreEncryptedPrefs.create(context, name, syncPrefsDirectory)
 
     private val prefs: ReadablePrefs by lazy { createEncryptedPrefs("$PREFS_NAME$prefsSuffix") }
 
@@ -570,11 +570,6 @@ class AndroidKeystoreStorage(
         if (!saved) {
             throw KeepMobileException.StorageException("Failed to save share data")
         }
-        // commit() fsyncs the file but not the directory, and on the next load a .bak
-        // left by its rename is restored over it, so a power loss could still roll this
-        // write back, or land it after a later write to another key. A failure here
-        // leaves the write possibly persisted, which the core already assumes of an error.
-        syncPrefsDirectory(KeystoreEncryptedPrefs.prefsDirectory(context))
     }
 
     override fun loadShare(): ByteArray =
