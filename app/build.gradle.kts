@@ -275,23 +275,23 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.navigation:navigation-compose:2.10.2")
     implementation("androidx.activity:activity-compose:1.13.0")
-    implementation("androidx.core:core-ktx:1.19.1")
+    implementation("androidx.core:core-ktx:1.20.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("androidx.room:room-runtime:$roomVersion")
     implementation("androidx.room:room-ktx:$roomVersion")
-    implementation("net.zetetic:sqlcipher-android:4.21.0")
+    implementation("net.zetetic:sqlcipher-android:4.22.0")
     implementation("androidx.biometric:biometric:1.4.0")
     // Older fragment releases (biometric:1.1.0 pulled in 1.2.5) enforce the legacy
     // <=16-bit permission request-code validator, which crashes the activity-result
     // permission launcher (large request codes). Pin fragment to the modern activity
     // stack, where that validator is gone.
-    implementation("androidx.fragment:fragment:1.9.1")
+    implementation("androidx.fragment:fragment:1.9.2")
     implementation("androidx.security:security-crypto:1.1.0")
     implementation("androidx.camera:camera-camera2:1.7.0")
     implementation("androidx.camera:camera-lifecycle:1.7.0")
     implementation("androidx.camera:camera-view:1.7.0")
-    implementation("com.google.zxing:core:3.5.4")
+    implementation("com.google.zxing:core:3.6.0")
     implementation("net.java.dev.jna:jna:5.19.1@aar")
 
     ksp("androidx.room:room-compiler:$roomVersion")
