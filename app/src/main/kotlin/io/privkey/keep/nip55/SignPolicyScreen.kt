@@ -1,5 +1,6 @@
 package io.privkey.keep.nip55
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -25,6 +26,8 @@ fun SignPolicyScreen(
     signPolicyStore: SignPolicyStore,
     onDismiss: () -> Unit
 ) {
+    BackHandler(onBack = onDismiss)
+
     var selectedPolicy by remember { mutableStateOf(SignPolicy.MANUAL) }
     var userInteracted by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()

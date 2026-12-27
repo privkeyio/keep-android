@@ -1,5 +1,6 @@
 package io.privkey.keep.nip55
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -28,6 +29,8 @@ fun EventLogScreen(
     eventLogStore: EventLogStore,
     onDismiss: () -> Unit
 ) {
+    BackHandler(onBack = onDismiss)
+
     var logs by remember { mutableStateOf<List<EventLogEntry>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
     var isLoadingMore by remember { mutableStateOf(false) }

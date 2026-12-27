@@ -1,5 +1,6 @@
 package io.privkey.keep.nip55
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -22,6 +23,8 @@ fun PermissionsManagementScreen(
     permissionStore: PermissionStore,
     onDismiss: () -> Unit
 ) {
+    BackHandler(onBack = onDismiss)
+
     var permissions by remember { mutableStateOf<List<Nip55Permission>>(emptyList()) }
     var velocityUsage by remember { mutableStateOf<Map<String, Triple<Int, Int, Int>>>(emptyMap()) }
     var isLoading by remember { mutableStateOf(true) }

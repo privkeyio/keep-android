@@ -3,6 +3,7 @@ package io.privkey.keep.nip55
 import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
 import android.util.Log
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -42,6 +43,8 @@ fun ConnectedAppsScreen(
     onAppClick: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    BackHandler(onBack = onDismiss)
+
     val context = LocalContext.current
     var connectedApps by remember { mutableStateOf<List<ConnectedAppInfo>>(emptyList()) }
     val nip46Names = remember { mutableMapOf<String, String>() }

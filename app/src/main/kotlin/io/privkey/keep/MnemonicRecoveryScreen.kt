@@ -2,6 +2,7 @@ package io.privkey.keep
 
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.util.Log
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -39,6 +40,8 @@ fun MnemonicRecoveryScreen(
     onDismiss: () -> Unit,
     importState: ImportState
 ) {
+    BackHandler { if (importState !is ImportState.Importing) onDismiss() }
+
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
     val focusManager = LocalFocusManager.current

@@ -1,5 +1,6 @@
 package io.privkey.keep
 
+import androidx.activity.compose.BackHandler
 import io.privkey.keep.ui.components.KeepCard
 import android.os.Handler
 import android.os.Looper
@@ -89,6 +90,8 @@ fun BackupRestoreScreen(
 
     var restorePassphrase by remember { mutableStateOf("") }
     var restoreState by remember { mutableStateOf<RestoreState>(RestoreState.Idle) }
+    // Leaving mid-restore cuts it short and loses the message saying what was not applied.
+    BackHandler { if (restoreState !is RestoreState.Restoring) onDismiss() }
     var confirmingRestore by remember { mutableStateOf<RestoreState.Verified?>(null) }
     val activeRequestIds = remember { mutableStateListOf<String>() }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }

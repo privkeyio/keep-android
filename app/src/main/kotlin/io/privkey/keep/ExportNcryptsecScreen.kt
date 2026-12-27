@@ -2,6 +2,7 @@ package io.privkey.keep
 
 import android.util.Log
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -66,6 +67,7 @@ fun ExportNcryptsecScreen(
     var passwordDisplay by remember { mutableStateOf("") }
     var confirmPasswordDisplay by remember { mutableStateOf("") }
     var exportState by remember { mutableStateOf<NcryptsecExportState>(NcryptsecExportState.Idle) }
+    BackHandler { if (exportState !is NcryptsecExportState.Encrypting) onDismiss() }
     var cipherError by remember { mutableStateOf<String?>(null) }
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current

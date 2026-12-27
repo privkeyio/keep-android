@@ -1,5 +1,6 @@
 package io.privkey.keep
 
+import androidx.activity.compose.BackHandler
 import io.privkey.keep.ui.components.KeepCard
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -31,6 +32,8 @@ fun SecuritySettingsScreen(
     onViewActivityLog: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    BackHandler(onBack = onDismiss)
+
     val context = LocalContext.current
 
     DisposableEffect(context) {

@@ -1,5 +1,6 @@
 package io.privkey.keep.descriptor
 
+import androidx.activity.compose.BackHandler
 import io.privkey.keep.ui.components.KeepCard
 import android.util.Log
 import android.widget.Toast
@@ -192,6 +193,8 @@ fun WalletDescriptorScreen(
     nodeStatus: ConnectionStatus?,
     onDismiss: () -> Unit
 ) {
+    BackHandler(onBack = onDismiss)
+
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val loadFailedMessage = stringResource(R.string.wallet_descriptor_toast_load_failed)
