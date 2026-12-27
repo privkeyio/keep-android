@@ -186,7 +186,7 @@ class PermissionStore(private val database: Nip55Database) {
      * removal per expired package.
      */
     private fun optInCleared(autoSigning: AutoSigningSafeguards?, callerPackage: String): Boolean =
-        autoSigning?.clearOptIn(callerPackage) ?: false
+        runCatching { autoSigning?.clearOptIn(callerPackage) }.getOrNull() ?: false
 
     /**
      * Clears [callerPackage]'s core-owned sign-policy override and reports whether that
@@ -307,6 +307,31 @@ class PermissionStore(private val database: Nip55Database) {
             requestType == null -> dao.deleteForCaller(callerPackage)
             else -> dao.deleteForCallerAndTypeAndEventKind(callerPackage, requestType.name, eventKind ?: EVENT_KIND_GENERIC)
         }
+    }
+
+    /**
+     * Removes everything kept for [callerPackage]: its grants, then its core override and
+     * opt-in, then its refusals and its settings row with the auto-disconnect window.
+     *
+     * Returns false when either clear could not be confirmed, keeping the refusals and the
+     * row. A policy that is still stored must not outlive the refusals that bound it, and
+     * the row is what lists the app.
+     */
+    suspend fun disconnectApp(
+        callerPackage: String,
+        signPolicyStore: SignPolicyStore?,
+        autoSigning: AutoSigningSafeguards?
+    ): Boolean {
+        dao.deleteGrantsForCaller(callerPackage)
+        val hasOverride = appSettingsDao.getSettings(callerPackage)?.signPolicyOverride != null
+        val optedOut = optInCleared(autoSigning, callerPackage)
+        val cleared = signPolicyStore?.let { coreOverrideCleared(it, callerPackage) } ?: !hasOverride
+        if (!cleared || !optedOut) return false
+        database.withTransaction {
+            dao.deleteForCaller(callerPackage)
+            appSettingsDao.delete(callerPackage)
+        }
+        return true
     }
 
     suspend fun logOperation(
@@ -515,10 +540,16 @@ class PermissionStore(private val database: Nip55Database) {
     suspend fun getConnectedApps(): List<ConnectedAppInfo> {
         val now = System.currentTimeMillis()
         val nowElapsed = SystemClock.elapsedRealtime()
-        val packages = dao.getAllCallerPackages(now, nowElapsed)
-        return packages.mapNotNull { pkg ->
+        // An app's own signing policy outlasts its grants and applies to its next request, so
+        // the app stays listed while one is in force. Bunker clients are listed from the bunker.
+        val pinned = appSettingsDao.getAll()
+            .filter { it.signPolicyOverride != null && !it.isExpired(nowElapsed, now) }
+            .map { it.callerPackage }
+            .filterNot { it.startsWith("nip46:") }
+            .toSet()
+        return (dao.getAllCallerPackages(now, nowElapsed) + pinned).distinct().mapNotNull { pkg ->
             val live = liveRows(dao.getForCaller(pkg, now, nowElapsed), now, nowElapsed)
-            if (live.isEmpty()) return@mapNotNull null
+            if (live.isEmpty() && pkg !in pinned) return@mapNotNull null
             val appSettings = appSettingsDao.getSettings(pkg)
             ConnectedAppInfo(
                 packageName = pkg,

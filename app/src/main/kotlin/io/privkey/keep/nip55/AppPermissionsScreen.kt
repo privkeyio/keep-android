@@ -66,19 +66,20 @@ fun AppPermissionsScreen(
     packageName: String,
     permissionStore: PermissionStore,
     signPolicyStore: SignPolicyStore? = null,
+    coroutineScope: CoroutineScope = rememberCoroutineScope(),
     onDismiss: () -> Unit
 ) {
     BackHandler(onBack = onDismiss)
 
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
     var appState by remember { mutableStateOf(AppState()) }
     var showRevokeAllDialog by remember { mutableStateOf(false) }
+    var reloads by remember { mutableIntStateOf(0) }
     var appSettings by remember { mutableStateOf<Nip55AppSettings?>(null) }
     var expiryDropdownExpanded by remember { mutableStateOf(false) }
     val nip46ClientLabel = stringResource(R.string.connections_app_nip46_client_label)
 
-    LaunchedEffect(packageName) {
+    LaunchedEffect(packageName, reloads) {
         val isNip46 = packageName.startsWith("nip46:")
         val (newAppState, settings) = withContext(Dispatchers.IO) {
             if (isNip46) {
@@ -130,9 +131,11 @@ fun AppPermissionsScreen(
             appLabel = appState.label,
             nip46Account = appState.nip46Account,
             permissionStore = permissionStore,
+            signPolicyStore = signPolicyStore,
             coroutineScope = coroutineScope,
             onDismissDialog = { showRevokeAllDialog = false },
-            onDismissScreen = onDismiss
+            onDismissScreen = onDismiss,
+            onIncomplete = { reloads++ }
         )
     }
 
@@ -167,14 +170,16 @@ fun AppPermissionsScreen(
 }
 
 @Composable
-private fun RevokeAllPermissionsDialog(
+internal fun RevokeAllPermissionsDialog(
     packageName: String,
     appLabel: String?,
     nip46Account: String?,
     permissionStore: PermissionStore,
+    signPolicyStore: SignPolicyStore?,
     coroutineScope: CoroutineScope,
     onDismissDialog: () -> Unit,
-    onDismissScreen: () -> Unit
+    onDismissScreen: () -> Unit,
+    onIncomplete: () -> Unit
 ) {
     val context = LocalContext.current
     val isNip46 = packageName.startsWith("nip46:")
@@ -185,6 +190,7 @@ private fun RevokeAllPermissionsDialog(
         stringResource(R.string.connections_app_disconnect_app_text, appLabel ?: packageName)
     }
     val toastRevokeFailed = stringResource(R.string.connections_app_revoke_toast_error)
+    val toastIncomplete = stringResource(R.string.connections_app_disconnect_incomplete)
     AlertDialog(
         onDismissRequest = onDismissDialog,
         title = { Text(dialogTitle) },
@@ -194,19 +200,32 @@ private fun RevokeAllPermissionsDialog(
                 onClick = {
                     coroutineScope.launch {
                         try {
-                            withContext(NonCancellable + Dispatchers.IO) {
-                                permissionStore.revokePermission(packageName)
+                            val policyCleared = withContext(NonCancellable + Dispatchers.IO) {
                                 if (isNip46) {
+                                    permissionStore.revokePermission(packageName)
                                     val pubkey = packageName.removePrefix("nip46:")
                                     revokeNip46Client(context, nip46Account, pubkey)
+                                    true
+                                } else {
+                                    permissionStore.disconnectApp(
+                                        packageName,
+                                        signPolicyStore,
+                                        (context.applicationContext as? KeepMobileApp)?.getAutoSigningSafeguards()
+                                    )
                                 }
                             }
                             onDismissDialog()
-                            onDismissScreen()
+                            if (policyCleared) {
+                                onDismissScreen()
+                            } else {
+                                onIncomplete()
+                                Toast.makeText(context, toastIncomplete, Toast.LENGTH_LONG).show()
+                            }
                         } catch (e: Exception) {
                             if (e is CancellationException) throw e
                             if (BuildConfig.DEBUG) Log.e("AppPermissions", "Revoke failed: ${e::class.simpleName}")
                             onDismissDialog()
+                            onIncomplete()
                             Toast.makeText(context, toastRevokeFailed, Toast.LENGTH_SHORT).show()
                         }
                     }
