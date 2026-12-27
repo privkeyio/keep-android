@@ -3,6 +3,7 @@ package io.privkey.keep
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -13,7 +14,9 @@ import io.privkey.keep.storage.SignPolicy
 import io.privkey.keep.storage.SignPolicySelectionPrefs
 import io.privkey.keep.storage.toSignPolicy
 import io.privkey.keep.ui.theme.KeepAndroidTheme
+import io.privkey.keep.uniffi.SignPolicySelectionStorage
 import io.privkey.keep.uniffi.SignPolicyStore
+import io.privkey.keep.uniffi.StorageRead
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -21,6 +24,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Onboarding hoists persistence to its caller: selecting an option only moves the
@@ -108,6 +112,34 @@ class OnboardingScreenTest {
 
         assertEquals(SignPolicy.AUTO, reported)
         // The screen reports the choice; MainActivity performs the single write.
+        assertEquals(SignPolicy.MANUAL, signPolicyStore.globalPolicy().toSignPolicy())
+    }
+
+    @Test
+    fun theSelectionSurvivesTheAppBeingKilledInTheBackground() {
+        val loads = AtomicInteger()
+        val prefs = SignPolicySelectionPrefs(context)
+        val countingStore = SignPolicyStore(object : SignPolicySelectionStorage by prefs {
+            override fun load(key: String): StorageRead = prefs.load(key).also { loads.incrementAndGet() }
+        })
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            KeepAndroidTheme {
+                OnboardingScreen(countingStore, onDone = {})
+            }
+        }
+        compose.waitForIdle()
+        selectAuto()
+
+        val loadsBefore = loads.get()
+        restoration.emulateSavedInstanceStateRestore()
+        // The stored policy is read again off the main thread after a restore, and must
+        // not replace the restored choice once it arrives.
+        compose.waitUntil(5_000) { loads.get() > loadsBefore }
+        Thread.sleep(300)
+        compose.waitForIdle()
+
+        optionCard(context.getString(R.string.sign_policy_auto)).assertIsSelected()
         assertEquals(SignPolicy.MANUAL, signPolicyStore.globalPolicy().toSignPolicy())
     }
 
