@@ -487,6 +487,7 @@ class Nip55Activity : FragmentActivity() {
             return finishWithError("unknown_caller")
         }
         val store = permissionStore
+        val approvedAt = store?.revocationMark(callerId) ?: 0L
         val eventKind = req.eventKind()
 
         // Relay-auth allowlist: reject a non-whitelisted 22242 before any biometric/sign.
@@ -539,13 +540,13 @@ class Nip55Activity : FragmentActivity() {
                             finishWithError("signing_disabled")
                             return@onSuccess
                         }
-                        recordGrantAndTrust(store, callerId, req, eventKind, duration, relayScopeForGrant(req, relayScope))
+                        recordGrantAndTrust(store, callerId, approvedAt, req, eventKind, duration, relayScopeForGrant(req, relayScope))
                         // On a get_public_key connect, grant the checked pre-declared
                         // permission bundle so the ContentProvider can answer those
                         // methods later (only persists if the user chose a remembered
                         // duration; sensitive kinds stay clamped by the Rust rule).
                         if (declaredBundle.isNotEmpty()) {
-                            grantDeclaredBundle(store, callerId, declaredBundle, duration)
+                            grantDeclaredBundle(store, callerId, approvedAt, declaredBundle, duration)
                         }
                         finishWithResult(response)
                     }
@@ -572,6 +573,7 @@ class Nip55Activity : FragmentActivity() {
             return finishWithError("unknown_caller")
         }
         val store = permissionStore
+        val approvedAt = store?.revocationMark(callerId) ?: 0L
         val batchAuthId = UUID.randomUUID().toString()
 
         lifecycleScope.launch {
@@ -617,7 +619,7 @@ class Nip55Activity : FragmentActivity() {
                             }
                             // Batch has no per-event scope toggle; relay-auth events grant
                             // to their specific relay (the secure default).
-                            recordGrantAndTrust(store, callerId, req, eventKind, batchDuration(req.requestType, eventKind, duration), relayScopeForGrant(req, RelayAuthScope.SPECIFIC))
+                            recordGrantAndTrust(store, callerId, approvedAt, req, eventKind, batchDuration(req.requestType, eventKind, duration), relayScopeForGrant(req, RelayAuthScope.SPECIFIC))
                             responses.add(response.copy(id = item.requestId))
                         }
                         .onFailure { e ->
@@ -690,6 +692,7 @@ class Nip55Activity : FragmentActivity() {
     private suspend fun recordGrantAndTrust(
         store: PermissionStore?,
         callerId: String,
+        approvedAt: Long,
         req: Nip55Request,
         eventKind: Int?,
         duration: PermissionDuration,
@@ -697,12 +700,13 @@ class Nip55Activity : FragmentActivity() {
     ) {
         val kept = rememberedDuration(req.requestType, eventKind, relay, duration)
         val permResult = runCatching {
-            store?.grantPermission(callerId, req.requestType, eventKind, kept, relay)
+            store?.grantPermission(callerId, req.requestType, eventKind, kept, relay, approvedAt)
             if (eventKind != null && !isSensitiveKind(eventKind) && kept != PermissionDuration.JUST_THIS_TIME && !req.requestType.isNip44V3()) {
-                store?.grantPermission(callerId, req.requestType, null, kept)
+                store?.grantPermission(callerId, req.requestType, null, kept, approvedAt = approvedAt)
             }
 
-            if (callerPendingFirstUse) {
+            // An account switch clears caller trust too, so a late approval must not restore it.
+            if (callerPendingFirstUse && store?.revocationMark(callerId) == approvedAt) {
                 val sigHash = callerSignatureHash
                 val verificationStore = callerVerificationStore
                 if (sigHash != null && verificationStore != null) {
@@ -727,12 +731,13 @@ class Nip55Activity : FragmentActivity() {
     private suspend fun grantDeclaredBundle(
         store: PermissionStore?,
         callerId: String,
+        approvedAt: Long,
         declared: List<Nip55DeclaredPermission>,
         duration: PermissionDuration
     ) {
         if (store == null) return
         declared.forEach { perm ->
-            val grantResult = runCatching { store.grantPermission(callerId, perm.requestType, perm.kind, rememberedDuration(perm.requestType, perm.kind, RELAY_NONE, duration)) }
+            val grantResult = runCatching { store.grantPermission(callerId, perm.requestType, perm.kind, rememberedDuration(perm.requestType, perm.kind, RELAY_NONE, duration), approvedAt = approvedAt) }
                 .onFailure { if (BuildConfig.DEBUG) Log.w(TAG, "Bundle grant failed for ${perm.requestType.name}: ${it.message}") }
             val auditAction = if (grantResult.isFailure) "allow_grant_failed" else "allow"
             store.logOperation(callerId, perm.requestType, perm.kind, auditAction, wasAutomatic = false)

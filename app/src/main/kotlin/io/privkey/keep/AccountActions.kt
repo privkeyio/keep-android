@@ -128,6 +128,7 @@ internal class AccountActions(
     private val appContext: Context,
     private val onBiometricRequest: (String, String, Cipher, (Cipher?) -> Unit) -> Unit,
     private val onAccountSwitched: suspend () -> Unit,
+    private val onShareActivated: suspend () -> Unit,
     private val onAccountDeleted: suspend () -> Unit,
     private val onLiveNodeDropped: () -> Unit,
     private val onStateChanged: (AccountState) -> Unit
@@ -183,6 +184,9 @@ internal class AccountActions(
             }
         } finally {
             storage.clearPendingCipher(switchId)
+            // onAccountSwitched ran before the key changed, so an approval given in between
+            // still belongs to the previous account.
+            withContext(NonCancellable) { onShareActivated() }
         }
     }
 

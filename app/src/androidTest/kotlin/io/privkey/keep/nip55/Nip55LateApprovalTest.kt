@@ -1,0 +1,132 @@
+package io.privkey.keep.nip55
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import io.privkey.keep.KeepMobileApp
+import io.privkey.keep.R
+import io.privkey.keep.storage.AndroidKeystoreStorage
+import io.privkey.keep.storage.KeystoreEncryptedPrefs
+import io.privkey.keep.uniffi.Nip55DeclaredPermission
+import io.privkey.keep.uniffi.Nip55Handler
+import io.privkey.keep.uniffi.Nip55Request
+import io.privkey.keep.uniffi.Nip55RequestType
+import io.privkey.keep.uniffi.Nip55Response
+import io.privkey.keep.uniffi.NoHandle
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** An approval that is still being answered when the user disconnects the app. */
+@RunWith(AndroidJUnit4::class)
+class Nip55LateApprovalTest {
+
+    @Suppress("DEPRECATION")
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
+    private val context: Context = ApplicationProvider.getApplicationContext()
+    private val app = context.applicationContext as KeepMobileApp
+    // The instrumentation APK is what the activity sees as its caller.
+    private val caller = InstrumentationRegistry.getInstrumentation().context.packageName
+    private val permissions get() = app.getPermissionStore() ?: error("permission store not initialized")
+    private val callers get() = app.getCallerVerificationStore() ?: error("caller store not initialized")
+
+    @Before
+    fun setup() {
+        // The approval checks the answer against the share's group key.
+        KeystoreEncryptedPrefs.create(context, SHARE_PREFS).edit()
+            .putString("share_data", "share-bytes")
+            .putString("share_iv", "iv")
+            .putString("share_name", "account")
+            .putInt("share_index", 1)
+            .putInt("share_threshold", 2)
+            .putInt("share_total", 3)
+            .putString("share_group_pubkey", GROUP_B64)
+            .commit()
+    }
+
+    @After
+    fun teardown() {
+        context.deleteSharedPreferences(SHARE_PREFS)
+        runBlocking { permissions.revokeAllForApp(caller) }
+    }
+
+    @Test
+    fun anApprovalAnsweredAfterADisconnectSavesNothing() {
+        assumeTrue("the test caller is already trusted", isFirstUse())
+        try {
+            approve(thenDisconnect = true)
+            assertTrue(runBlocking { permissions.getPermissionsForCaller(caller) }.isEmpty())
+            assertTrue("trust must not be saved either", isFirstUse())
+
+            approve(thenDisconnect = false)
+            assertEquals(
+                setOf(Nip55RequestType.GET_PUBLIC_KEY.name, Nip55RequestType.NIP44_ENCRYPT.name),
+                runBlocking { permissions.getPermissionsForCaller(caller) }.map { it.requestType }.toSet()
+            )
+            assertTrue(!isFirstUse())
+
+            runBlocking { app.clearApprovals() }
+            assertTrue(runBlocking { permissions.getPermissionsForCaller(caller) }.isEmpty())
+            assertTrue("trust must be cleared with the permissions", isFirstUse())
+        } finally {
+            callers.untrustPackage(caller)
+        }
+    }
+
+    private fun isFirstUse() =
+        callers.verifyOrTrust(caller) is CallerVerificationStore.VerificationResult.FirstUseRequiresApproval
+
+    private fun approve(thenDisconnect: Boolean) {
+        val intent = Intent(context, Nip55Activity::class.java).apply {
+            action = Intent.ACTION_VIEW
+            data = Uri.parse("nostrsigner:")
+            putExtra("nip55_nonce", callers.generateNonce(caller))
+            putExtra("type", "get_public_key")
+            putExtra("id", "late-$thenDisconnect")
+        }
+        ActivityScenario.launchActivityForResult<Nip55Activity>(intent).use { scenario ->
+            val approve = context.getString(R.string.connections_nip55_approve)
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText(approve)).fetchSemanticsNodes().isNotEmpty() }
+            scenario.onActivity { activity ->
+                set(activity, "handler", AnsweringHandler())
+                set(activity, "storage", AndroidKeystoreStorage(context, requireUserAuth = false, prefsSuffix = SUFFIX))
+                // The answer is delivered on this thread, so it waits for this block to end.
+                Nip55Activity::class.java
+                    .getDeclaredMethod("handleApprove", PermissionDuration::class.java, List::class.java, RelayAuthScope::class.java)
+                    .apply { isAccessible = true }
+                    .invoke(activity, PermissionDuration.FOREVER, listOf(Nip55DeclaredPermission(Nip55RequestType.NIP44_ENCRYPT, null)), null)
+                if (thenDisconnect) runBlocking { permissions.revokeAllForApp(caller) }
+            }
+            assertEquals(GROUP_HEX, scenario.result.resultData.getStringExtra("result"))
+        }
+    }
+
+    private fun set(activity: Nip55Activity, field: String, value: Any) =
+        Nip55Activity::class.java.getDeclaredField(field).apply { isAccessible = true }.set(activity, value)
+
+    private class AnsweringHandler : Nip55Handler(NoHandle) {
+        override fun handleRequest(request: Nip55Request, callerId: String) =
+            Nip55Response(result = GROUP_HEX, event = null, error = null, id = request.id, rejected = false)
+    }
+
+    private companion object {
+        const val SUFFIX = "_late_approval_test"
+        const val SHARE_PREFS = "keep_secure_prefs$SUFFIX"
+        const val GROUP_B64 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        const val GROUP_HEX = "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+}

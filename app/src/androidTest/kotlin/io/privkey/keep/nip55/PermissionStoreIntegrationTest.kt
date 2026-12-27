@@ -357,6 +357,86 @@ class PermissionStoreIntegrationTest {
     }
 
     @Test
+    fun anApprovalOvertakenByARevocationSavesNothing() = runBlocking {
+        val app = "com.test.app"
+        val revocations = listOf<suspend () -> Unit>(
+            { store.revokePermission(app) },
+            { store.revokeAllForApp(app) },
+            { store.revokeAllPermissions() },
+            { assertFalse(store.disconnectApp(app, null, null)) },
+        )
+        for ((i, revoke) in revocations.withIndex()) {
+            val approvedAt = store.revocationMark(app)
+            revoke()
+            store.grantPermission(app, Nip55RequestType.SIGN_EVENT, 1, PermissionDuration.FOREVER, approvedAt = approvedAt)
+            assertTrue("revocation $i", store.getPermissionsForCaller(app).isEmpty())
+        }
+
+        store.grantPermission(app, Nip55RequestType.SIGN_EVENT, 1, PermissionDuration.FOREVER)
+        assertEquals(1, store.getPermissionsForCaller(app).size)
+    }
+
+    @Test
+    fun anApprovalOvertakenByARefusalOrARemovalDoesNotReplaceIt() = runBlocking {
+        val app = "com.test.app"
+        suspend fun row() = store.getPermissionsForCaller(app).single { it.eventKind == 1 }
+        suspend fun allow(approvedAt: Long = store.revocationMark(app)) =
+            store.grantPermission(app, Nip55RequestType.SIGN_EVENT, 1, PermissionDuration.FOREVER, approvedAt = approvedAt)
+
+        allow()
+        var approvedAt = store.revocationMark(app)
+        store.updatePermissionDecision(row().id, PermissionDecision.DENY, app, Nip55RequestType.SIGN_EVENT, 1)
+        allow(approvedAt)
+        assertEquals(PermissionDecision.DENY, store.getPermissionDecision(app, Nip55RequestType.SIGN_EVENT, 1))
+
+        approvedAt = store.revocationMark(app)
+        store.deletePermission(row().id)
+        allow(approvedAt)
+        assertNull(store.getPermissionDecision(app, Nip55RequestType.SIGN_EVENT, 1))
+
+        approvedAt = store.revocationMark(app)
+        store.denyPermission(app, Nip55RequestType.SIGN_EVENT, 1, PermissionDuration.FOREVER)
+        allow(approvedAt)
+        assertEquals(PermissionDecision.DENY, store.getPermissionDecision(app, Nip55RequestType.SIGN_EVENT, 1))
+    }
+
+    @Test
+    fun anApprovalOvertakenByTheAppsExpirySavesNothing() = runBlocking {
+        val app = "com.test.app"
+        val retirements = listOf<suspend () -> Unit>(
+            { store.retireExpiredApp(app, null, null) },
+            { store.cleanupExpired() },
+        )
+        for ((i, retire) in retirements.withIndex()) {
+            val now = System.currentTimeMillis()
+            database.appSettingsDao().insertOrUpdate(
+                Nip55AppSettings(
+                    callerPackage = app,
+                    expiresAt = now - 1_000L,
+                    signPolicyOverride = null,
+                    createdAt = now - 2_000L,
+                    createdAtElapsed = 0L,
+                    durationMs = null
+                )
+            )
+            val approvedAt = store.revocationMark(app)
+            retire()
+            store.grantPermission(app, Nip55RequestType.SIGN_EVENT, 1, PermissionDuration.FOREVER, approvedAt = approvedAt)
+            assertTrue("retirement $i", store.getPermissionsForCaller(app).isEmpty())
+        }
+    }
+
+    @Test
+    fun revokingOneAppKeepsAnotherAppsPendingApproval() = runBlocking {
+        val approvedAt = store.revocationMark("com.test.app")
+        store.revokeAllForApp("com.other.app")
+
+        store.grantPermission("com.test.app", Nip55RequestType.SIGN_EVENT, 1, PermissionDuration.FOREVER, approvedAt = approvedAt)
+
+        assertEquals(1, store.getPermissionsForCaller("com.test.app").size)
+    }
+
+    @Test
     fun appExpiryTracking() = runBlocking {
         store.setAppExpiry("com.test.app", AppExpiryDuration.FIVE_MINUTES, null, null)
 

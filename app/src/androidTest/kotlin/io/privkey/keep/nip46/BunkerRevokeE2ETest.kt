@@ -458,6 +458,7 @@ class BunkerRevokeE2ETest {
                 appContext = context,
                 onBiometricRequest = { _, _, cipher, onResult -> onResult(cipher) },
                 onAccountSwitched = { app.onAccountSwitched() },
+                onShareActivated = { app.clearApprovals() },
                 onAccountDeleted = {},
                 onLiveNodeDropped = {},
                 onStateChanged = {},
