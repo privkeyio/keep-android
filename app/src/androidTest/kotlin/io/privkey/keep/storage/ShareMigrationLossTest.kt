@@ -1,6 +1,7 @@
 package io.privkey.keep.storage
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.privkey.keep.uniffi.ShareMetadataInfo
@@ -8,9 +9,11 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.IOException
 
 /**
  * The legacy share migration copies a share into per-group storage and then
@@ -56,10 +59,16 @@ class ShareMigrationLossTest {
     }
 
     /** A legacy share with the metadata the migration needs to derive its group. */
-    private fun seedLegacyShare() {
-        legacy().edit()
-            .putString("share_data", "legacy-share-bytes")
-            .putString("share_iv", "legacy-iv")
+    private fun seedLegacyShare() = seedShare(legacy(), "legacy-share-bytes", "legacy-iv")
+
+    /** The group's store as an earlier migration leaves it, or with other content. */
+    private fun seedCopy(data: String = "legacy-share-bytes", iv: String = "legacy-iv") =
+        seedShare(sharePrefs(), data, iv)
+
+    private fun seedShare(prefs: SharedPreferences, data: String, iv: String) {
+        prefs.edit()
+            .putString("share_data", data)
+            .putString("share_iv", iv)
             .putString("share_name", "mine")
             .putInt("share_index", 1)
             .putInt("share_threshold", 2)
@@ -192,18 +201,79 @@ class ShareMigrationLossTest {
     }
 
     @Test
-    fun a_stored_share_with_no_index_does_not_erase_the_legacy_share() {
-        // Without an index there is no proof the stored share is this one.
+    fun a_different_share_with_the_same_index_does_not_erase_the_legacy_share() {
+        // Re-splitting the key gives new shares the old indexes, so an imported index 1
+        // is not the legacy index 1, and the two do not sign with the same peers.
         seedLegacyShare()
-        sharePrefs().edit()
-            .putString("share_data", "imported-share-bytes")
-            .putString("share_iv", "imported-iv")
-            .commit()
+        seedCopy(data = "imported-share-bytes", iv = "imported-iv")
 
         AndroidKeystoreStorage(context, requireUserAuth = false).migrateLegacyShareToRegistrySync()
 
         assertEquals("legacy-share-bytes", legacy().getString("share_data", null))
+        assertEquals("legacy-iv", legacy().getString("share_iv", null))
         assertEquals("imported-share-bytes", sharePrefs().getString("share_data", null))
+    }
+
+    @Test
+    fun matching_data_under_another_iv_does_not_erase_the_legacy_share() {
+        seedLegacyShare()
+        seedCopy(data = "legacy-share-bytes", iv = "imported-iv")
+
+        AndroidKeystoreStorage(context, requireUserAuth = false).migrateLegacyShareToRegistrySync()
+
+        assertEquals("legacy-iv", legacy().getString("share_iv", null))
+    }
+
+    @Test
+    fun different_data_under_a_matching_iv_does_not_erase_the_legacy_share() {
+        seedLegacyShare()
+        seedCopy(data = "imported-share-bytes")
+
+        AndroidKeystoreStorage(context, requireUserAuth = false).migrateLegacyShareToRegistrySync()
+
+        assertEquals("legacy-share-bytes", legacy().getString("share_data", null))
+    }
+
+    @Test
+    fun a_copy_missing_its_index_does_not_erase_the_legacy_share() {
+        // The legacy slot holds the only readable copy of what is missing.
+        seedLegacyShare()
+        seedCopy()
+        sharePrefs().edit().remove("share_index").commit()
+
+        AndroidKeystoreStorage(context, requireUserAuth = false).migrateLegacyShareToRegistrySync()
+
+        assertEquals("legacy-share-bytes", legacy().getString("share_data", null))
+    }
+
+    @Test
+    fun a_copy_that_cannot_be_synced_does_not_erase_the_legacy_share() {
+        seedLegacyShare()
+        seedCopy()
+        multi().edit().putStringSet("all_share_keys", setOf(GROUP_HEX)).commit()
+        val storage = AndroidKeystoreStorage(
+            context, requireUserAuth = false, syncPrefsDirectory = { throw IOException("no sync") }
+        )
+
+        assertTrue(runCatching { storage.migrateLegacyShareToRegistrySync() }.isFailure)
+
+        assertEquals("legacy-share-bytes", legacy().getString("share_data", null))
+    }
+
+    @Test
+    fun a_set_aside_group_is_not_listed_again() {
+        // Once with the group's store empty and once with another share in it.
+        seedLegacyShare()
+        multi().edit().putStringSet("quarantined_share_keys", setOf(GROUP_HEX)).commit()
+
+        AndroidKeystoreStorage(context, requireUserAuth = false).migrateLegacyShareToRegistrySync()
+        assertEquals(null, multi().getStringSet("all_share_keys", null))
+        assertEquals(null, sharePrefs().getString("share_data", null))
+
+        seedCopy(data = "imported-share-bytes", iv = "imported-iv")
+        AndroidKeystoreStorage(context, requireUserAuth = false).migrateLegacyShareToRegistrySync()
+        assertEquals(null, multi().getStringSet("all_share_keys", null))
+        assertEquals("legacy-share-bytes", legacy().getString("share_data", null))
     }
 
     @Test
@@ -235,11 +305,7 @@ class ShareMigrationLossTest {
     fun the_same_share_already_in_per_group_storage_clears_the_legacy_copy() {
         // A migration that stored the share but stopped before clearing the source.
         seedLegacyShare()
-        sharePrefs().edit()
-            .putString("share_data", "legacy-share-bytes")
-            .putString("share_iv", "legacy-iv")
-            .putInt("share_index", 1)
-            .commit()
+        seedCopy()
 
         AndroidKeystoreStorage(context, requireUserAuth = false).migrateLegacyShareToRegistrySync()
 
