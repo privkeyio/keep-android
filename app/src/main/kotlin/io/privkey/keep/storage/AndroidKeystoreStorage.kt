@@ -1320,6 +1320,9 @@ class AndroidKeystoreStorage(
         val metadata = readMetadataFromPrefs(prefs) ?: return
         val groupPubkeyHex = metadata.groupPubkey.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
         if (groupPubkeyHex.isBlank()) return
+        // Listing a set-aside group would leave it in both sets, which neither restore
+        // nor delete accepts.
+        if (groupPubkeyHex in quarantinedKeys()) return
 
         val sharePrefs = getSharePrefs(groupPubkeyHex)
 
@@ -1346,9 +1349,14 @@ class AndroidKeystoreStorage(
             addKeyToRegistry(groupPubkeyHex)
             // The group's store can hold another share of the same group, imported
             // while this one sat unmigrated, so the legacy copy goes only when the
-            // stored share is this one. An index that will not read is not proof.
-            val stored = sharePrefs.readInt(KEY_SHARE_INDEX)
-            if (stored is PrefRead.Found && stored.value == metadata.identifier.toInt()) {
+            // stored share is this one. A matching index does not show that, since a
+            // re-split of the key reuses indexes. Matching ciphertext does: the copy
+            // below is verbatim, and any other write encrypts under a fresh iv.
+            val sameShare = destData == prefs.readString(KEY_SHARE_DATA) && destIv == prefs.readString(KEY_SHARE_IV)
+            val record = shareRecord(groupPubkeyHex)
+            if (sameShare && record is ShareRecord.Readable && record.metadata.identifier == metadata.identifier) {
+                // The start that made the copy may have died before its directory sync.
+                syncPrefsDirectory(File(context.dataDir, "shared_prefs"))
                 prefs.edit().clear().commit()
             }
             return
