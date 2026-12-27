@@ -219,7 +219,22 @@ class Nip55DatabaseMigrationTest {
         }
     }
 
+    @Test
+    fun approvalsFromVersion10KeepTheirRowsWithNoOwnerRecorded() {
+        val db = migrate(createAt(10) {
+            it.execSQL(
+                "INSERT INTO nip55_permissions (callerPackage, requestType, eventKind, decision, expiresAt, createdAt, createdAtElapsed, durationMs, relay) " +
+                    "VALUES ('com.example.a', 'SIGN_EVENT', 1, 'allow', NULL, 100, 5, NULL, '')"
+            )
+        })
+        db.query("SELECT (SELECT COUNT(*) FROM nip55_permissions), (SELECT COUNT(*) FROM nip55_approval_owner)").use { c ->
+            c.moveToNext()
+            assertEquals(1, c.getInt(0))
+            assertEquals(0, c.getInt(1))
+        }
+    }
+
     private companion object {
-        const val LATEST = 10
+        const val LATEST = 11
     }
 }

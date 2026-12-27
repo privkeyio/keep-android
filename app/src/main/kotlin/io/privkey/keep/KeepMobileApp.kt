@@ -97,6 +97,7 @@ class KeepMobileApp : Application() {
     private var approverError: Throwable? = null
     private var permissionStore: PermissionStore? = null
     private var callerVerificationStore: CallerVerificationStore? = null
+    private val approvalWipeLock = Mutex()
     private var autoSigningSafeguards: AutoSigningSafeguards? = null
     private var signingRateLimiter: SigningRateLimiter? = null
     private var signingAuditLog: SigningAuditLog? = null
@@ -308,6 +309,9 @@ class KeepMobileApp : Application() {
             eventLogStore = eventLog
             initializeSigningAuditLog(db)
             applicationScope.launch {
+                // First, so approvals saved by an earlier version are recorded under the
+                // account they were given for before a switch can run.
+                val _ = approvalsMatchAccount()
                 store.cleanupExpired(signPolicyStore, autoSigningSafeguards)
                 // After the expiry sweep, so a row that just aged out is not copied
                 // into the core (which has no expiry) as a permanent override. The
@@ -699,11 +703,53 @@ class KeepMobileApp : Application() {
         }
     }
 
+    private suspend fun approvalsMatchAccount(): Boolean = withContext(Dispatchers.IO) {
+        try {
+            permissionStore?.approvalsBelongTo(AppSignPolicyOverrides.activeAccount()) == true
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            if (BuildConfig.DEBUG) Log.e(TAG, "Failed to read whose approvals are saved", t)
+            false
+        }
+    }
+
+    /**
+     * Whether the saved permissions and trusted callers may be used for the active account.
+     * They are not tied to one themselves, so a switch whose wipe failed would leave the
+     * previous account's answering for the new key. When that is so the wipe is tried again
+     * in the background, and the request that asked is refused.
+     */
+    suspend fun approvalsUsable(): Boolean {
+        if (approvalsMatchAccount()) return true
+        applicationScope.launch(Dispatchers.IO) {
+            if (!approvalWipeLock.tryLock()) return@launch
+            try {
+                // An account or owner that cannot be read is no proof of a mismatch, and
+                // the approvals may be the active account's own.
+                val account = AppSignPolicyOverrides.activeAccount() ?: return@launch
+                val belongs = runCatching { permissionStore?.approvalsBelongTo(account) }.getOrNull()
+                if (belongs == false) wipeApprovals(account)
+            } finally {
+                approvalWipeLock.unlock()
+            }
+        }
+        return false
+    }
+
     /** Drops every saved permission and trusted caller, and anything still being approved. */
-    suspend fun clearApprovals() = withContext(Dispatchers.IO) {
+    suspend fun clearApprovals() = approvalWipeLock.withLock {
+        // Read before the wipe, so an account activated during it does not become the owner.
+        wipeApprovals(AppSignPolicyOverrides.activeAccount())
+    }
+
+    private suspend fun wipeApprovals(newOwner: String?) = withContext(Dispatchers.IO) {
+        // First, so an approval still being signed cannot restore the trust cleared next.
         runAccountSwitchCleanup("revoke permissions") { permissionStore?.revokeAllPermissions() }
-        runAccountSwitchCleanup("clear caller trust") {
-            check(callerVerificationStore?.clearAllTrust() != false) { "not saved" }
+        runAccountSwitchCleanup("clear caller trust and hand over") {
+            // Trust left behind keeps the old owner, so it stays unusable too.
+            check(callerVerificationStore?.clearAllTrust() == true) { "not saved" }
+            permissionStore?.handOverTo(newOwner)
         }
     }
 

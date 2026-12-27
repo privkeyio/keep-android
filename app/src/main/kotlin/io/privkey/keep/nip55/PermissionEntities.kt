@@ -131,6 +131,13 @@ data class VelocityEntry(
     val eventKind: Int?
 )
 
+/** The account the saved approvals belong to. Never more than the one row. */
+@Entity(tableName = "nip55_approval_owner")
+data class Nip55ApprovalOwner(
+    @PrimaryKey val id: Int = 0,
+    val account: String
+)
+
 @Entity(tableName = "nip55_app_settings")
 data class Nip55AppSettings(
     @PrimaryKey val callerPackage: String,

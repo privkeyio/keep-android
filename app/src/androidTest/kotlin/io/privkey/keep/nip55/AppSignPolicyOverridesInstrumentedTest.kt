@@ -61,9 +61,11 @@ class AppSignPolicyOverridesInstrumentedTest {
         AppSignPolicyOverrides.activeAccount = { ACCOUNT }
     }
 
+    private val originalActiveAccount = AppSignPolicyOverrides.activeAccount
+
     @After
     fun teardown() {
-        AppSignPolicyOverrides.activeAccount = { null }
+        AppSignPolicyOverrides.activeAccount = originalActiveAccount
         database.close()
         clearPrefs()
     }

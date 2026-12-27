@@ -309,7 +309,9 @@ class Nip55ContentProvider : ContentProvider() {
             else -> null
         }
 
-        if (store == null) return errorCursor(STORE_UNAVAILABLE_MESSAGE, null)
+        if (store == null || runWithTimeout { currentApp.approvalsUsable() } != true) {
+            return errorCursor(STORE_UNAVAILABLE_MESSAGE, null)
+        }
 
         return decideBackgroundRequest(
             currentApp, store, h, callerPackage, requestType, rawContent, rawPubkey, eventKind, currentUser, v3Kind, v3Scope
