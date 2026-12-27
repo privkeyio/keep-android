@@ -232,7 +232,8 @@
     <string name="connections_app_disconnect_client_title">Disconnect Client?</string>
     <string name="connections_app_disconnect_app_title">Disconnect App?</string>
     <string name="connections_app_disconnect_client_text">This will remove all saved permissions and revoke authorization for <xliff:g id="name" example="App">%1$s</xliff:g>, and the bunker URL changes so the old URL can no longer connect. Your other clients keep the actions they were allowed to remember. A client that connects again with the old URL needs the new one.</string>
-    <string name="connections_app_disconnect_app_text">This will remove all saved permissions for <xliff:g id="name" example="App">%1$s</xliff:g>. The app will need to request permission again.</string>
+    <string name="connections_app_disconnect_app_text">This will remove all saved permissions, the sign policy and the auto-disconnect time set for <xliff:g id="name" example="App">%1$s</xliff:g>. The app will need to request permission again.</string>
+    <string name="connections_app_disconnect_incomplete">Permissions were removed, but some of the app\'s settings could not be cleared. If it is still listed, disconnect it again.</string>
     <string name="connections_app_disconnect_confirm">Disconnect</string>
     <string name="connections_app_cancel">Cancel</string>
     <string name="connections_app_revoke_toast_error">Failed to revoke permissions</string>

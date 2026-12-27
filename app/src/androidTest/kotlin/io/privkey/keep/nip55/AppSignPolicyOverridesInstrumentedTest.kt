@@ -780,6 +780,80 @@ class AppSignPolicyOverridesInstrumentedTest {
         assertEquals(SignPolicySelection.MANUAL, flaky.appOverride(ACCOUNT, PKG))
     }
 
+    @Test
+    fun anAppWithItsOwnPolicyStaysListedWithoutGrants() = runBlocking {
+        AppSignPolicyOverrides.setOverride(core, store, PKG, SignPolicySelection.AUTO)
+
+        val listed = store.getConnectedApps().single()
+        assertEquals(PKG, listed.packageName)
+        assertEquals(0, listed.permissionCount)
+
+        store.grantPermission(PKG, Nip55RequestType.SIGN_EVENT, 1, PermissionDuration.FOREVER)
+        assertEquals(1, store.getConnectedApps().single().permissionCount)
+
+        store.revokePermission(PKG)
+        AppSignPolicyOverrides.setOverride(core, store, PKG, null)
+        assertTrue(store.getConnectedApps().isEmpty())
+    }
+
+    @Test
+    fun onlyAnUnexpiredPolicyOfAnInstalledAppKeepsItListed() = runBlocking {
+        val now = System.currentTimeMillis()
+        database.appSettingsDao().insertOrUpdate(
+            Nip55AppSettings(
+                callerPackage = PKG,
+                expiresAt = now - 1_000L,
+                signPolicyOverride = SignPolicy.AUTO.ordinal,
+                createdAt = now - 2_000L,
+                createdAtElapsed = 0L,
+                durationMs = null
+            )
+        )
+        store.setAppExpiry(OTHER_PKG, AppExpiryDuration.ONE_HOUR, null, null)
+        // Listed from the bunker's own clients, and twice would crash the list on its key.
+        store.setAppSignPolicyOverride("nip46:${"a".repeat(64)}", SignPolicy.AUTO.ordinal)
+
+        assertTrue(store.getConnectedApps().isEmpty())
+    }
+
+    @Test
+    fun disconnectingClearsThePolicyAndWindowWithTheGrants() = runBlocking {
+        val safeguards = AutoSigningSafeguards(context)
+        AppSignPolicyOverrides.setOverride(core, store, PKG, SignPolicySelection.AUTO)
+        assertTrue(store.setAppExpiry(PKG, AppExpiryDuration.ONE_HOUR, core, safeguards))
+        store.grantPermission(PKG, Nip55RequestType.SIGN_EVENT, 1, PermissionDuration.FOREVER)
+        store.denyPermission(PKG, Nip55RequestType.SIGN_EVENT, 7, PermissionDuration.FOREVER)
+        safeguards.setOptedIn(PKG, true)
+
+        assertTrue(store.disconnectApp(PKG, core, safeguards))
+
+        assertTrue(store.getPermissionsForCaller(PKG).isEmpty())
+        assertNull(newCore().appOverride(ACCOUNT, PKG))
+        assertFalse(AutoSigningSafeguards(context).isOptedIn(PKG))
+        assertNull(store.getAppSettings(PKG))
+        assertTrue(store.getConnectedApps().isEmpty())
+    }
+
+    @Test
+    fun disconnectingKeepsTheAppListedWhenItsPolicyIsNotConfirmedCleared() = runBlocking {
+        val safeguards = AutoSigningSafeguards(context)
+        val flaky = SignPolicyStore(UnremovableStorage(PKG))
+        AppSignPolicyOverrides.setOverride(flaky, store, PKG, SignPolicySelection.BASIC)
+        store.grantPermission(PKG, Nip55RequestType.SIGN_EVENT, 1, PermissionDuration.FOREVER)
+        store.denyPermission(PKG, Nip55RequestType.SIGN_EVENT, 7, PermissionDuration.FOREVER)
+        store.setPermissionToAsk(PKG, Nip55RequestType.SIGN_EVENT, 3)
+        safeguards.setOptedIn(PKG, true)
+
+        for (attempt in listOf(flaky to safeguards, null to safeguards, core to null)) {
+            assertFalse(store.disconnectApp(PKG, attempt.first, attempt.second))
+            assertEquals(setOf(3, 7), store.getPermissionsForCaller(PKG).map { it.eventKind }.toSet())
+            assertFalse(AutoSigningSafeguards(context).isOptedIn(PKG))
+            assertNotNull(store.getAppSettings(PKG))
+            assertEquals(PKG, store.getConnectedApps().single().packageName)
+        }
+        assertEquals(SignPolicySelection.BASIC, AppSignPolicyOverrides.override(flaky, store, PKG))
+    }
+
     /**
      * An unconfirmed write does not say which value is stored, so a tightening must not
      * be dropped. The core can serve the new tier from memory while its disk still holds
