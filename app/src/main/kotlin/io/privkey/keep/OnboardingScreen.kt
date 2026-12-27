@@ -25,7 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,8 +46,8 @@ fun OnboardingScreen(
     signPolicyStore: SignPolicyStore,
     onDone: (SignPolicy) -> Unit
 ) {
-    var selectedPolicy by remember { mutableStateOf(SignPolicy.MANUAL) }
-    var userInteracted by remember { mutableStateOf(false) }
+    var selectedPolicy by rememberSaveable { mutableStateOf(SignPolicy.MANUAL) }
+    var userInteracted by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         val loaded = withContext(Dispatchers.IO) { signPolicyStore.globalPolicy().toSignPolicy() }
