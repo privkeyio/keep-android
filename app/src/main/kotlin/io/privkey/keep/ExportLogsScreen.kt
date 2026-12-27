@@ -1,5 +1,6 @@
 package io.privkey.keep
 
+import androidx.activity.compose.BackHandler
 import io.privkey.keep.ui.components.KeepCard
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -59,6 +60,8 @@ fun ExportLogsScreen(
     foregroundServiceEnabled: Boolean,
     onDismiss: () -> Unit
 ) {
+    BackHandler(onBack = onDismiss)
+
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var state by remember { mutableStateOf<ExportLogsState>(ExportLogsState.Idle) }

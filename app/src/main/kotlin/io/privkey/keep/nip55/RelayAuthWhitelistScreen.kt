@@ -1,5 +1,6 @@
 package io.privkey.keep.nip55
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -36,6 +37,8 @@ fun RelayAuthWhitelistScreen(
      */
     gateReset: (action: suspend () -> Unit) -> Unit
 ) {
+    BackHandler(onBack = onDismiss)
+
     var hosts by remember { mutableStateOf<List<String>>(emptyList()) }
     var readFailed by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }

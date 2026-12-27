@@ -1,5 +1,6 @@
 package io.privkey.keep
 
+import androidx.activity.compose.BackHandler
 import io.privkey.keep.ui.components.KeepCard
 import io.privkey.keep.uniffi.hexToNpub
 import android.widget.Toast
@@ -21,6 +22,8 @@ fun ShareDetailsScreen(
     onExport: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    BackHandler(onBack = onDismiss)
+
     val context = LocalContext.current
     val npub = remember(shareInfo.groupPubkey) {
         hexToNpub(shareInfo.groupPubkey) ?: ""

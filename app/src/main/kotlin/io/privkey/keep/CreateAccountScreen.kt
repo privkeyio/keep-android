@@ -2,6 +2,7 @@ package io.privkey.keep
 
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.util.Log
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -71,6 +72,15 @@ fun CreateAccountScreen(
     DisposableEffect(Unit) {
         onDispose {
             mnemonicData.clear()
+        }
+    }
+
+    BackHandler {
+        when {
+            importState is ImportState.Importing -> Unit
+            importState is ImportState.Success || step == CreateAccountStep.SETUP -> onDismiss()
+            step == CreateAccountStep.CONFIRM -> step = CreateAccountStep.SEED_WORDS
+            else -> step = CreateAccountStep.SETUP
         }
     }
 

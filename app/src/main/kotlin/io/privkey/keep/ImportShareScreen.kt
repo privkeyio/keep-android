@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.util.Log
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -290,6 +291,8 @@ fun ImportShareScreen(
     onDismiss: () -> Unit,
     importState: ImportState
 ) {
+    BackHandler { if (importState !is ImportState.Importing) onDismiss() }
+
     val context = LocalContext.current
     val shareData = remember { SecureShareData(MAX_SHARE_LENGTH) }
     var shareDataDisplay by remember { mutableStateOf("") }
@@ -569,6 +572,8 @@ fun QrScannerScreen(
     validator: (String) -> Boolean = ::isValidKshareFormat,
     title: String = stringResource(R.string.import_share_scanner_title)
 ) {
+    BackHandler(onBack = onDismiss)
+
     val context = LocalContext.current
     var hasCameraPermission by remember {
         mutableStateOf(

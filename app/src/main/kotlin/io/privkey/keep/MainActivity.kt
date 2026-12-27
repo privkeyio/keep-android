@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.Image
@@ -1533,6 +1534,7 @@ fun MainScreen(
                 // pending stash owns the single slot. Fail closed: hold the ceremony behind
                 // a spinner rather than let a Create tap in this window slip past the block
                 // below and kick off a DKG that persistence would only reject.
+                BackHandler { showCreateGroupScreen = false }
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }

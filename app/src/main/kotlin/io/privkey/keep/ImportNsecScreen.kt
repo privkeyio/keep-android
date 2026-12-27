@@ -2,6 +2,7 @@ package io.privkey.keep
 
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.util.Log
+import androidx.activity.compose.BackHandler
 import io.privkey.keep.uniffi.isValidNsecFormat
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -30,6 +31,8 @@ fun ImportNsecScreen(
     onDismiss: () -> Unit,
     importState: ImportState
 ) {
+    BackHandler { if (importState !is ImportState.Importing) onDismiss() }
+
     val context = LocalContext.current
     val nsecData = remember { SecureShareData(MAX_NSEC_LENGTH) }
     var nsecDisplay by remember { mutableStateOf("") }

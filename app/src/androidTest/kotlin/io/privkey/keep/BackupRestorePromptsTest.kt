@@ -5,7 +5,9 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
@@ -92,6 +94,11 @@ class BackupRestorePromptsTest {
         keyStore.aliases().toList().filter { it.startsWith(ALIAS) }.forEach { keyStore.deleteEntry(it) }
     }
 
+    private lateinit var dispatcher: OnBackPressedDispatcher
+    private var dismissals = 0
+    private var holdAt: Int? = null
+    @Volatile private var held: (() -> Unit)? = null
+
     private fun <T> inRequest(stage: (String) -> Unit, block: () -> T): T {
         val requestId = "backup-prompts-${System.nanoTime()}"
         stage(requestId)
@@ -129,6 +136,7 @@ class BackupRestorePromptsTest {
 
     private fun render(refuseAt: Int?) {
         compose.setContent {
+            dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner) {
                 KeepAndroidTheme {
                     BackupRestoreScreen(
@@ -138,9 +146,9 @@ class BackupRestorePromptsTest {
                         onGetRestoreCipher = { storage.getCipherForEncryption() },
                         onBiometricAuth = { cipher, step, total, callback ->
                             prompts += step to total
-                            callback(if (step == refuseAt) null else cipher)
+                            if (step == holdAt) held = { callback(cipher) } else callback(if (step == refuseAt) null else cipher)
                         },
-                        onDismiss = {}
+                        onDismiss = { dismissals++ }
                     )
                 }
             }
@@ -216,6 +224,29 @@ class BackupRestorePromptsTest {
         assertEquals(listOf(1 to ACCOUNTS, 2 to ACCOUNTS), prompts.toList())
         assertTrue("the partial message is shown", shown(R.string.backup_restore_partial))
         assertEquals(1, storedGroups().size)
+    }
+
+    @Test
+    fun backDoesNotCutARestoreShort() {
+        backUpAndClear()
+        holdAt = 2
+        startRestore(refuseAt = null)
+        compose.waitUntil(TIMEOUT_MS) { held != null }
+
+        // The restore is let go before anything is asserted, since teardown waits for it.
+        val dismissedMidRestore = try {
+            compose.runOnIdle { dispatcher.onBackPressed() }
+            dismissals
+        } finally {
+            compose.runOnIdle { held!!.invoke() }
+        }
+        assertEquals(0, dismissedMidRestore)
+        compose.waitUntil(TIMEOUT_MS) {
+            shown(R.string.backup_restore_restore_complete) || shown(R.string.backup_restore_failed)
+        }
+        assertEquals(created.toSet(), storedGroups())
+        compose.runOnIdle { dispatcher.onBackPressed() }
+        assertEquals(1, dismissals)
     }
 
     private companion object {

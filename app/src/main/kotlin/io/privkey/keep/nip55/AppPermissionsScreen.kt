@@ -1,5 +1,6 @@
 package io.privkey.keep.nip55
 
+import androidx.activity.compose.BackHandler
 import io.privkey.keep.ui.components.KeepCard
 import android.graphics.drawable.Drawable
 import android.util.Log
@@ -67,6 +68,8 @@ fun AppPermissionsScreen(
     signPolicyStore: SignPolicyStore? = null,
     onDismiss: () -> Unit
 ) {
+    BackHandler(onBack = onDismiss)
+
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     var appState by remember { mutableStateOf(AppState()) }

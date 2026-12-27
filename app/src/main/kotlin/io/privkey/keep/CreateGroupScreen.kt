@@ -2,6 +2,7 @@ package io.privkey.keep
 
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.util.Log
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -304,6 +305,8 @@ fun CreateGroupScreen(
     onDismiss: () -> Unit,
     createGroupState: CreateGroupState
 ) {
+    BackHandler(onBack = onDismiss)
+
     val context = LocalContext.current
     var isJoinMode by remember { mutableStateOf(false) }
 
@@ -411,6 +414,10 @@ private fun StartGroupMode(
     val duplicateMessage = stringResource(R.string.create_group_duplicate_participant)
     val rosterInvalidMessage = stringResource(R.string.create_group_roster_invalid)
     val scanParticipantTitle = stringResource(R.string.create_group_scan_participant_title)
+
+    // Past the form this device has a key the others may already have scanned, and a new
+    // attempt makes a different one, so only Cancel leaves.
+    BackHandler(enabled = phase != CoordPhase.Form) {}
 
     if (showScanner) {
         QrScannerScreen(
@@ -666,6 +673,9 @@ private fun JoinGroupMode(
     val rosterInvalidMessage = stringResource(R.string.create_group_roster_invalid)
     val scanSetupTitle = stringResource(R.string.create_group_scan_setup_title)
     val scanRosterTitle = stringResource(R.string.create_group_scan_roster_title)
+
+    // As in StartGroupMode, only Cancel leaves once this device has made its key.
+    BackHandler(enabled = phase != JoinPhase.ScanSetup) {}
 
     if (scanSetup) {
         QrScannerScreen(
@@ -981,6 +991,9 @@ private fun DkgRunView(
                 // affordance: the run continues on the account scope and a persisted
                 // share still lands, so exiting the screen is safe.
                 var cancelRequested by remember { mutableStateOf(false) }
+                // A stray Back must neither abandon nor cancel a ceremony the other devices
+                // are waiting on, so it does nothing until Cancel has been pressed.
+                BackHandler { if (cancelRequested) onDismiss() }
                 CircularProgressIndicator()
                 Spacer(modifier = Modifier.height(16.dp))
                 Text(

@@ -130,6 +130,8 @@ fun BunkerScreen(
     onDismiss: () -> Unit,
     discardOldSettings: suspend () -> Result<Unit>? = { null },
 ) {
+    BackHandler(onBack = onDismiss)
+
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var relays by remember { mutableStateOf<List<String>>(emptyList()) }
