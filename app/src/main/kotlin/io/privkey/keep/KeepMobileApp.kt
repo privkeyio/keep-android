@@ -564,7 +564,6 @@ class KeepMobileApp : Application() {
         synchronized(connectLock) {
             connectionJob?.cancel()
             reconnectJob?.cancel()
-            pinMismatchState = null
 
             connectionJob = applicationScope.launch {
                 runCatching {
@@ -579,6 +578,7 @@ class KeepMobileApp : Application() {
                 }
                     .onSuccess {
                         if (BuildConfig.DEBUG) Log.d(TAG, "Connection successful")
+                        updatePinMismatch(null)
                         withContext(Dispatchers.Main) { onSuccess() }
                     }
                     .onFailure { e ->
