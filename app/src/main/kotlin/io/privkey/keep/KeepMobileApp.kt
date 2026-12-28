@@ -620,11 +620,8 @@ class KeepMobileApp : Application() {
         DescriptorSessionManager.clearAll()
         withContext(Dispatchers.IO) {
             runAccountSwitchCleanup("clear app settings") { permissionStore?.clearAllAppSettings() }
-            runAccountSwitchCleanup("revoke permissions") { permissionStore?.revokeAllPermissions() }
+            clearApprovals()
             runAccountSwitchCleanup("clear velocity") { permissionStore?.clearAllVelocity() }
-            runAccountSwitchCleanup("clear caller trust") {
-                check(callerVerificationStore?.clearAllTrust() != false) { "not saved" }
-            }
             runAccountSwitchCleanup("clear auto-signing state") {
                 check(autoSigningSafeguards?.clearAll() != false) { "not saved" }
             }
@@ -699,6 +696,14 @@ class KeepMobileApp : Application() {
             // A wipe step that reports nothing is indistinguishable from a clean
             // one, which is what this file's own cleanup contract argues against.
             Log.e(TAG, "Per-app override markers could not be cleared")
+        }
+    }
+
+    /** Drops every saved permission and trusted caller, and anything still being approved. */
+    suspend fun clearApprovals() = withContext(Dispatchers.IO) {
+        runAccountSwitchCleanup("revoke permissions") { permissionStore?.revokeAllPermissions() }
+        runAccountSwitchCleanup("clear caller trust") {
+            check(callerVerificationStore?.clearAllTrust() != false) { "not saved" }
         }
     }
 

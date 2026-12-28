@@ -331,6 +331,7 @@ class MainActivity : FragmentActivity() {
                             },
                             onDismissPinMismatch = app::dismissPinMismatch,
                             onAccountSwitched = { app.onAccountSwitched() },
+                            onShareActivated = { app.clearApprovals() },
                             approverController = app::getApproverController,
                             approverUnreadable = app::isApproverUnreadable,
                             resetApprover = app::resetUnreadableApprover,
@@ -486,6 +487,7 @@ fun MainScreen(
     onRemoveCertificatePin: (String, String) -> CertPinRemoval? = { _, _ -> null },
     onDismissPinMismatch: () -> Unit = {},
     onAccountSwitched: suspend () -> Unit = {},
+    onShareActivated: suspend () -> Unit = {},
     approverController: () -> ApproverController? = { null },
     approverUnreadable: () -> Boolean = { false },
     resetApprover: () -> ApproverReset<ApproverController> = { ApproverReset.NotReset },
@@ -701,6 +703,7 @@ fun MainScreen(
             appContext = appContext,
             onBiometricRequest = onBiometricRequest,
             onAccountSwitched = onAccountSwitched,
+            onShareActivated = onShareActivated,
             onAccountDeleted = {
                 try {
                     permissionStore.logSelfEvent(AUDIT_OP_ACCOUNT_DELETE)

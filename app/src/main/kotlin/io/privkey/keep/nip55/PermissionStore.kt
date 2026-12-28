@@ -21,6 +21,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 private const val MINUTE_MS = 60 * 1000L
 private const val HOUR_MS = 60 * MINUTE_MS
@@ -92,6 +94,7 @@ class PermissionStore(private val database: Nip55Database) {
                 // the app stops being expired and that ALLOW auto-approves at the stored
                 // permission gate. A DENY is left alone: it is not part of what the window
                 // granted, and it has its own expiry. Nor is an explicit "always ask".
+                markRevoked(pkg)
                 dao.deleteGrantsForCaller(pkg)
             }
         }
@@ -163,8 +166,12 @@ class PermissionStore(private val database: Nip55Database) {
         autoSigning: AutoSigningSafeguards?
     ) {
         val expired = database.withTransaction {
-            (appSettingsDao.getSettings(callerPackage)?.isExpired() == true)
-                .also { if (it) dao.deleteGrantsForCaller(callerPackage) }
+            (appSettingsDao.getSettings(callerPackage)?.isExpired() == true).also {
+                if (it) {
+                    markRevoked(callerPackage)
+                    dao.deleteGrantsForCaller(callerPackage)
+                }
+            }
         }
         if (expired) retireSettingsRow(callerPackage, signPolicyStore, autoSigning)
     }
@@ -251,17 +258,43 @@ class PermissionStore(private val database: Nip55Database) {
         )?.toPermissionDecision()
     }
 
+    private val revokedAll = AtomicLong()
+    private val revocations = ConcurrentHashMap<String, Long>()
+
+    /**
+     * Changes whenever something [callerPackage] was allowed is withdrawn: a disconnect, an
+     * expired window, an account switch, or one permission removed or refused. In memory
+     * only, since an approval still being signed does not outlive the process either.
+     */
+    fun revocationMark(callerPackage: String): Long =
+        revokedAll.get() + (revocations[callerPackage] ?: 0L)
+
+    private fun markRevoked(callerPackage: String) {
+        revocations.merge(callerPackage, 1L, Long::plus)
+    }
+
+    /**
+     * Saves an allow. An approval can wait minutes on co-signers, so it passes the
+     * [revocationMark] it was given under as [approvedAt], and nothing is saved if that has
+     * changed since. Every revocation marks before it writes, so one this check misses still
+     * lands after the row.
+     */
     suspend fun grantPermission(
         callerPackage: String,
         requestType: Nip55RequestType,
         eventKind: Int?,
         duration: PermissionDuration,
-        relay: String = RELAY_NONE
+        relay: String = RELAY_NONE,
+        approvedAt: Long = revocationMark(callerPackage)
     ) {
         require(callerPackage.isNotBlank()) { "callerPackage must not be blank" }
         // Sensitive-kind FOREVER -> ONE_DAY clamp lives in Rust.
         val effectiveDuration = nip55EffectiveGrantDuration(eventKind, duration.toUniffi()).toDomain()
-        savePermission(callerPackage, requestType, eventKind, effectiveDuration, "allow", relay)
+        database.withTransaction {
+            if (revocationMark(callerPackage) == approvedAt) {
+                savePermission(callerPackage, requestType, eventKind, effectiveDuration, "allow", relay)
+            }
+        }
     }
 
     suspend fun denyPermission(
@@ -272,6 +305,7 @@ class PermissionStore(private val database: Nip55Database) {
         relay: String = RELAY_NONE
     ) {
         require(callerPackage.isNotBlank()) { "callerPackage must not be blank" }
+        if (duration.shouldPersist) markRevoked(callerPackage)
         savePermission(callerPackage, requestType, eventKind, duration, "deny", relay)
     }
 
@@ -304,7 +338,7 @@ class PermissionStore(private val database: Nip55Database) {
 
     suspend fun revokePermission(callerPackage: String, requestType: Nip55RequestType? = null, eventKind: Int? = null) {
         when {
-            requestType == null -> dao.deleteForCaller(callerPackage)
+            requestType == null -> revokeAllForApp(callerPackage)
             else -> dao.deleteForCallerAndTypeAndEventKind(callerPackage, requestType.name, eventKind ?: EVENT_KIND_GENERIC)
         }
     }
@@ -322,6 +356,7 @@ class PermissionStore(private val database: Nip55Database) {
         signPolicyStore: SignPolicyStore?,
         autoSigning: AutoSigningSafeguards?
     ): Boolean {
+        markRevoked(callerPackage)
         dao.deleteGrantsForCaller(callerPackage)
         val hasOverride = appSettingsDao.getSettings(callerPackage)?.signPolicyOverride != null
         val optedOut = optInCleared(autoSigning, callerPackage)
@@ -619,7 +654,10 @@ class PermissionStore(private val database: Nip55Database) {
     private fun liveRows(rows: List<Nip55Permission>, now: Long, nowElapsed: Long) =
         rows.filterNot { it.isExpired(nowElapsed, now) }
 
-    suspend fun deletePermission(id: Long) = dao.deleteById(id)
+    suspend fun deletePermission(id: Long) = database.withTransaction {
+        dao.getById(id)?.let { markRevoked(it.callerPackage) }
+        dao.deleteById(id)
+    }
 
     suspend fun updatePermissionDecision(
         id: Long,
@@ -644,6 +682,7 @@ class PermissionStore(private val database: Nip55Database) {
             if (permission.eventKind != kind) {
                 throw IllegalArgumentException("EventKind mismatch for permission $id")
             }
+            if (decision != PermissionDecision.ALLOW) markRevoked(callerPackage)
             val clamped = if (decision == PermissionDecision.ALLOW) clampOnAllow(permission) else null
             val updated = if (decision != PermissionDecision.ALLOW) {
                 dao.updateDecisionClearingLifetime(id, decision.toString())
@@ -719,9 +758,15 @@ class PermissionStore(private val database: Nip55Database) {
         }
     }
 
-    suspend fun revokeAllForApp(callerPackage: String) = dao.deleteForCaller(callerPackage)
+    suspend fun revokeAllForApp(callerPackage: String) {
+        markRevoked(callerPackage)
+        dao.deleteForCaller(callerPackage)
+    }
 
-    suspend fun revokeAllPermissions() = dao.deleteAll()
+    suspend fun revokeAllPermissions() {
+        val _ = revokedAll.incrementAndGet()
+        dao.deleteAll()
+    }
 
     /**
      * Wipe every app settings row on an account switch.

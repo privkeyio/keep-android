@@ -106,6 +106,7 @@ class UnreadableShareRemovalTest {
         appContext = context,
         onBiometricRequest = { _, _, cipher, onResult -> onResult(cipher) },
         onAccountSwitched = {},
+        onShareActivated = {},
         onAccountDeleted = {},
         onLiveNodeDropped = { nodeDrops++ },
         onStateChanged = {},

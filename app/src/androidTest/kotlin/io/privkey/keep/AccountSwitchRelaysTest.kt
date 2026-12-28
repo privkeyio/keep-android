@@ -18,6 +18,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.security.KeyStore
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * A switch saves the outgoing account's relays from what the app last read. Before any read
@@ -30,6 +31,7 @@ class AccountSwitchRelaysTest {
     private lateinit var storage: AndroidKeystoreStorage
     private lateinit var mobile: KeepMobile
     private val created = mutableListOf<String>()
+    private val activeWhen = CopyOnWriteArrayList<Pair<String, String?>>()
 
     @Before
     fun setup() {
@@ -61,6 +63,12 @@ class AccountSwitchRelaysTest {
         assertEquals(EDITED, mobile.getRelayConfig(created[0]).frostRelays)
     }
 
+    @Test
+    fun aSwitchClearsBeforeAndAfterTheKeyChanges() {
+        switchTo(created[1], currentRelays = null)
+        assertEquals(listOf("switched" to created[0], "activated" to created[1]), activeWhen.toList())
+    }
+
     private fun switchTo(key: String, currentRelays: List<String>?) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val dismissed = CompletableDeferred<Unit>()
@@ -71,7 +79,8 @@ class AccountSwitchRelaysTest {
                 coroutineScope = scope,
                 appContext = context,
                 onBiometricRequest = { _, _, cipher, onResult -> onResult(cipher) },
-                onAccountSwitched = {},
+                onAccountSwitched = { activeWhen += "switched" to storage.getActiveShareKey() },
+                onShareActivated = { activeWhen += "activated" to storage.getActiveShareKey() },
                 onAccountDeleted = {},
                 onLiveNodeDropped = {},
                 onStateChanged = {},
