@@ -57,6 +57,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -104,6 +105,9 @@ class KeepMobileApp : Application() {
     private var networkManager: NetworkConnectivityManager? = null
     private var signingNotificationManager: SigningNotificationManager? = null
     private var initError: String? = null
+    // Guards the two connect jobs and pinMismatchState together, so a connect that was cancelled
+    // cannot raise its warning after whatever cancelled it cleared the last one.
+    private val connectLock = Any()
     private var connectionJob: Job? = null
     private var reconnectJob: Job? = null
     private val initMutex = Mutex()
@@ -116,8 +120,9 @@ class KeepMobileApp : Application() {
         private set
     private val liveNode = LiveNodeTracker()
 
-    @Volatile
-    private var pinMismatch: PinMismatchInfo? = null
+    // Compose state, so the screen shows the warning when a connect raises it and drops it on
+    // dismiss.
+    private var pinMismatchState: PinMismatchInfo? by mutableStateOf(null)
 
     @Volatile
     private var killSwitchMigrationFailed: Boolean = false
@@ -490,7 +495,7 @@ class KeepMobileApp : Application() {
 
     fun getInitError(): String? = initError
 
-    fun getPinMismatch(): PinMismatchInfo? = pinMismatch
+    fun getPinMismatch(): PinMismatchInfo? = pinMismatchState
 
     fun updateBunkerService(account: String?, enabled: Boolean) {
         val mobile = keepMobile ?: return
@@ -555,38 +560,46 @@ class KeepMobileApp : Application() {
         val relays = getActiveRelays()
         if (relays.isEmpty()) return onError(getString(R.string.keep_mobile_no_relays_error))
 
-        connectionJob?.cancel()
-        reconnectJob?.cancel()
-        pinMismatch = null
-
         val connectId = UUID.randomUUID().toString()
-        connectionJob = applicationScope.launch {
-            runCatching {
-                store.setPendingCipher(connectId, cipher)
-                store.setRequestIdContext(connectId)
-                try {
-                    initializeConnection(mobile, relays)
-                } finally {
-                    store.clearRequestIdContext()
-                    store.clearPendingCipher(connectId)
-                }
-            }
-                .onSuccess {
-                    if (BuildConfig.DEBUG) Log.d(TAG, "Connection successful")
-                    withContext(Dispatchers.Main) { onSuccess() }
-                }
-                .onFailure { e ->
-                    if (isCancellationException(e)) return@onFailure
-                    if (BuildConfig.DEBUG) Log.e(TAG, "Failed to connect: ${e::class.simpleName}")
-                    pinMismatch = findPinMismatch(e)
-                    val errorMsg = if (pinMismatch != null) {
-                        getString(R.string.certificate_pin_mismatch_error)
-                    } else {
-                        getString(R.string.connection_failed_error)
+        synchronized(connectLock) {
+            connectionJob?.cancel()
+            reconnectJob?.cancel()
+            pinMismatchState = null
+
+            connectionJob = applicationScope.launch {
+                runCatching {
+                    store.setPendingCipher(connectId, cipher)
+                    store.setRequestIdContext(connectId)
+                    try {
+                        initializeConnection(mobile, relays)
+                    } finally {
+                        store.clearRequestIdContext()
+                        store.clearPendingCipher(connectId)
                     }
-                    withContext(Dispatchers.Main) { onError(errorMsg) }
                 }
+                    .onSuccess {
+                        if (BuildConfig.DEBUG) Log.d(TAG, "Connection successful")
+                        withContext(Dispatchers.Main) { onSuccess() }
+                    }
+                    .onFailure { e ->
+                        if (isCancellationException(e)) return@onFailure
+                        if (BuildConfig.DEBUG) Log.e(TAG, "Failed to connect: ${e::class.simpleName}")
+                        val mismatch = findPinMismatch(e)
+                        if (mismatch != null) updatePinMismatch(mismatch)
+                        val errorMsg = if (mismatch != null) {
+                            getString(R.string.certificate_pin_mismatch_error)
+                        } else {
+                            getString(R.string.connection_failed_error)
+                        }
+                        withContext(Dispatchers.Main) { onError(errorMsg) }
+                    }
+            }
         }
+    }
+
+    /** Sets the warning from a connect job, unless that job has been cancelled. */
+    private fun CoroutineScope.updatePinMismatch(mismatch: PinMismatchInfo?) {
+        synchronized(connectLock) { if (isActive) pinMismatchState = mismatch }
     }
 
     private suspend fun initializeConnection(mobile: KeepMobile, relays: List<String>) {
@@ -614,9 +627,11 @@ class KeepMobileApp : Application() {
      */
     suspend fun onAccountSwitched() {
         BunkerService.haltForAccountSwitch(this)
-        connectionJob?.cancel()
-        reconnectJob?.cancel()
-        pinMismatch = null
+        synchronized(connectLock) {
+            connectionJob?.cancel()
+            reconnectJob?.cancel()
+            pinMismatchState = null
+        }
         DescriptorSessionManager.clearAll()
         withContext(Dispatchers.IO) {
             runAccountSwitchCleanup("clear app settings") { permissionStore?.clearAllAppSettings() }
@@ -717,26 +732,32 @@ class KeepMobileApp : Application() {
         }
     }
 
+    /**
+     * A reconnect nobody asked for. It leaves a connect the user started to finish and report,
+     * and keeps a warning still on screen, since it may fail before it can raise that again.
+     */
     fun reconnectRelays() {
         val mobile = keepMobile ?: return
         val store = storage ?: return
         val relays = getActiveRelays()
         if (!store.hasShare() || relays.isEmpty()) return
 
-        reconnectJob?.cancel()
-        connectionJob?.cancel()
-        pinMismatch = null
+        synchronized(connectLock) {
+            if (connectionJob?.isActive == true) return
+            reconnectJob?.cancel()
 
-        reconnectJob = applicationScope.launch {
-            runCatching { initializeConnection(mobile, relays) }
-                .onSuccess {
-                    if (BuildConfig.DEBUG) Log.d(TAG, "Reconnection successful")
-                }
-                .onFailure { e ->
-                    if (isCancellationException(e)) return@onFailure
-                    if (BuildConfig.DEBUG) Log.e(TAG, "Failed to reconnect relays: ${e::class.simpleName}")
-                    pinMismatch = findPinMismatch(e)
-                }
+            reconnectJob = applicationScope.launch {
+                runCatching { initializeConnection(mobile, relays) }
+                    .onSuccess {
+                        if (BuildConfig.DEBUG) Log.d(TAG, "Reconnection successful")
+                        updatePinMismatch(null)
+                    }
+                    .onFailure { e ->
+                        if (isCancellationException(e)) return@onFailure
+                        if (BuildConfig.DEBUG) Log.e(TAG, "Failed to reconnect relays: ${e::class.simpleName}")
+                        findPinMismatch(e)?.let { updatePinMismatch(it) }
+                    }
+            }
         }
     }
 
@@ -851,8 +872,11 @@ class KeepMobileApp : Application() {
         keepMobile?.removeCertificatePinCompat(hostname, spkiHash)
             ?.also { onLiveNodeDropped() }
 
-    fun dismissPinMismatch() {
-        pinMismatch = null
+    /** Drops the warning for [hostname], but not one raised since for another host. */
+    fun dismissPinMismatch(hostname: String) {
+        synchronized(connectLock) {
+            if (pinMismatchState?.hostname == hostname) pinMismatchState = null
+        }
     }
 
     private fun findPinMismatch(e: Throwable): PinMismatchInfo? =
