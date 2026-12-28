@@ -72,6 +72,10 @@ class PinStore(private val context: Context) {
         private const val KEY_LAST_LOCKOUT_CLEARED = "last_lockout_cleared"
         private const val KEY_LAST_LOCKOUT_CLEARED_REALTIME = "last_lockout_cleared_realtime"
         private const val KEY_LOCKOUT_EPOCH = "lockout_epoch"
+
+        // Written rather than removed. A file holding entries from an older key reports
+        // every removal of an absent key as failed, which made a saved PIN read as not saved.
+        private const val NO_REALTIME_ANCHOR = -1L
         private const val KEY_BIOMETRIC_RESET_REQUIRED = "biometric_reset_required"
 
         const val MIN_PIN_LENGTH = 4
@@ -228,7 +232,7 @@ class PinStore(private val context: Context) {
                 .putLong(KEY_LOCKOUT_WALL_CLOCK, 0)
                 .putLong(KEY_LOCKOUT_DURATION, 0)
                 .putLong(KEY_LAST_LOCKOUT_CLEARED, 0)
-                .remove(KEY_LAST_LOCKOUT_CLEARED_REALTIME)
+                .putLong(KEY_LAST_LOCKOUT_CLEARED_REALTIME, NO_REALTIME_ANCHOR)
                 .putInt(KEY_LOCKOUT_EPOCH, 0)
                 .putBoolean(KEY_BIOMETRIC_RESET_REQUIRED, false)
                 .commit()
@@ -327,7 +331,7 @@ class PinStore(private val context: Context) {
             .putLong(KEY_LOCKOUT_WALL_CLOCK, 0)
             .putLong(KEY_LOCKOUT_DURATION, 0)
             .putLong(KEY_LAST_LOCKOUT_CLEARED, 0)
-            .remove(KEY_LAST_LOCKOUT_CLEARED_REALTIME)
+            .putLong(KEY_LAST_LOCKOUT_CLEARED_REALTIME, NO_REALTIME_ANCHOR)
             .putInt(KEY_LOCKOUT_EPOCH, 0)
             .putBoolean(KEY_BIOMETRIC_RESET_REQUIRED, false)
             .commit()
@@ -517,7 +521,7 @@ class PinStore(private val context: Context) {
         if (lastCleared == 0L) return
 
         // Unreadable or absent restarts the window, which never lowers the level.
-        val lastClearedRealtime = prefs.readLong(KEY_LAST_LOCKOUT_CLEARED_REALTIME).resolve(ifAbsent = -1, ifUnreadable = -1)
+        val lastClearedRealtime = prefs.readLong(KEY_LAST_LOCKOUT_CLEARED_REALTIME).resolve(ifAbsent = NO_REALTIME_ANCHOR, ifUnreadable = NO_REALTIME_ANCHOR)
         val decay = decayLockoutLevel(
             level = currentLevel,
             anchorWall = lastCleared,

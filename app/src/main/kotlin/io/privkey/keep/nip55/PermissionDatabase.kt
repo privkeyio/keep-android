@@ -36,6 +36,8 @@ abstract class Nip55Database : RoomDatabase() {
         private const val KEY_AUDIT_TAMPER = "audit_tamper_detected"
         private const val KEY_AUDIT_CLEAR_PENDING = "audit_clear_pending"
         private const val KEY_AUDIT_ANCHOR_STATE = "audit_anchor_state"
+        private val EARLIER_ANCHOR_KEYS =
+            listOf(KEY_AUDIT_ANCHOR_HASH, KEY_AUDIT_ANCHOR_COUNT, KEY_AUDIT_TAMPER, KEY_AUDIT_CLEAR_PENDING)
 
         @Volatile
         private var hmacKey: ByteArray? = null
@@ -380,13 +382,12 @@ abstract class Nip55Database : RoomDatabase() {
             return synchronized(anchorLock) {
                 val prefs = getEncryptedPrefs(ctx)
                 val next = change(readAuditAnchorState(prefs))
-                prefs.edit()
+                val edit = prefs.edit()
                     .putString(KEY_AUDIT_ANCHOR_STATE, encodeAuditAnchorState(next.anchor, next.flagged, next.clearPending))
-                    .remove(KEY_AUDIT_ANCHOR_HASH)
-                    .remove(KEY_AUDIT_ANCHOR_COUNT)
-                    .remove(KEY_AUDIT_TAMPER)
-                    .remove(KEY_AUDIT_CLEAR_PENDING)
-                    .commit()
+                // Only what is there. A file still holding entries from the oldest versions
+                // reports removing an absent key as failed, and this result stops appends.
+                EARLIER_ANCHOR_KEYS.filter { prefs.readString(it) != PrefRead.Absent }.forEach { edit.remove(it) }
+                edit.commit()
             }
         }
 

@@ -382,6 +382,25 @@ class AuditChainVerificationTest {
     }
 
     @Test
+    fun aFileHoldingEntriesFromTheOldestVersionsStillTakesItsFirstAppend() = runBlocking {
+        // Such a file is marked for good, and removing an absent key from it reports failure.
+        val cached = Nip55Database::class.java.getDeclaredField("auditPrefs").apply { isAccessible = true }
+        val live = cached.get(null)
+        val raw = context.getSharedPreferences(DB_PREFS, Context.MODE_PRIVATE)
+        raw.edit().putString("__stranded_epoch__", "1").commit()
+        try {
+            cached.set(null, null)
+            assertFalse("the file has to be marked", prefs().edit().remove("never_written").commit())
+            store.logOperation("com.test.app", Nip55RequestType.SIGN_EVENT, 1, "allow", wasAutomatic = false)
+            assertEquals(1, store.getAuditLogCount())
+            assertTrue(Nip55Database.resetAuditAnchor())
+        } finally {
+            raw.edit().remove("__stranded_epoch__").commit()
+            cached.set(null, live)
+        }
+    }
+
+    @Test
     fun theFirstAppendPinsAnEmptyAnchorBeforeItsRow() = runBlocking {
         // An append that fails inside its transaction leaves whatever was pinned before
         // it, which has to be an anchor, or a crash after a first insert reads as tamper.
