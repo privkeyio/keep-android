@@ -1,18 +1,26 @@
 package io.privkey.keep.nip55
 
-import android.accessibilityservice.AccessibilityService
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.view.accessibility.AccessibilityNodeInfo
+import android.view.View
+import android.view.ViewGroup
+import android.view.inspector.WindowInspector
+import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.core.content.ContextCompat
+import androidx.core.view.children
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.privkey.keep.KeepMobileApp
 import io.privkey.keep.MainActivity
 import io.privkey.keep.R
+import io.privkey.keep.pressBackOnDialog
 import io.privkey.keep.storage.PinRecord
 import io.privkey.keep.storage.PinStore
 import io.privkey.keep.storage.PrefRead
@@ -32,6 +40,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Cross-process coverage of the NIP-55 provider's post-caller-gate branches (gh #374).
@@ -480,23 +489,23 @@ class Nip55CrossProcessRequestInstrumentedTest {
                         .putExtra(UnansweredRequestNotifier.EXTRA_PACKAGE, "com.example.forged")
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
                 )
-                assertTrue("the main screen must open", screenShows(context.getString(R.string.settings_kill_switch_title), 10_000))
+                assertScreenShows("the main screen must open", context.getString(R.string.settings_kill_switch_title))
                 assertTrue("a forged request must open nothing", !screenShows("com.example.forged", 2_000))
 
                 // An account being created must survive the tap. Its words are already on paper.
                 press(R.string.main_create_account_button)
-                assertTrue(screenShows(context.getString(R.string.create_account_generated_hint), 10_000))
+                assertScreenShows("account creation must open", context.getString(R.string.create_account_generated_hint))
                 press(R.string.common_next)
-                assertTrue(screenShows(context.getString(R.string.create_account_seed_warning), 10_000))
+                assertScreenShows("the words must show", context.getString(R.string.create_account_seed_warning))
                 val words = screenTexts()
                 assertTrue("the words must be readable here", words.size > 12)
 
                 posted.notification.contentIntent.send()
-                assertTrue("the tap must open the app's page", screenShows(clientPkg, 10_000))
-                InstrumentationRegistry.getInstrumentation().uiAutomation
-                    .performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-                assertTrue("Back must return to it", screenShows(context.getString(R.string.create_account_seed_warning), 10_000))
-                assertTrue("the same words must still be there", words == screenTexts())
+                assertScreenShows("the tap must open the app's page", clientPkg)
+                pressBackOnDialog()
+                val deadline = System.currentTimeMillis() + 10_000
+                while (screenTexts() != words && System.currentTimeMillis() < deadline) Thread.sleep(200)
+                assertTrue("Back must return to the same words", words == screenTexts())
             } finally {
                 onboarding.setCompleted(wasCompleted)
             }
@@ -506,31 +515,48 @@ class Nip55CrossProcessRequestInstrumentedTest {
     }
 
     private fun screenShows(text: String, timeoutMs: Long): Boolean {
-        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
-            if (holdsText(automation.rootInActiveWindow, text)) return true
+            if (screenTexts().any { text in it }) return true
             Thread.sleep(200)
         }
         return false
     }
 
-    private fun nodes(node: AccessibilityNodeInfo?): List<AccessibilityNodeInfo> =
-        if (node == null) emptyList() else listOf(node) + (0 until node.childCount).flatMap { nodes(node.getChild(it)) }
+    private fun assertScreenShows(message: String, text: String) {
+        val shown = screenShows(text, 10_000)
+        assertTrue("$message, but it shows ${screenTexts()}", shown)
+    }
 
-    private fun screenTexts() = nodes(InstrumentationRegistry.getInstrumentation().uiAutomation.rootInActiveWindow)
-        .mapNotNull { it.text?.toString() }
+    // Read from Keep's own windows. The accessibility tree of the active window can be
+    // another window's, such as a notification popping up, or an outdated copy.
+    private fun <T> onScreen(block: (List<SemanticsNode>) -> T): T {
+        val result = AtomicReference<T>()
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val roots = WindowInspector.getGlobalWindowViews().filter { it.isAttachedToWindow }.flatMap(::composeRoots)
+            result.set(block(roots.flatMap { nodes(it.semanticsOwner.rootSemanticsNode) }))
+        }
+        return result.get()
+    }
+
+    private fun composeRoots(view: View): List<ViewRootForTest> =
+        listOfNotNull(view as? ViewRootForTest) +
+            ((view as? ViewGroup)?.children?.flatMap { composeRoots(it) }?.toList() ?: emptyList())
+
+    private fun nodes(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::nodes)
+
+    private fun texts(node: SemanticsNode) = node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
+
+    private fun screenTexts(): List<String> = onScreen { all -> all.flatMap(::texts) }
 
     private fun press(label: Int) {
         val text = context.getString(label)
-        val root = InstrumentationRegistry.getInstrumentation().uiAutomation.rootInActiveWindow
-        val button = nodes(root).first { node -> node.isClickable && nodes(node).any { it.text?.toString() == text } }
-        assertTrue("press $text", button.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        val pressed = onScreen { all ->
+            all.firstOrNull { text in texts(it) && SemanticsActions.OnClick in it.config }
+                ?.config?.get(SemanticsActions.OnClick)?.action?.invoke()
+        }
+        assertEquals("press $text on ${screenTexts()}", true, pressed)
     }
-
-    // Walked by hand, since a search by text does not reach Compose content.
-    private fun holdsText(node: AccessibilityNodeInfo?, text: String): Boolean =
-        node != null && (node.text?.contains(text) == true || (0 until node.childCount).any { holdsText(node.getChild(it), text) })
 
     // An opted-in caller whose limit state will not decrypt: the core rewrites it as reached
     // and the request goes to the user, and the pause is in the event log in every build.
