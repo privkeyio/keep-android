@@ -476,7 +476,6 @@ class Nip55CrossProcessRequestInstrumentedTest {
                 onboarding.setCompleted(true)
                 context.startActivity(
                     Intent(context, MainActivity::class.java)
-                        .setAction(UnansweredRequestNotifier.ACTION_SHOW_APP)
                         .putExtra(UnansweredRequestNotifier.EXTRA_PACKAGE, "com.example.forged")
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
                 )

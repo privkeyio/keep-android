@@ -12,9 +12,8 @@ import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import io.privkey.keep.MainActivity
 import io.privkey.keep.R
-import io.privkey.keep.nip46.stripInvisibleAndCap
+import io.privkey.keep.nip46.nostrconnectDisplayName
 import io.privkey.keep.uniffi.Nip55RequestType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -45,6 +44,26 @@ internal class UnansweredRequests(
     private val waiting = HashMap<String, LinkedHashMap<Request, Long>>()
     private val screens = HashMap<Any, Screen>()
     private val notifiedAt = HashMap<String, Long>()
+    private val reportedAt = HashMap<Pair<String, Nip55RequestType>, Long>()
+
+    /** Whether to log the request: once per app and type every [quietMs], so none can flood the log. */
+    @Synchronized
+    fun shouldLog(callerPackage: String, type: Nip55RequestType): Boolean {
+        val time = now()
+        if (reportedAt[callerPackage to type]?.let { time - it < quietMs } == true) return false
+        reportedAt[callerPackage to type] = time
+        return true
+    }
+
+    /** Forgets every app, and returns the ones notified about. */
+    @Synchronized
+    fun reset(): Set<String> {
+        val notified = notifiedAt.keys.toSet()
+        waiting.clear()
+        notifiedAt.clear()
+        reportedAt.clear()
+        return notified
+    }
 
     @Synchronized
     fun needsApproval(callerPackage: String, type: Nip55RequestType, content: String) {
@@ -89,10 +108,6 @@ internal class UnansweredRequests(
         notifiedAt[callerPackage] = time
         notify(callerPackage, latest.type)
     }
-
-    /** Whether [callerPackage] was notified about, so a tap can be told from a forged intent. */
-    @Synchronized
-    fun wasNotified(callerPackage: String): Boolean = callerPackage in notifiedAt
 
     // The public key request has no content of its own, and apps fill it in differently.
     private fun requestOf(type: Nip55RequestType, content: String) =
@@ -142,14 +157,13 @@ internal class UnansweredRequestNotifier(private val context: Context) {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
         ) return
-        val appLabel = stripInvisibleAndCap(
+        val appLabel = nostrconnectDisplayName(
             runCatching {
                 val pm = context.packageManager
                 pm.getApplicationLabel(pm.getApplicationInfo(callerPackage, 0)).toString()
-            }.getOrDefault("")
-        ).ifBlank { callerPackage }
-        val intent = Intent(context, MainActivity::class.java)
-            .setAction(ACTION_SHOW_APP)
+            }.getOrNull()
+        ) ?: callerPackage
+        val intent = Intent().setClassName(context, SHOW_APP_ALIAS)
             .setIdentifier(callerPackage)
             .putExtra(EXTRA_PACKAGE, callerPackage)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -166,7 +180,7 @@ internal class UnansweredRequestNotifier(private val context: Context) {
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(context.getString(R.string.notification_unanswered_title, appLabel))
             .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setStyle(NotificationCompat.BigTextStyle().bigText("$text\n$callerPackage"))
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(lockScreen)
             .setAutoCancel(true)
@@ -176,7 +190,8 @@ internal class UnansweredRequestNotifier(private val context: Context) {
     }
 
     companion object {
-        const val ACTION_SHOW_APP = "io.privkey.keep.action.SHOW_APP"
+        // Not exported, so only Keep's own notification can open an app's page.
+        const val SHOW_APP_ALIAS = "io.privkey.keep.ShowApp"
         const val EXTRA_PACKAGE = "extra_package"
         const val CHANNEL_ID = "unanswered_requests"
         const val NOTIFICATION_ID = 0x4B43

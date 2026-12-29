@@ -37,10 +37,8 @@ class UnansweredRequestsTest {
         requests.needsApproval(APP, SIGN_EVENT, "a")
         advance(3)
         assertTrue(notified.isEmpty())
-        assertFalse(requests.wasNotified(APP))
         advance(1)
         assertEquals(listOf("$APP SIGN_EVENT"), notified)
-        assertTrue(requests.wasNotified(APP))
     }
 
     @Test
@@ -118,6 +116,26 @@ class UnansweredRequestsTest {
         requests.needsApproval(APP, SIGN_EVENT, "later")
         advance(4)
         assertEquals(3, notified.size)
+    }
+
+    @Test
+    fun aRepeatedRequestIsLoggedOncePerQuietPeriod() {
+        assertTrue(requests.shouldLog(APP, SIGN_EVENT))
+        assertFalse(requests.shouldLog(APP, SIGN_EVENT))
+        assertTrue(requests.shouldLog(APP, NIP44_DECRYPT))
+        assertTrue(requests.shouldLog(OTHER, SIGN_EVENT))
+        advance(100)
+        assertTrue(requests.shouldLog(APP, SIGN_EVENT))
+    }
+
+    @Test
+    fun aResetForgetsWaitingRequestsAndNamesTheAppsNotifiedAbout() {
+        requests.needsApproval(APP, SIGN_EVENT, "a")
+        advance(4)
+        requests.needsApproval(OTHER, SIGN_EVENT, "a")
+        assertEquals(setOf(APP), requests.reset())
+        advance(50)
+        assertEquals(1, notified.size)
     }
 
     private companion object {

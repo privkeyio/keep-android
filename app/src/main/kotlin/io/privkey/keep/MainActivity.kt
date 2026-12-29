@@ -101,11 +101,10 @@ class MainActivity : FragmentActivity() {
     private var approverRequested by mutableStateOf(false)
     private var appRequested by mutableStateOf<String?>(null)
 
-    // This activity is exported, so only an app Keep itself notified about is opened.
+    // Other apps can start this activity, but not under the alias the notification uses.
     private fun requestedApp(intent: Intent?): String? =
-        intent?.takeIf { it.action == UnansweredRequestNotifier.ACTION_SHOW_APP }
+        intent?.takeIf { it.component?.className == UnansweredRequestNotifier.SHOW_APP_ALIAS }
             ?.getStringExtra(UnansweredRequestNotifier.EXTRA_PACKAGE)
-            ?.takeIf { (application as? KeepMobileApp)?.unansweredRequests?.wasNotified(it) == true }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -630,10 +629,10 @@ fun MainScreen(
             onApproverRequestHandled()
         }
     }
+    var notifiedApp by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(appRequested) {
         if (appRequested != null) {
-            selectedAppPackage = appRequested
-            showConnectedApps = true
+            notifiedApp = appRequested
             onAppRequestHandled()
         }
     }
@@ -1008,6 +1007,19 @@ fun MainScreen(
             backgroundServiceEnabled = foregroundServiceEnabled,
             onDismiss = { approver = null }
         )
+        return
+    }
+
+    // Ahead of every other screen, so the tap always shows it and Back returns to what was open.
+    notifiedApp?.let { pkg ->
+        key(pkg) {
+            AppPermissionsScreen(
+                packageName = pkg,
+                permissionStore = permissionStore,
+                signPolicyStore = signPolicyStore,
+                onDismiss = { notifiedApp = null }
+            )
+        }
         return
     }
 

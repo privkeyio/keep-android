@@ -655,6 +655,7 @@ class KeepMobileApp : Application() {
         withContext(Dispatchers.IO) {
             runAccountSwitchCleanup("clear app settings") { permissionStore?.clearAllAppSettings() }
             clearApprovals()
+            unansweredRequests.reset().forEach(unansweredRequestNotifier::cancel)
             runAccountSwitchCleanup("clear velocity") { permissionStore?.clearAllVelocity() }
             runAccountSwitchCleanup("clear auto-signing state") {
                 check(autoSigningSafeguards?.clearAll() != false) { "not saved" }

@@ -1,6 +1,7 @@
 package io.privkey.keep.nip55
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.util.Log
 import android.view.WindowManager
@@ -397,9 +398,13 @@ class Nip55Activity : FragmentActivity() {
         val uri = uriStr ?: return null
         val h = handler ?: return null
 
-        val parsed = runCatching { h.parseIntentUri(uri) }.getOrNull()
-            ?: (if (uri.startsWith("nostrsigner:")) parseRequestFromExtras(intent, uri) else null)
-            ?: return null
+        // The core reads only a request carried whole in the URI. Given one that carries its
+        // type in the extras, it would answer with a public key request instead.
+        val parsed = if (intent.hasExtra("type")) {
+            parseRequestFromExtras(intent, uri)
+        } else {
+            runCatching { h.parseIntentUri(uri) }.getOrNull()
+        } ?: return null
 
         if (BuildConfig.DEBUG) Log.d(TAG, "Parsed request: type=${parsed.requestType.name}, contentLen=${parsed.content.length}, pubkey=${parsed.pubkey?.take(8)}")
         return parsed
@@ -428,7 +433,7 @@ class Nip55Activity : FragmentActivity() {
         if (isV3 && v3Kind == null) return null
         val v3Scope = extras.getString("scope") ?: ""
         if (v3Scope.length > MAX_EXTRA_LENGTH) return null
-        val uriBody = android.net.Uri.parse(uri).schemeSpecificPart?.substringBefore('?') ?: ""
+        val uriBody = requestContent(uri)
         val content = if (uriBody.isNotEmpty()) {
             uriBody
         } else {
@@ -1007,4 +1012,16 @@ class Nip55Activity : FragmentActivity() {
         setResult(RESULT_CANCELED, resultIntent)
         finish()
     }
+}
+
+private val PERCENT_ENCODED = Regex("[\\x21-\\x7E&&[^\"#<>\\\\^`{|}]]*%[0-9A-Fa-f]{2}[\\x21-\\x7E&&[^\"#<>\\\\^`{|}]]*")
+
+/**
+ * What a nostrsigner URI asks to be signed, encrypted or decrypted. Apps send it either as
+ * it is or percent-encoded. Encoded content has no bare question mark, so one starts the
+ * query. Content sent as it is may hold any character, NIP-04's "?iv=" and hashtags included.
+ */
+internal fun requestContent(uri: String): String {
+    val body = uri.substringAfter(':', "")
+    return if (PERCENT_ENCODED.matches(body)) Uri.decode(body.substringBefore('?')) else body
 }

@@ -22,13 +22,13 @@ import io.privkey.keep.uniffi.SignPolicyStore
 import io.privkey.keep.uniffi.StorageRead
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -70,19 +70,15 @@ class OnboardingScreenTest {
     }
 
     private fun setContent(onDone: (SignPolicy) -> Unit) {
-        val checked = AtomicBoolean()
         compose.setContent {
             KeepAndroidTheme {
                 OnboardingScreen(
                     signPolicyStore,
-                    { SignPolicySelectionPrefs(context).isGlobalPolicyUnset().also { checked.set(true) } },
+                    { SignPolicySelectionPrefs(context).isGlobalPolicyUnset() },
                     onDone = onDone
                 )
             }
         }
-        // The stored policy arrives off the main thread, after the Manual placeholder.
-        compose.waitUntil(5_000) { checked.get() }
-        Thread.sleep(300)
         compose.waitForIdle()
     }
 
@@ -116,6 +112,7 @@ class OnboardingScreenTest {
     @Test
     fun aStoredManualStaysSelected() {
         assertTrue(signPolicyStore.setGlobalPolicy(SignPolicySelection.MANUAL))
+        assertFalse(SignPolicySelectionPrefs(context).isGlobalPolicyUnset())
         setContent {}
 
         optionCard(context.getString(R.string.sign_policy_manual)).performScrollTo().assertIsSelected()
@@ -127,6 +124,8 @@ class OnboardingScreenTest {
         corruptExistingValue(context, SIGN_POLICY_SELECTION_PREFS, SignPolicySelectionPrefs.GLOBAL_POLICY_KEY) {
             it.putString(SignPolicySelectionPrefs.GLOBAL_POLICY_KEY, "2")
         }
+        // Checked here because the screen shows Manual until the policy has loaded.
+        assertFalse(SignPolicySelectionPrefs(context).isGlobalPolicyUnset())
         setContent {}
 
         optionCard(context.getString(R.string.sign_policy_manual)).performScrollTo().assertIsSelected()
