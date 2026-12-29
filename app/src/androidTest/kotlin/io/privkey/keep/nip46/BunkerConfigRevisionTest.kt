@@ -59,6 +59,15 @@ class BunkerConfigRevisionTest {
         assertEquals(listOf(FIRST, LISTED_SINCE), mobile.getBunkerConfig().authorizedClients)
     }
 
+    // The core may have listed the client in a pairing that spent the link it was given.
+    @Test
+    fun aSaveWithNoReadBehindItCannotDropAClient() {
+        assertThrows(KeepMobileException.BunkerConfigChanged::class.java) {
+            mobile.saveBunkerConfig(BunkerConfigInfo(false, emptyList()))
+        }
+        assertEquals(listOf(FIRST), mobile.getBunkerConfig().authorizedClients)
+    }
+
     @Test
     fun aToggleRacingAListingKeepsTheNewClient() = runBlocking {
         var runs = 0
@@ -80,7 +89,7 @@ class BunkerConfigRevisionTest {
             runBlocking {
                 BunkerConfigStore.update(mobile, mobile.getBunkerConfig().account) { current ->
                     runs++
-                    mobile.saveBunkerConfig(BunkerConfigInfo(false, listOf(FIRST, "%064x".format(runs + 10))))
+                    mobile.saveBunkerConfig(mobile.getBunkerConfig().copy(authorizedClients = listOf(FIRST, "%064x".format(runs + 10))))
                     current.copy(enabled = true)
                 }
             }

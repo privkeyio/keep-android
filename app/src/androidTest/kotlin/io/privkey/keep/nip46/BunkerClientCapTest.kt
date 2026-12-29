@@ -95,7 +95,7 @@ class BunkerClientCapTest {
         BunkerService.revokeClientsOverCap(context, mobile, mobile.getBunkerConfig().account)
 
         assertEquals(kept, mobile.getBunkerConfig().authorizedClients)
-        mobile.saveBunkerConfig(BunkerConfigInfo(true, kept))
+        mobile.saveBunkerConfig(mobile.getBunkerConfig().copy(enabled = true))
         assertEquals(true, mobile.getBunkerConfig().enabled)
     }
 

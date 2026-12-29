@@ -60,20 +60,20 @@ class NostrConnectPermsTest {
     @Test
     fun aRevokeBeforeTheAcceptDoesNotBlockIt() {
         val pk = "a".repeat(64)
-        assertTrue(admitsNostrconnectClient(listOf(pk.uppercase()), pk, generation = 5, everyClientRevokedAt = 5, clientRevokedAt = 4))
+        assertTrue(admitsListedClient(listOf(pk.uppercase()), pk, generation = 5, everyClientRevokedAt = 5, clientRevokedAt = 4))
     }
 
     @Test
     fun aRevokeAfterTheAcceptWins() {
         val pk = "a".repeat(64)
-        assertFalse(admitsNostrconnectClient(emptyList(), pk, generation = 5, everyClientRevokedAt = 0, clientRevokedAt = null))
-        assertFalse(admitsNostrconnectClient(listOf(pk), pk, generation = 5, everyClientRevokedAt = 0, clientRevokedAt = 6))
-        assertFalse(admitsNostrconnectClient(listOf(pk), pk, generation = 5, everyClientRevokedAt = 6, clientRevokedAt = null))
+        assertFalse(admitsListedClient(emptyList(), pk, generation = 5, everyClientRevokedAt = 0, clientRevokedAt = null))
+        assertFalse(admitsListedClient(listOf(pk), pk, generation = 5, everyClientRevokedAt = 0, clientRevokedAt = 6))
+        assertFalse(admitsListedClient(listOf(pk), pk, generation = 5, everyClientRevokedAt = 6, clientRevokedAt = null))
     }
 
     @Test
     fun aRevokeOfAnotherClientDoesNotCount() {
         val pk = "a".repeat(64)
-        assertTrue(admitsNostrconnectClient(listOf("b".repeat(64), pk), pk, generation = 5, everyClientRevokedAt = 0, clientRevokedAt = null))
+        assertTrue(admitsListedClient(listOf("b".repeat(64), pk), pk, generation = 5, everyClientRevokedAt = 0, clientRevokedAt = null))
     }
 }
