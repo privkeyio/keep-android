@@ -16,7 +16,7 @@ import java.security.MessageDigest
 class CallerVerificationStore(context: Context) {
 
     companion object {
-        private const val PREFS_NAME = "nip55_caller_verification"
+        internal const val PREFS_NAME = "nip55_caller_verification"
         private const val KEY_PREFIX_SIGNATURE = "sig_"
     }
 

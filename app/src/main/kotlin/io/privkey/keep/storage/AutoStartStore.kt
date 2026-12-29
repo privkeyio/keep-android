@@ -11,6 +11,7 @@ class AutoStartStore(context: Context) {
     }
 
     private val prefs: SharedPreferences = run {
+        KeystoreEncryptedPrefs.resetIfDamaged(context, PREFS_NAME)
         val newPrefs = KeystoreEncryptedPrefs.create(context, PREFS_NAME)
         LegacyPrefsMigration.migrateIfNeeded(context, PREFS_NAME, newPrefs)
     }
