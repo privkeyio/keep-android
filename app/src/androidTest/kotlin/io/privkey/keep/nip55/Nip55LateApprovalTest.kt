@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -112,6 +113,8 @@ class Nip55LateApprovalTest {
                 if (thenDisconnect) runBlocking { permissions.revokeAllForApp(caller) }
             }
             assertEquals(GROUP_HEX, scenario.result.resultData.getStringExtra("result"))
+            // Closing a scenario whose activity is still finishing itself stalls for 45 seconds.
+            compose.waitUntil(10_000) { scenario.state == Lifecycle.State.DESTROYED }
         }
     }
 

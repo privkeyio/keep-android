@@ -7,6 +7,7 @@ import android.util.Log
 import io.privkey.keep.BuildConfig
 import io.privkey.keep.storage.KeystoreEncryptedPrefs
 import io.privkey.keep.storage.LegacyPrefsMigration
+import io.privkey.keep.storage.fsyncDir
 import io.privkey.keep.uniffi.Nip55CallerVerification
 import io.privkey.keep.uniffi.Nip55NonceResult
 import io.privkey.keep.uniffi.Nip55NonceStore
@@ -26,7 +27,8 @@ class CallerVerificationStore(context: Context) {
     private val nonceStore = Nip55NonceStore()
 
     private val prefs = run {
-        val newPrefs = KeystoreEncryptedPrefs.create(context, PREFS_NAME)
+        // Synced, so trust cleared on an account switch cannot come back after a power loss.
+        val newPrefs = KeystoreEncryptedPrefs.create(context, PREFS_NAME, ::fsyncDir)
         LegacyPrefsMigration.migrateIfNeeded(context, PREFS_NAME, newPrefs)
     }
 

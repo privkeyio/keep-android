@@ -212,6 +212,39 @@ class Nip55CrossProcessRequestInstrumentedTest {
         assertEquals("Invalid public key", r.row0)
     }
 
+    // --- Another account's approvals: refused and wiped, never used ---
+
+    @Test
+    fun crossProcess_approvalsOfAnotherAccount_areRefusedAndWiped() {
+        val store = app().getPermissionStore()!!
+        val dao = Nip55Database.getInstance(context).permissionDao()
+        val original = AppSignPolicyOverrides.activeAccount
+        try {
+            AppSignPolicyOverrides.activeAccount = { "account-a" }
+            runBlocking {
+                dao.setOwner(Nip55ApprovalOwner(account = "account-a"))
+                store.denyPermission(clientPkg, Nip55RequestType.SIGN_EVENT, 1, PermissionDuration.FOREVER)
+            }
+            val projection = arrayOf("""{"kind":1,"content":"gm","tags":[]}""", "", "")
+            assertEquals(listOf("rejected"), parse(runClientQuery(rid("owner-a"), "io.privkey.keep.SIGN_EVENT", projection)).cols)
+
+            AppSignPolicyOverrides.activeAccount = { "account-b" }
+            val r = parse(runClientQuery(rid("owner-b"), "io.privkey.keep.SIGN_EVENT", projection))
+            assertEquals(listOf("error"), r.cols)
+            assertEquals(STORE_UNAVAILABLE_MESSAGE, r.row0)
+            val deadline = System.currentTimeMillis() + 10_000
+            while (runBlocking { dao.getOwner() } != "account-b" && System.currentTimeMillis() < deadline) Thread.sleep(50)
+            assertEquals("the wipe must have run", "account-b", runBlocking { dao.getOwner() })
+            assertTrue(runBlocking { store.getPermissionsForCaller(clientPkg) }.isEmpty())
+        } finally {
+            AppSignPolicyOverrides.activeAccount = original
+            runBlocking {
+                store.revokeAllForApp(clientPkg)
+                dao.deleteOwner()
+            }
+        }
+    }
+
     // --- Rejected: a per-app DENY decision maps to the rejected-cursor contract ---
 
     @Test

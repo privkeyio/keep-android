@@ -222,6 +222,10 @@ class Nip55Activity : FragmentActivity() {
         }
 
         lifecycleScope.launch {
+            if (keepApp?.approvalsUsable() != true) {
+                if (gate.admitsAction) finishWithError("store_unavailable")
+                return@launch
+            }
             val assessment = runCatching {
                 store.riskAssessor.assess(pkg, item.request.eventKind(), item.request.requestType)
             }.getOrElse {

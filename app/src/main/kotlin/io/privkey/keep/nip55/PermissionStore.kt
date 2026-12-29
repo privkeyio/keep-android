@@ -769,6 +769,29 @@ class PermissionStore(private val database: Nip55Database) {
     }
 
     /**
+     * Whether the saved permissions and trusted callers were given for [account]. With no
+     * owner recorded, which is an install from before this was tracked or one whose
+     * approvals were wiped with no account left, [account] becomes the owner.
+     */
+    suspend fun approvalsBelongTo(account: String?): Boolean = database.withTransaction {
+        val owner = dao.getOwner()
+        if (owner == null && account != null) dao.setOwner(Nip55ApprovalOwner(account = account))
+        owner == null || owner == account
+    }
+
+    /**
+     * Revokes every permission and makes [account] the owner of what is saved from here on.
+     * One transaction, so no crash or power loss can leave the old rows under the new owner.
+     */
+    suspend fun handOverTo(account: String?) {
+        val _ = revokedAll.incrementAndGet()
+        database.withTransaction {
+            dao.deleteAll()
+            if (account == null) dao.deleteOwner() else dao.setOwner(Nip55ApprovalOwner(account = account))
+        }
+    }
+
+    /**
      * Wipe every app settings row on an account switch.
      *
      * The core tiers stay. They are scoped to the account that set them, so the next

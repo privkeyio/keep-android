@@ -143,6 +143,15 @@ interface Nip55PermissionDao {
 
     @Query("DELETE FROM nip55_permissions")
     suspend fun deleteAll()
+
+    @Query("SELECT account FROM nip55_approval_owner")
+    suspend fun getOwner(): String?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun setOwner(owner: Nip55ApprovalOwner)
+
+    @Query("DELETE FROM nip55_approval_owner")
+    suspend fun deleteOwner()
 }
 
 @Dao
