@@ -22,6 +22,7 @@ import io.privkey.keep.BuildConfig
 import io.privkey.keep.R
 import io.privkey.keep.KeepMobileApp
 import io.privkey.keep.nip46.BunkerService
+import io.privkey.keep.nip46.mayNeedToPairAgain
 import io.privkey.keep.nip46.nostrconnectClientName
 import io.privkey.keep.ui.components.AppAvatar
 import io.privkey.keep.ui.components.KeepCard
@@ -48,6 +49,7 @@ fun ConnectedAppsScreen(
     val context = LocalContext.current
     var connectedApps by remember { mutableStateOf<List<ConnectedAppInfo>>(emptyList()) }
     val nip46Names = remember { mutableMapOf<String, String>() }
+    val nip46ToPairAgain = remember { mutableSetOf<String>() }
     var isLoading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf<String?>(null) }
     val errLoad = stringResource(R.string.connections_app_load_error_state)
@@ -66,6 +68,7 @@ fun ConnectedAppsScreen(
                     val lastUsed = auditLog
                         .filter { it.callerPackage == callerPackage }
                         .maxOfOrNull { it.timestamp }
+                    if (mayNeedToPairAgain(BunkerService.status.value, client.state)) nip46ToPairAgain += callerPackage
                     nip46Names[callerPackage] = nostrconnectClientName(client.name, client.pubkey)
                     ConnectedAppInfo(
                         packageName = callerPackage,
@@ -123,7 +126,7 @@ fun ConnectedAppsScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(connectedApps, key = { it.packageName }) { app ->
-                    ConnectedAppItem(app = app, nip46Name = nip46Names[app.packageName], onClick = { onAppClick(app.packageName) })
+                    ConnectedAppItem(app = app, nip46Name = nip46Names[app.packageName], mayNeedToPairAgain = app.packageName in nip46ToPairAgain, onClick = { onAppClick(app.packageName) })
                 }
             }
         }
@@ -134,6 +137,7 @@ fun ConnectedAppsScreen(
 private fun ConnectedAppItem(
     app: ConnectedAppInfo,
     nip46Name: String?,
+    mayNeedToPairAgain: Boolean,
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
@@ -220,6 +224,14 @@ private fun ConnectedAppItem(
                         text = stringResource(R.string.app_expires_in, formatExpiry(expiry)),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.tertiary
+                    )
+                }
+                if (mayNeedToPairAgain) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = stringResource(R.string.connections_bunker_client_pair_again),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
                     )
                 }
                 if (!isVerified) {

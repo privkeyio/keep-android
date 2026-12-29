@@ -79,7 +79,7 @@ internal suspend fun acceptAndAdmit(
             } catch (_: Exception) {
                 listOf(pk)
             }
-            if (admitsNostrconnectClient(clients, pk, generation, revokes.everyClientRevokedAt(), revokes.clientRevokedAt(pk))) {
+            if (admitsListedClient(clients, pk, generation, revokes.everyClientRevokedAt(), revokes.clientRevokedAt(pk))) {
                 cache.add(pk)
                 outcome = NostrconnectOutcome.CONNECTED
             }

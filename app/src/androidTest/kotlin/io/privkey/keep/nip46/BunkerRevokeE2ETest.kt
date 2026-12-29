@@ -120,7 +120,7 @@ class BunkerRevokeE2ETest {
             val secondAccount = importSecondAccount(mobile, storage)
             importThrowawayAccount(mobile, storage)
             mobile.saveRelayConfig(null, RelayConfigInfo(saved.relays.frostRelays, saved.relays.profileRelays, listOf(relay)))
-            mobile.saveBunkerConfig(BunkerConfigInfo(true, emptyList()))
+            mobile.saveBunkerConfig(mobile.getBunkerConfig().copy(enabled = true, authorizedClients = emptyList()))
             markers().edit().putBoolean(BunkerService.KEY_ROTATED_FOR_EARLIER_REVOKES, true).commit()
             // Fresh keys, so requests an earlier run left on the relay never reach this bunker.
             runBlocking { BunkerService.rotateBunkerCredentials(mobile, mobile.getBunkerConfig().account) }
@@ -128,17 +128,23 @@ class BunkerRevokeE2ETest {
 
             // A secret-matched connect, and a sign the user approves with "always".
             BunkerService.start(context)
-            val url1 = awaitRunning(previous = null)
+            val handedOut = awaitRunning(previous = null)
             val c1 = newClient()
-            assertOk(settled("connect", c1.secret, url1))
-            awaitAuthorized(mobile, c1)
-            val signed = probeAsync("sign", c1.secret, url1, "1", "90")
+            val afterC1 = pair(mobile, c1)
+            // The link c1 used up pairs nobody else, while c1 itself comes back on it.
+            val latecomer = newClient()
+            val spent = settled("connect", latecomer.secret, handedOut)
+            assertTrue("a used link must not pair another client, got: $spent", spent.startsWith("ERR "))
+            assertFalse("a client refused on a used link must not be listed", latecomer.pubkey in mobile.getBunkerConfig().authorizedClients)
+            assertOk(settled("connect", c1.secret, handedOut))
+            assertEquals("a client coming back uses up no link", afterC1, BunkerService.bunkerUrl.value)
+            assertEquals("a client coming back is not listed again", listOf(c1.pubkey), mobile.getBunkerConfig().authorizedClients)
+            val signed = probeAsync("sign", c1.secret, afterC1, "1", "90")
             approve(c1.pubkey)
             assertOk(awaitProbe(signed))
             // Another client with a remembered grant, which no revoke of a single client touches.
             val c2 = newClient()
-            assertOk(settled("connect", c2.secret, url1))
-            awaitAuthorized(mobile, c2)
+            val url1 = pair(mobile, c2)
             val signed2 = probeAsync("sign", c2.secret, url1, "1", "90")
             approve(c2.pubkey)
             assertOk(awaitProbe(signed2))
@@ -148,6 +154,8 @@ class BunkerRevokeE2ETest {
             BunkerService.start(context)
             assertEquals(url1, awaitRunning(previous = null))
             assertOk(settled("sign", c1.secret, url1, "1", "30"))
+            // And a client comes back after the restart on the link it used up.
+            assertOk(settled("connect", c1.secret, handedOut))
 
             // The kill switch refuses a sign the remembered grant would otherwise make with no
             // prompt, on the running bunker, and signing comes back once it is released.
@@ -192,73 +200,76 @@ class BunkerRevokeE2ETest {
             assertNull("a client refused at the cap must not be asked about", resumedApproval(stranger.pubkey))
             assertEquals("a client refused at the cap must not be listed", full, mobile.getBunkerConfig().authorizedClients)
             assertTrue("a client refused at the cap must not be stored", BunkerService.listedClients(mobile).second.none { it.pubkey == stranger.pubkey })
-            mobile.saveBunkerConfig(BunkerConfigInfo(true, listed))
+            // The filler clients are listed with no grant, as clients from before pairings were
+            // saved are, and only those are shown as needing to pair again.
+            screen = Screen.Bunker(0)
+            compose.waitUntil(30_000) { compose.onAllNodesWithText("May need to pair again", substring = true).fetchSemanticsNodes().size == filler.size }
+            compose.onNodeWithText("Some apps may need to pair again").assertExists()
+            compose.onNodeWithText(truncateStr(c1.pubkey, 8u, 6u)).assertExists()
+            screen = Screen.None
+            mobile.saveBunkerConfig(mobile.getBunkerConfig().copy(authorizedClients = listed))
 
             // Revoke from the Bunker screen while the bunker is stopped.
             stopService()
             screen = Screen.Bunker(1)
             revokeListedClient(c1.pubkey)
             BunkerService.start(context)
-            val url2 = awaitRunning(previous = null)
+            var url2 = awaitRunning(previous = null)
             assertSecretReplaced(url1, url2)
             val restarted = System.currentTimeMillis()
             assertRefused("a grant revoked while the bunker was stopped must not come back on a start", settled("sign", c1.secret, url2, "1", "15"), c1.pubkey, restarted)
             assertOk(settled("sign", c2.secret, url2, "1", "15"))
-            assertDead(url1, url2)
+            url2 = assertDead(mobile, url1)
 
             // Revoke from the Bunker screen while the bunker is running.
             val c3 = newClient()
-            assertOk(settled("connect", c3.secret, url2))
-            awaitAuthorized(mobile, c3)
+            url2 = pair(mobile, c3)
             screen = Screen.Bunker(2)
             revokeListedClient(c3.pubkey)
-            val url3 = awaitRunning(previous = url2)
+            var url3 = awaitRunning(previous = url2)
             assertSecretReplaced(url2, url3)
             assertOk(settled("sign", c2.secret, url3, "1", "15"))
-            assertDead(url2, url3)
+            url3 = assertDead(mobile, url2)
 
             // A prompt answered after its client was revoked is refused.
             val c5 = newClient()
-            assertOk(settled("connect", c5.secret, url3))
-            awaitAuthorized(mobile, c5)
+            url3 = pair(mobile, c5)
             val asked = System.currentTimeMillis()
             val late = probeAsync("sign", c5.secret, url3, "1", "90")
             val requestId = awaitApprovalPrompt(c5.pubkey)
             runBlocking { BunkerService.revokeClients(context, mobile, mobile.getBunkerConfig().account, listOf(c5.pubkey)) }
             respond(requestId, c5.pubkey)
             assertNotSigned("an approval given after the revoke must not sign", awaitProbe(late), c5.pubkey, asked)
-            val url3b = awaitRunning(previous = url3)
+            var url3b = awaitRunning(previous = url3)
             val revoked5 = System.currentTimeMillis()
             assertRefused("the revoked client must not sign after the restart", settled("sign", c5.secret, url3b, "1", "15"), c5.pubkey, revoked5)
 
             // Disconnect from App Permissions while the bunker is running.
             val c6 = newClient()
-            assertOk(settled("connect", c6.secret, url3b))
-            awaitAuthorized(mobile, c6)
+            url3b = pair(mobile, c6)
             awaitStored(c6)
             screen = Screen.Disconnect(c6.pubkey)
             compose.waitUntil(30_000) { compose.onAllNodes(hasText("Disconnect Client") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Disconnect Client").performScrollTo().performClick()
             compose.onNodeWithText("Disconnect").performClick()
-            val url4 = awaitRunning(previous = url3b)
+            var url4 = awaitRunning(previous = url3b)
             assertSecretReplaced(url3b, url4)
             assertFalse(c6.pubkey in mobile.getBunkerConfig().authorizedClients)
             assertTrue("the client's listing must go", BunkerService.listedClients(mobile).second.none { it.pubkey == c6.pubkey })
-            assertDead(url3b, url4)
+            url4 = assertDead(mobile, url3b)
 
             // Revoke All from the Bunker screen while the bunker is running.
             val c7 = newClient()
             val c8 = newClient()
             for (c in listOf(c7, c8)) {
-                assertOk(settled("connect", c.secret, url4))
-                awaitAuthorized(mobile, c)
+                url4 = pair(mobile, c)
                 awaitStored(c)
             }
             screen = Screen.Bunker(3)
             compose.waitUntil(30_000) { compose.onAllNodesWithText(truncateStr(c8.pubkey, 8u, 6u)).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Revoke All").performScrollTo().performClick()
             compose.onNode(hasText("Revoke All") and hasAnyAncestor(isDialog())).performClick()
-            val url5 = awaitRunning(previous = url4)
+            var url5 = awaitRunning(previous = url4)
             assertSecretReplaced(url4, url5)
             val revokedAll = System.currentTimeMillis()
             assertRefused("Revoke All must take every remembered grant", settled("sign", c2.secret, url5, "1", "15"), c2.pubkey, revokedAll)
@@ -266,15 +277,14 @@ class BunkerRevokeE2ETest {
                 assertFalse(c.pubkey in mobile.getBunkerConfig().authorizedClients)
                 assertTrue("the client's listing must go", BunkerService.listedClients(mobile).second.none { it.pubkey == c.pubkey })
             }
-            assertDead(url4, url5)
+            url5 = assertDead(mobile, url4)
 
             // Account switch: each account keeps its own bunker, clients and grants. The
             // previous account's clients must not act as the new one, and work again once the
             // user switches back.
             run {
                 val c9 = newClient()
-                assertOk(settled("connect", c9.secret, url5))
-                awaitAuthorized(mobile, c9)
+                url5 = pair(mobile, c9)
                 val remembered = probeAsync("sign", c9.secret, url5, "1", "90")
                 approve(c9.pubkey)
                 assertOk(awaitProbe(remembered))
@@ -293,14 +303,14 @@ class BunkerRevokeE2ETest {
                 // The user turns the bunker on under the new account, which has its own key and secret.
                 mobile.saveBunkerConfig(second.copy(enabled = true))
                 BunkerService.start(context)
-                val url6 = awaitRunning(previous = null)
+                var url6 = awaitRunning(previous = null)
                 assertRotated(url5, url6)
                 val switched = System.currentTimeMillis()
                 assertRefused(
                     "a grant remembered under the previous account must not sign as the new one",
                     settled("sign", c9.secret, url6, "1", "15"), c9.pubkey, switched, reason = "Permission denied",
                 )
-                assertDead(url5, url6)
+                url6 = assertDead(mobile, url5)
 
                 // Back to the first account: its bunker comes back on its own once its node is
                 // built, with its URL, its clients and their remembered grants.
@@ -314,7 +324,7 @@ class BunkerRevokeE2ETest {
                 assertTrue("the first account keeps its clients", c9.pubkey in first.authorizedClients)
                 assertEquals("the first account keeps its URL", url5, awaitRunning(previous = null))
                 assertOk(settled("sign", c9.secret, url5, "1", "30"))
-                assertDead(url6, url5)
+                url5 = assertDead(mobile, url6)
 
                 // A start that raced a switch leaves the service bound to the account the
                 // switch left. The core moves to the second account, whose bunker is off, with
@@ -540,13 +550,21 @@ class BunkerRevokeE2ETest {
 
     // A refusal can reach the probe as an error or, from a bunker that does not answer, a
     // TIMEOUT, which proves nothing on its own, so the same relay must answer a connect to
-    // the new URL right after. The probe reports UNSENT rather than TIMEOUT when no relay
+    // the URL shown now right after. Returns the URL shown after that connect used it up. The probe reports UNSENT rather than TIMEOUT when no relay
     // took the request, so a request that never left cannot pass for a dead URL.
-    private fun assertDead(old: String, new: String) {
+    private fun assertDead(mobile: KeepMobile, old: String): String {
         var result = probe("connect", newClient().secret, old, "15")
         repeat(2) { if (result.startsWith("UNSENT")) result = probe("connect", newClient().secret, old, "15") }
         assertTrue("the old URL must be dead, got: $result", result == "TIMEOUT" || result.startsWith("ERR "))
-        assertOk(settled("connect", newClient().secret, new))
+        return pair(mobile, newClient())
+    }
+
+    // Pairs on the URL shown now, which that uses up, and returns the one shown in its place.
+    private fun pair(mobile: KeepMobile, client: Client): String {
+        val used = checkNotNull(BunkerService.bunkerUrl.value) { "no URL is shown" }
+        assertOk(settled("connect", client.secret, used))
+        awaitAuthorized(mobile, client)
+        return awaitRunning(previous = used).also { assertSecretReplaced(used, it) }
     }
 
     // The revoke stops the bunker under the open prompt, so the answer can be lost on the way;
@@ -680,7 +698,7 @@ class BunkerRevokeE2ETest {
             step("active account") { activeKey?.takeIf { it != THROWAWAY_GROUP && it !in testAccounts }?.let { switchAccount(mobile, storage, it) } }
             // Once the device's own account is active again: a bunker config saves to the active one.
             // With no account active before the run there is none to save it to.
-            if (activeKey != null) step("bunker config") { mobile.saveBunkerConfig(bunker) }
+            if (activeKey != null) step("bunker config") { mobile.saveBunkerConfig(mobile.getBunkerConfig().copy(enabled = bunker.enabled, authorizedClients = bunker.authorizedClients)) }
             step("throwaway account") { dropThrowawayAccount(mobile, storage, testAccounts) }
             step("revoke mark") { BunkerService.dropEarlierRevokeAll(context, THROWAWAY_GROUP) }
             testAccounts.forEach { key ->

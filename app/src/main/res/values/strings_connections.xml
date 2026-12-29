@@ -109,7 +109,7 @@
     <string name="connections_bunker_revoke_all_title">Revoke All Clients</string>
     <string name="connections_bunker_revoke_all_text">This will disconnect all authorized clients, remove the actions they were allowed to remember, and change the bunker URL, so the old URL can no longer connect. A client can connect again only with the new URL.</string>
     <string name="connections_bunker_revoke_client_title">Revoke Client</string>
-    <string name="connections_bunker_revoke_client_text">This client loses access and the actions it was allowed to remember, and the bunker URL changes so the old URL can no longer connect. Your other clients keep the actions they were allowed to remember. A client that connects again with the old URL needs the new one.</string>
+    <string name="connections_bunker_revoke_client_text">This client loses access and the actions it was allowed to remember, and the bunker URL changes so the old URL can no longer connect. Your other clients keep the actions they were allowed to remember. They stay connected. To connect this one again, give it the new URL.</string>
     <string name="connections_bunker_revoke_client_confirm">Revoke</string>
     <string name="connections_bunker_revoke_all_confirm">Revoke All</string>
     <string name="connections_bunker_revoke_all_cancel">Cancel</string>
@@ -147,6 +147,18 @@
     <string name="connections_bunker_clients_revoke_all">Revoke All</string>
     <string name="connections_bunker_clients_description">Clients that have been approved to connect</string>
     <string name="connections_bunker_clients_none">No authorized clients</string>
+    <string name="connections_bunker_client_pair_again">May need to pair again with the current bunker URL</string>
+    <string name="connections_bunker_pair_again_title">Some apps may need to pair again</string>
+    <string name="connections_bunker_pair_again_why">Each bunker URL now works for one app. Once an app has used it, nobody else can, so keep a new URL private until then. Apps that shared an older URL can lose their connection.</string>
+    <string name="connections_bunker_pair_again_app">%1$s (%2$s)</string>
+    <plurals name="connections_bunker_pair_again_more">
+        <item quantity="one">and %1$d more, listed below</item>
+        <item quantity="other">and %1$d more, listed below</item>
+    </plurals>
+    <string name="connections_bunker_pair_again_how">If an app has stopped working, give it the URL or QR code shown here, one app at a time. A new URL appears after each. If the app is then listed twice, revoke the entry still marked, which changes the URL again.</string>
+    <string name="connections_bunker_pairing_refused">Keep could not read its saved connections when the bunker started, so no app can pair. Your apps do not need to be revoked. Restart the bunker to try again.</string>
+    <string name="connections_bunker_pairing_refused_restart">Restart bunker</string>
+    <string name="connections_bunker_url_single_use">Each URL pairs one app. A new one appears here after each pairing.</string>
     <string name="connections_bunker_client_revoke_cd">Revoke</string>
     <string name="connections_bunker_scan_connect_button">Scan Connection QR</string>
     <string name="connections_bunker_scan_connect_title">Scan nostrconnect QR Code</string>
@@ -231,7 +243,7 @@
     <string name="connections_app_back_cd">Back</string>
     <string name="connections_app_disconnect_client_title">Disconnect Client?</string>
     <string name="connections_app_disconnect_app_title">Disconnect App?</string>
-    <string name="connections_app_disconnect_client_text">This will remove all saved permissions and revoke authorization for <xliff:g id="name" example="App">%1$s</xliff:g>, and the bunker URL changes so the old URL can no longer connect. Your other clients keep the actions they were allowed to remember. A client that connects again with the old URL needs the new one.</string>
+    <string name="connections_app_disconnect_client_text">This will remove all saved permissions and revoke authorization for <xliff:g id="name" example="App">%1$s</xliff:g>, and the bunker URL changes so the old URL can no longer connect. Your other clients keep the actions they were allowed to remember. They stay connected. To connect this one again, give it the new URL.</string>
     <string name="connections_app_disconnect_app_text">This will remove all saved permissions, the sign policy and the auto-disconnect time set for <xliff:g id="name" example="App">%1$s</xliff:g>. The app will need to request permission again.</string>
     <string name="connections_app_disconnect_incomplete">Permissions were removed, but some of the app\'s settings could not be cleared. If it is still listed, disconnect it again.</string>
     <string name="connections_app_disconnect_confirm">Disconnect</string>

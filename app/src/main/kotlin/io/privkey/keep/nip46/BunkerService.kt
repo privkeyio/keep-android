@@ -90,7 +90,7 @@ internal enum class UnreadableBunkerRecord {
 }
 
 /**
- * Whether a connect save from a bunker started at [generation] comes after a revoke that
+ * Whether a connect to a bunker started at [generation] is reported after a revoke that
  * covers its client: one of that client ([clientRevokedAt], null if never revoked), or one
  * of every client ([everyClientRevokedAt]). A revoke of other clients does not count.
  */
@@ -106,12 +106,12 @@ internal fun cutOffRevokedAt(startGeneration: Long, current: Long?): Long =
     maxOf(startGeneration, current ?: 0L)
 
 /**
- * Whether a `nostrconnect://` client the core just accepted is admitted past the request gate:
- * only while the bunker config, read under the lock revokes hold, still lists it and no revoke
- * covering it came after [generation], read before the accept began. A revoke that landed
- * before the accept does not count; one that landed after it wins.
+ * Whether a client the core accepted from a `nostrconnect://` link, or readmitted, is let past
+ * the request gate: only while the bunker config, read under the lock revokes hold, still lists
+ * it and no revoke covering it came after [generation], read before the accept began or the
+ * bunker started. A revoke that landed before that does not count; one that landed after it wins.
  */
-internal fun admitsNostrconnectClient(
+internal fun admitsListedClient(
     authorizedClients: Collection<String>,
     pubkey: String,
     generation: Long,
@@ -161,16 +161,6 @@ class BunkerService : Service() {
             account: String? = null,
         ) = handler.startBunkerWithProxy(relays, callbacks, "127.0.0.1", proxyPort, account)
 
-        // A full list refuses a new client rather than evicting the oldest, which kept
-        // its engine grants and could connect again with the secret. Null when full.
-        internal fun withClientAdded(clients: List<String>, pubkey: String): List<String>? {
-            val pk = pubkey.lowercase()
-            return when {
-                clients.any { it.lowercase() == pk } -> clients
-                clients.size >= MAX_AUTHORIZED_CLIENTS -> null
-                else -> clients + pk
-            }
-        }
         internal fun clientsOverCap(clients: List<String>): List<String> =
             clients.dropLast(MAX_AUTHORIZED_CLIENTS)
 
@@ -196,6 +186,16 @@ class BunkerService : Service() {
 
         /** The core's `action` for each client a start cut off by revoking every client. */
         internal const val REVOKED_WITH_EVERY_CLIENT = "revoked_with_every_client"
+
+        /**
+         * The core's `action` for a pairing it refused or could not finish, which may have
+         * changed the client list. They come in no fixed order with [BunkerCallbacks.onConnect].
+         */
+        private const val PAIRING_REFUSED = "pairing_refused_grants_unread"
+        private val UNFINISHED_PAIRING = setOf(PAIRING_REFUSED, "unlisted_by_unfinished_pairing")
+
+        private const val URL_READS = 3
+        private const val URL_READ_RETRY_MS = 1_000L
         private const val START_SETTLE_TIMEOUT_MS = 5_000L
         private const val START_SETTLE_POLL_MS = 25L
 
@@ -208,6 +208,10 @@ class BunkerService : Service() {
 
         private val _bunkerUrl = MutableStateFlow<String?>(null)
         val bunkerUrl: StateFlow<String?> = _bunkerUrl.asStateFlow()
+        private val bunkerUrlLock = Any()
+
+        // Under the lock a read is published under, so a URL read before this is not shown after it.
+        private fun hideBunkerUrl() = synchronized(bunkerUrlLock) { _bunkerUrl.value = null }
 
         private val _status = MutableStateFlow(BunkerStatus.STOPPED)
         val status: StateFlow<BunkerStatus> = _status.asStateFlow()
@@ -230,10 +234,10 @@ class BunkerService : Service() {
 
         private val serviceInstanceRef = AtomicReference<BunkerService?>(null)
         // Moved by every revoke, under the bunker config lock, and once more by an account
-        // switch before it halts the bunker. [everyClientRevokedAt] only grows. A connect is
-        // saved only if no revoke of its client came after its bunker started: the core stops
-        // that bunker, but one it already accepted can still be reported after the revoke
-        // cleared the pending saves. Revoke All, a failed revoke and an account switch cover
+        // switch before it halts the bunker. [everyClientRevokedAt] only grows. A pairing is
+        // let past the request gate only if no revoke of its client came after its bunker
+        // started: the core stops that bunker, but one it already accepted can still be
+        // reported after the revoke. Revoke All, a failed revoke and an account switch cover
         // every client.
         private val revokeGeneration = AtomicLong()
         private val everyClientRevokedAt = AtomicLong()
@@ -244,7 +248,7 @@ class BunkerService : Service() {
         private val nostrconnectHolds = ConcurrentHashMap<String, Any>()
 
         private val _clientListVersion = MutableStateFlow(0L)
-        /** Moves after every nostrconnect accept ends, whatever its outcome, and after every revoke. */
+        /** Moves after every pairing, whatever its outcome, and after every revoke. */
         val clientListVersion: StateFlow<Long> = _clientListVersion.asStateFlow()
 
         private fun clientListChanged() = _clientListVersion.update { it + 1 }
@@ -278,7 +282,7 @@ class BunkerService : Service() {
          *
          * The client is held in [nostrconnectHolds] from before the core call, since the core
          * answers it before returning and a request it sends at once would otherwise meet the
-         * gate before the cache lists it. A map of its own, so a `connect` save for the same key
+         * gate before the cache lists it. A map of its own, so a `connect` for the same key
          * cannot end the hold early, and the one chokepoint for an accept in flight: a second
          * accept for the key is refused as [NostrconnectOutcome.ALREADY_ACCEPTING]. A revoke drops
          * it under the lock, so it still wins. A revoke that lands during the accept is reported
@@ -371,9 +375,7 @@ class BunkerService : Service() {
         private val acceptScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
         internal fun forgetPendingAuth(pubkey: String) {
-            val pk = pubkey.lowercase()
-            nostrconnectHolds.remove(pk)
-            current()?.pendingAuthSaves?.remove(pk)
+            nostrconnectHolds.remove(pubkey.lowercase())
         }
 
         // Through a handler of its own: the core revoke reaches the running engine from any
@@ -429,8 +431,7 @@ class BunkerService : Service() {
         ): io.privkey.keep.uniffi.BunkerConfigInfo {
             var revoked = emptySet<String>()
             var nothingChosen = false
-            // Under the config lock, so a connect save that read the list before the core
-            // rewrote it cannot write a revoked client back (see authorizeClient).
+            // Under the config lock, which an accept admits its client under.
             val revokeFailure = BunkerConfigStore.withLock {
                 val config = keepMobile.getBunkerConfig()
                 val configAccount = config.account
@@ -448,8 +449,7 @@ class BunkerService : Service() {
                     pubkeys,
                     config.authorizedClients,
                     service?.authorizedClientsCache?.let { synchronized(it) { it.toList() } }.orEmpty(),
-                    service?.pendingAuthSaves?.let { synchronized(it) { it.toList() } }.orEmpty() +
-                        nostrconnectHolds.keys.toList(),
+                    nostrconnectHolds.keys.toList(),
                 )
                 revoked.forEach {
                     clientRevokedAt[it] = generation
@@ -509,13 +509,10 @@ class BunkerService : Service() {
             everyClientRevokedAt.accumulateAndGet(revokeGeneration.incrementAndGet(), ::maxOf)
             current()?.haltServing()
             BunkerConfigStore.withLock {
-                current()?.let { service ->
-                    service.authorizedClientsCache.clear()
-                    service.pendingAuthSaves.clear()
-                }
+                current()?.authorizedClientsCache?.clear()
                 nostrconnectHolds.clear()
             }
-            _bunkerUrl.value = null
+            hideBunkerUrl()
             clientListChanged()
             stop(context)
         }
@@ -607,6 +604,14 @@ class BunkerService : Service() {
          */
         private val _unreadableRecord = MutableStateFlow<UnreadableBunkerRecord?>(null)
         internal val unreadableRecord: StateFlow<UnreadableBunkerRecord?> = _unreadableRecord.asStateFlow()
+
+        private val _pairingRefused = MutableStateFlow(false)
+        /** The running bunker could not read the saved pairings, so it refuses every new one until it starts again. */
+        internal val pairingRefused: StateFlow<Boolean> = _pairingRefused.asStateFlow()
+
+        internal fun restartForPairing() {
+            current()?.restartIfServing()
+        }
 
         /**
          * The user's way out when [record] will not load: every client of every account held is
@@ -799,7 +804,6 @@ class BunkerService : Service() {
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val pendingAuthSaves = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val authorizedClientsCache = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val startStopMutex = Mutex()
     private val approvalIdCounter = AtomicInteger(0)
@@ -809,8 +813,8 @@ class BunkerService : Service() {
     @Volatile private var keepMobileRef: io.privkey.keep.uniffi.KeepMobile? = null
     // Set before the first start is launched and cleared first thing in onDestroy.
     @Volatile private var serving = false
-    // The account whose bunker config this service read when it started: its starts, connect
-    // saves and rotations go to that account, and the core refuses them once another is active.
+    // The account whose bunker config this service read when it started: its starts
+    // and rotations go to that account, and the core refuses them once another is active.
     @Volatile private var servingAccount: String? = null
     private var permissionStore: PermissionStore? = null
     private var eventLogStore: EventLogStore? = null
@@ -923,7 +927,7 @@ class BunkerService : Service() {
             val relays = runCatching { keepMobile.getRelayConfig(null).bunkerRelays }.getOrDefault(emptyList())
             val restart = startStopMutex.withLock {
                 if (serving && relays.isNotEmpty()) {
-                    _bunkerUrl.value = null
+                    hideBunkerUrl()
                     _status.value = BunkerStatus.STARTING
                 }
                 serving && relays.isNotEmpty()
@@ -955,7 +959,7 @@ class BunkerService : Service() {
         val restart = startStopMutex.withLock {
             val handler = bunkerHandler ?: BunkerHandler(keepMobile)
             handler.rotateBunkerCredentials(servingAccount ?: throw KeepMobileException.BunkerConfigChanged())
-            _bunkerUrl.value = null
+            hideBunkerUrl()
             // A service being destroyed keeps the rotation but must not start again.
             if (serving) _status.value = BunkerStatus.STARTING
             serving
@@ -1024,7 +1028,19 @@ class BunkerService : Service() {
                 authorizedClientsCache.clear()
                 dropEarlierRevokeAll(this, account)
             }
-            authorizedClientsCache.retainAll(runCatching { keepMobile.getBunkerConfig().authorizedClients.map { it.lowercase() }.toSet() }.getOrDefault(emptySet()))
+            // Rebuilt rather than narrowed: a paired client missing from the cache is not reported
+            // as paired again, so nothing later would let it back in.
+            try {
+                BunkerConfigStore.withLock {
+                    val listed = keepMobile.getBunkerConfig().authorizedClients.map { it.lowercase() }
+                    authorizedClientsCache.clear()
+                    authorizedClientsCache.addAll(listed)
+                }
+            } catch (e: KeepMobileException) {
+                if (attempt < MAX_START_RETRIES) return true
+                throw e
+            }
+            _pairingRefused.value = false
             val handler = BunkerHandler(keepMobile)
             bunkerHandler = handler
             val generation = revokeGeneration.get()
@@ -1035,6 +1051,10 @@ class BunkerService : Service() {
                         Log.d(TAG, "Bunker: ${event.app} ${event.action} success=${event.success}")
                     }
                     if (event.isCutOff()) clientCutOff(event.app, generation)
+                    if (event.isUnfinishedPairing()) {
+                        if (event.action == PAIRING_REFUSED) _pairingRefused.value = true
+                        clientListChanged()
+                    }
                     logBunkerEvent(event)
                 }
 
@@ -1048,15 +1068,13 @@ class BunkerService : Service() {
                     if (BuildConfig.DEBUG) Log.d(TAG, "Bunker: app connected ${pubkey.take(8)}")
                     val safeName = sanitizeDisplayName(name)
                     logActivity(EventLogCategory.BUNKER, EventLogLevel.INFO, safeName.ifBlank { pubkey.take(8) }, "connected")
-                    // Persist authorization only when the signer core asserts explicit consent
-                    // (a matched connect secret or a user-approved prompt); an auto-approved
-                    // connect is not persisted as an authorized client. Authorization is driven
-                    // by an explicit assertion rather than the callback merely having fired.
-                    if (shouldPersistConnectAuthorization(authorization)) {
-                        authorizeClient(pubkey, generation, account)
-                    } else {
-                        if (BuildConfig.DEBUG) Log.w(TAG, "Bunker: not persisting auto-approved connect ${pubkey.take(8)}")
-                        logActivity(EventLogCategory.BUNKER, EventLogLevel.WARN, safeName.ifBlank { pubkey.take(8) }, "connect not persisted (auto-approved)")
+                    if (isNewPairing(authorization)) {
+                        clientPaired(pubkey, generation, handler)
+                    } else if (authorization == ConnectAuthorization.READMITTED) {
+                        clientReadmitted(pubkey, generation, account)
+                    } else if (authorization == ConnectAuthorization.AUTO_APPROVED) {
+                        if (BuildConfig.DEBUG) Log.w(TAG, "Bunker: not admitting auto-approved connect ${pubkey.take(8)}")
+                        logActivity(EventLogCategory.BUNKER, EventLogLevel.WARN, safeName.ifBlank { pubkey.take(8) }, "connect not admitted (auto-approved)")
                     }
                 }
             }
@@ -1097,8 +1115,7 @@ class BunkerService : Service() {
             // The core serves whichever node is live once it starts, which a switch can change
             // after the check above.
             checkServingAccount(keepMobile, account, attempt, stop = { runCatching { handler.stopBunker() } })?.let { return it }
-            val url = handler.getBunkerUrl()
-            _bunkerUrl.value = url
+            val _ = showBunkerUrl(handler)
             _status.value = started
             _unreadableRecord.value = null
 
@@ -1186,9 +1203,8 @@ class BunkerService : Service() {
         // As on an account switch: what the old account's server approved is not saved under
         // the new one, and its clients do not pass the new one's request gate.
         everyClientRevokedAt.accumulateAndGet(revokeGeneration.incrementAndGet(), ::maxOf)
-        pendingAuthSaves.clear()
         authorizedClientsCache.clear()
-        _bunkerUrl.value = null
+        hideBunkerUrl()
         if (step !is ServingAccountStep.Rebind) {
             serving = false
             _status.value = BunkerStatus.STOPPED
@@ -1222,6 +1238,9 @@ class BunkerService : Service() {
     private fun BunkerLogEvent.isCutOff(): Boolean =
         action == REVOKED_WITH_EVERY_CLIENT && !success && HEX_PUBKEY_REGEX.matches(app)
 
+    private fun BunkerLogEvent.isUnfinishedPairing(): Boolean =
+        action in UNFINISHED_PAIRING && !success && HEX_PUBKEY_REGEX.matches(app)
+
     /**
      * A client a start cut off by revoking every client, when a revoke the core owed failed
      * again. The core has dropped its grants, so nothing it asked before is answered either.
@@ -1238,6 +1257,8 @@ class BunkerService : Service() {
     private fun logBunkerEvent(event: BunkerLogEvent) {
         val message = if (event.isCutOff()) {
             "Disconnected: a revoke still owed could not be applied, so every app was revoked. Pair this app again"
+        } else if (event.isUnfinishedPairing()) {
+            event.detail ?: event.action
         } else {
             buildString {
                 append(event.action)
@@ -1268,52 +1289,56 @@ class BunkerService : Service() {
         }
     }
 
-    /** Lists [pubkey] under [account], the account whose server approved its connect. */
-    private fun authorizeClient(pubkey: String, generation: Long, account: String) {
+    /**
+     * Lets a client that just paired past the request gate, before the core answers it, and
+     * shows the URL with the connect secret that replaced the one it used up. The core has
+     * already listed it, with its grant.
+     */
+    private fun clientPaired(pubkey: String, generation: Long, handler: BunkerHandler) {
         val pk = pubkey.lowercase()
         if (!HEX_PUBKEY_REGEX.matches(pk)) {
-            if (BuildConfig.DEBUG) Log.w(TAG, "Invalid pubkey in authorizeClient")
+            if (BuildConfig.DEBUG) Log.w(TAG, "Invalid pubkey in clientPaired")
             return
         }
-        pendingAuthSaves.add(pk)
+        if (!admitPaired(pk, authorizedClientsCache) { revokedSince(generation, everyClientRevokedAt.get(), clientRevokedAt[pk]) }) {
+            if (BuildConfig.DEBUG) Log.w(TAG, "Ignoring connect from revoked client")
+        }
+        clientListChanged()
+        // Off the engine's thread, which this callback holds up. No URL can also mean one failed
+        // read, which must not leave a running bunker with none to show.
         serviceScope.launch(Dispatchers.IO) {
-            try {
-                val mobile = keepMobileRef ?: return@launch
-                var accepted = false
-                var full = false
-                runCatching {
-                    BunkerConfigStore.update(mobile, account) { config ->
-                        // A refused save runs this again on a fresh read, so only the last run counts.
-                        accepted = false
-                        full = false
-                        // Decided under the same lock as revokeClients, which drops a client from
-                        // pendingAuthSaves and records the generation when it revokes, so a revoke
-                        // that lands while this connect is being saved is never undone by it.
-                        if (pk !in pendingAuthSaves || revokedSince(generation, everyClientRevokedAt.get(), clientRevokedAt[pk])) return@update config
-                        val clients = withClientAdded(config.authorizedClients, pk)
-                            ?: return@update config.also { full = true }
-                        accepted = true
-                        config.copy(authorizedClients = clients)
-                    }
-                }.onSuccess {
-                    if (accepted) authorizedClientsCache.add(pk)
-                }.onFailure {
-                    accepted = false
-                    full = false
-                    if (BuildConfig.DEBUG) Log.e(TAG, "Failed to persist authorized client: ${it::class.simpleName}")
-                }
-                if (full) {
-                    logActivity(EventLogCategory.BUNKER, EventLogLevel.WARN, pk.take(8), "connect not saved: client limit reached")
-                    return@launch
-                }
-                if (!accepted) {
-                    if (BuildConfig.DEBUG) Log.w(TAG, "Ignoring connect from revoked client")
-                    return@launch
-                }
-            } finally {
-                pendingAuthSaves.remove(pk)
+            repeat(URL_READS) {
+                if (showBunkerUrl(handler)) return@launch
+                delay(URL_READ_RETRY_MS)
             }
         }
+    }
+
+    /**
+     * A client that came back on the grant it holds passes the gate already, unless a pairing
+     * the core saved was never reported here. It is let in only if the config still lists it.
+     */
+    private fun clientReadmitted(pubkey: String, generation: Long, account: String) {
+        val pk = pubkey.lowercase()
+        if (pk in authorizedClientsCache || !HEX_PUBKEY_REGEX.matches(pk)) return
+        serviceScope.launch(Dispatchers.IO) {
+            BunkerConfigStore.withLock {
+                val config = runCatching { keepMobileRef?.getBunkerConfig() }.getOrNull() ?: return@withLock
+                if (!config.account.equals(account, ignoreCase = true)) return@withLock
+                if (admitsListedClient(config.authorizedClients, pk, generation, everyClientRevokedAt.get(), clientRevokedAt[pk])) {
+                    authorizedClientsCache.add(pk)
+                }
+            }
+        }
+    }
+
+    // One read and publish at a time, so an older read never replaces a newer one. A URL the
+    // core no longer gives out is not shown. False if it gave out none though this still serves.
+    private fun showBunkerUrl(handler: BunkerHandler): Boolean = synchronized(bunkerUrlLock) {
+        if (!serving || bunkerHandler !== handler) return true
+        val url = handler.getBunkerUrl()
+        _bunkerUrl.value = url
+        url != null
     }
 
     private fun handleApprovalRequest(
@@ -1336,7 +1361,7 @@ class BunkerService : Service() {
 
         val pk = clientPubkey.lowercase()
         val isAuthorized = isClientAuthorized(
-            inPendingAuth = pendingAuthSaves.contains(pk) || nostrconnectHolds.containsKey(pk),
+            inPendingAuth = nostrconnectHolds.containsKey(pk),
             inCache = authorizedClientsCache.contains(pk)
         )
         val isConnectRequest = request.method == "connect"
@@ -1387,7 +1412,7 @@ class BunkerService : Service() {
 
         // A connect approval is not persisted here: the core can still refuse the connect
         // after this returns, at its own deadline or on its own checks. onConnect reports
-        // the connects it accepted, and persists them.
+        // the connects it accepted.
         return resultRef.get() ?: REJECTED
     }
 
@@ -1467,7 +1492,7 @@ class BunkerService : Service() {
         keepMobileRef = null
         permissionStore = null
         eventLogStore = null
-        _bunkerUrl.value = null
+        hideBunkerUrl()
         _status.value = BunkerStatus.STOPPED
 
         synchronized(approvalLock) {

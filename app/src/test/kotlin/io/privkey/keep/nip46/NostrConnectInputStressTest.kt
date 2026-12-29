@@ -60,19 +60,19 @@ class NostrConnectInputStressTest {
     fun aListedEntryOnlyMatchesTheWholeKey() {
         val pk = "ab".repeat(32)
         for (entry in listOf(" $pk", "$pk ", pk.dropLast(1), pk + "0", "", "\u0000$pk")) {
-            assertFalse(entry, admitsNostrconnectClient(listOf(entry), pk, 0, 0, null))
+            assertFalse(entry, admitsListedClient(listOf(entry), pk, 0, 0, null))
         }
-        assertTrue(admitsNostrconnectClient(listOf(pk.uppercase()), pk, 0, 0, null))
+        assertTrue(admitsListedClient(listOf(pk.uppercase()), pk, 0, 0, null))
     }
 
     @Test
     fun generationBoundaries() {
         val pk = "a".repeat(64)
-        assertTrue(admitsNostrconnectClient(listOf(pk), pk, generation = 7, everyClientRevokedAt = 7, clientRevokedAt = 7))
-        assertFalse(admitsNostrconnectClient(listOf(pk), pk, generation = 7, everyClientRevokedAt = 8, clientRevokedAt = 0))
-        assertTrue(admitsNostrconnectClient(listOf(pk), pk, generation = Long.MAX_VALUE, everyClientRevokedAt = Long.MAX_VALUE, clientRevokedAt = null))
-        assertFalse(admitsNostrconnectClient(listOf(pk), pk, generation = -1, everyClientRevokedAt = 0, clientRevokedAt = null))
+        assertTrue(admitsListedClient(listOf(pk), pk, generation = 7, everyClientRevokedAt = 7, clientRevokedAt = 7))
+        assertFalse(admitsListedClient(listOf(pk), pk, generation = 7, everyClientRevokedAt = 8, clientRevokedAt = 0))
+        assertTrue(admitsListedClient(listOf(pk), pk, generation = Long.MAX_VALUE, everyClientRevokedAt = Long.MAX_VALUE, clientRevokedAt = null))
+        assertFalse(admitsListedClient(listOf(pk), pk, generation = -1, everyClientRevokedAt = 0, clientRevokedAt = null))
         val many = List(100_000) { "%064x".format(it) } + pk
-        assertTrue(admitsNostrconnectClient(many, pk, 0, 0, null))
+        assertTrue(admitsListedClient(many, pk, 0, 0, null))
     }
 }

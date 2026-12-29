@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -22,6 +23,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -136,12 +138,15 @@ fun BunkerScreen(
     val scope = rememberCoroutineScope()
     var relays by remember { mutableStateOf<List<String>>(emptyList()) }
     var authorizedClients by remember { mutableStateOf<Set<String>>(emptySet()) }
+    // Pubkey to display name.
+    var clientsToPairAgain by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     // The account the shown config belongs to: every change below is refused once another is active.
     var bunkerAccount by remember { mutableStateOf<String?>(null) }
     // The bunker settings from before per-account state will not load, which holds the bunker back.
     var legacyUnreadable by remember { mutableStateOf(false) }
     var confirmDiscard by remember { mutableStateOf(false) }
     val unreadableRecord by BunkerService.unreadableRecord.collectAsState()
+    val pairingRefused by BunkerService.pairingRefused.collectAsState()
     var confirmReset by remember { mutableStateOf(false) }
     var showAddDialog by remember { mutableStateOf(false) }
     var showRevokeAllDialog by remember { mutableStateOf(false) }
@@ -176,6 +181,13 @@ fun BunkerScreen(
                 if (e is CancellationException) throw e
                 if (e is KeepMobileException.BunkerLegacyRecordUnreadable) legacyUnreadable = true
             }
+        clientsToPairAgain = withContext(Dispatchers.IO) {
+            runCatching {
+                BunkerService.listedClients(keepMobile).second
+                    .filter { mayNeedToPairAgain(BunkerService.status.value, it.state) }
+                    .associate { it.pubkey to nostrconnectClientName(it.name, it.pubkey) }
+            }
+        }.getOrDefault(emptyMap())
     }
 
     LifecycleResumeEffect(keepMobile) {
@@ -189,10 +201,11 @@ fun BunkerScreen(
         }
         onPauseOrDispose { load.cancel() }
     }
-    // And whenever an accept or a revoke ends while this screen is shown, as one left running
-    // by an approval screen the user backed out of.
+    // And whenever a pairing or a revoke ends, or the bunker starts or stops, while this
+    // screen is shown.
     LaunchedEffect(keepMobile) {
-        BunkerService.clientListVersion.drop(1).collectLatest { loadBunkerConfig() }
+        combine(BunkerService.clientListVersion, BunkerService.status) { version, status -> version to status }
+            .drop(1).collectLatest { loadBunkerConfig() }
     }
 
     DisposableEffect(Unit) {
@@ -273,6 +286,14 @@ fun BunkerScreen(
         }
 
         if (bunkerUrl != null && bunkerStatus == BunkerStatus.RUNNING) {
+            if (pairingRefused) {
+                PairingRefusedCard(onRestart = BunkerService::restartForPairing)
+                Spacer(modifier = Modifier.height(16.dp))
+            } else if (clientsToPairAgain.isNotEmpty()) {
+                PairAgainCard(clientsToPairAgain)
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+
             QrCodeDisplay(
                 data = bunkerUrl,
                 label = stringResource(R.string.connections_bunker_qr_label),
@@ -293,6 +314,12 @@ fun BunkerScreen(
             ) {
                 Text(stringResource(R.string.connections_bunker_copy_button))
             }
+
+            Text(
+                stringResource(R.string.connections_bunker_url_single_use),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
             Spacer(modifier = Modifier.height(8.dp))
 
@@ -356,6 +383,7 @@ fun BunkerScreen(
 
         AuthorizedClientsCard(
             clients = authorizedClients,
+            toPairAgain = clientsToPairAgain.keys,
             onRevoke = { pubkey -> pendingRevoke = pubkey },
             onRevokeAll = { showRevokeAllDialog = true }
         )
@@ -824,6 +852,7 @@ private fun BunkerRelaysCard(
 @Composable
 private fun AuthorizedClientsCard(
     clients: Set<String>,
+    toPairAgain: Set<String>,
     onRevoke: (String) -> Unit,
     onRevokeAll: () -> Unit
 ) {
@@ -867,11 +896,16 @@ private fun AuthorizedClientsCard(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            truncateStr(pubkey, 8u, 6u),
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.bodySmall
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(truncateStr(pubkey, 8u, 6u), style = MaterialTheme.typography.bodySmall)
+                            if (pubkey.lowercase() in toPairAgain) {
+                                Text(
+                                    stringResource(R.string.connections_bunker_client_pair_again),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
                         IconButton(
                             onClick = { onRevoke(pubkey) },
                             modifier = Modifier.size(24.dp)
@@ -886,6 +920,57 @@ private fun AuthorizedClientsCard(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PairingRefusedCard(onRestart: () -> Unit) {
+    KeepCard {
+        Column {
+            Text(
+                stringResource(R.string.connections_bunker_pairing_refused),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Button(onClick = onRestart, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.connections_bunker_pairing_refused_restart))
+            }
+        }
+    }
+}
+
+private const val MAX_PAIR_AGAIN_SHOWN = 5
+
+/** Shown right above the URL and QR code each of [clients] is to be paired with. */
+@Composable
+private fun PairAgainCard(clients: Map<String, String>) {
+    KeepCard {
+        Column {
+            Text(stringResource(R.string.connections_bunker_pair_again_title), style = MaterialTheme.typography.titleMedium)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                stringResource(R.string.connections_bunker_pair_again_why),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            clients.entries.take(MAX_PAIR_AGAIN_SHOWN).forEach { (pubkey, name) ->
+                Text(
+                    stringResource(R.string.connections_bunker_pair_again_app, name, truncateStr(pubkey, 8u, 6u)),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+            val more = clients.size - MAX_PAIR_AGAIN_SHOWN
+            if (more > 0) {
+                Text(
+                    pluralStringResource(R.plurals.connections_bunker_pair_again_more, more, more),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(stringResource(R.string.connections_bunker_pair_again_how), style = MaterialTheme.typography.bodySmall)
         }
     }
 }
