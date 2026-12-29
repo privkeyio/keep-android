@@ -5,11 +5,13 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.privkey.keep.KeepMobileApp
+import io.privkey.keep.MainActivity
 import io.privkey.keep.uniffi.Nip55Request
 import io.privkey.keep.uniffi.Nip55RequestType
 import org.junit.After
@@ -103,6 +105,46 @@ class Nip55RequestContentTest {
         app.unansweredRequests.needsApproval(caller, Nip55RequestType.NIP04_DECRYPT, "other")
         shown("nip04_decrypt", nip04)
         assertTrue("never opened", notified(UnansweredRequestNotifier.GRACE_MS + 6_000))
+    }
+
+    @Test
+    fun aScreenLeftOpenInTheBackgroundDoesNotSilenceTheApp() {
+        ActivityScenario.launchActivityForResult<Nip55Activity>(intent("nip04_decrypt", "a", emptyMap())).use { scenario ->
+            app.unansweredRequests.needsApproval(caller, Nip55RequestType.NIP04_DECRYPT, "b")
+            assertFalse("the screen is up", notified(UnansweredRequestNotifier.GRACE_MS + 3_000))
+            scenario.moveToState(Lifecycle.State.CREATED)
+            assertTrue("left with Home", notified(UnansweredRequestNotifier.GRACE_MS + 6_000))
+
+            app.unansweredRequests.reset()
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            notifications.cancel(caller, UnansweredRequestNotifier.NOTIFICATION_ID)
+            app.unansweredRequests.needsApproval(caller, Nip55RequestType.NIP04_DECRYPT, "c")
+            assertFalse("the screen is up again", notified(UnansweredRequestNotifier.GRACE_MS + 3_000))
+        }
+    }
+
+    @Test
+    fun aTapSurvivesRecreationWhileItWaits() {
+        val onboarding = app.getOnboardingStore()!!
+        val wasCompleted = onboarding.isCompleted()
+        val requested = MainActivity::class.java.getDeclaredMethod("getAppRequested").apply { isAccessible = true }
+        try {
+            onboarding.setCompleted(false)
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity {
+                    InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(
+                        it,
+                        Intent().setClassName(context, UnansweredRequestNotifier.SHOW_APP_ALIAS)
+                            .putExtra(UnansweredRequestNotifier.EXTRA_PACKAGE, caller)
+                    )
+                    assertEquals(caller, requested(it))
+                }
+                scenario.recreate()
+                scenario.onActivity { assertEquals(caller, requested(it)) }
+            }
+        } finally {
+            onboarding.setCompleted(wasCompleted)
+        }
     }
 
     @Test

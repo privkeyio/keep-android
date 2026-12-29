@@ -141,6 +141,19 @@ class Nip55Activity : FragmentActivity() {
         handleIntent(intent)
     }
 
+    override fun onStart() {
+        super.onStart()
+        val caller = callerPackage ?: return
+        gate.pending.forEach { keepApp?.approvalScreenShows(this, caller, it.request.requestType, it.request.content) }
+    }
+
+    // Left with Home, the screen is no longer seen, so the app's other requests are notified again.
+    override fun onStop() {
+        keepApp?.unansweredRequests?.screenClosed(this)
+        super.onStop()
+    }
+
+    // A screen that finishes while it is being created never stops.
     override fun onDestroy() {
         keepApp?.unansweredRequests?.screenClosed(this)
         super.onDestroy()

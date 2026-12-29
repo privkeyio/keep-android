@@ -107,11 +107,19 @@ class MainActivity : FragmentActivity() {
         intent?.takeIf { it.component?.className == UnansweredRequestNotifier.SHOW_APP_ALIAS }
             ?.getStringExtra(UnansweredRequestNotifier.EXTRA_PACKAGE)
 
+    // A tap waits here while Keep is locked, and the notification is already gone.
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(UnansweredRequestNotifier.EXTRA_PACKAGE, appRequested)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) {
             approverRequested = intent?.action == ApproverNotifier.ACTION_SHOW_APPROVER
             appRequested = requestedApp(intent)
+        } else {
+            appRequested = savedInstanceState.getString(UnansweredRequestNotifier.EXTRA_PACKAGE)
         }
 
         val app = application as? KeepMobileApp ?: run { finish(); return }
