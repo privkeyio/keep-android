@@ -55,14 +55,12 @@ internal class UnansweredRequests(
         return true
     }
 
-    /** Forgets every app, and returns the ones notified about. */
+    /** Forgets every app. */
     @Synchronized
-    fun reset(): Set<String> {
-        val notified = notifiedAt.keys.toSet()
+    fun reset() {
         waiting.clear()
         notifiedAt.clear()
         reportedAt.clear()
-        return notified
     }
 
     @Synchronized
@@ -151,6 +149,10 @@ internal class UnansweredRequestNotifier(private val context: Context) {
     )
 
     fun cancel(callerPackage: String) = manager.cancel(callerPackage, NOTIFICATION_ID)
+
+    /** Asks Android what is showing, so notices from before a restart go too. */
+    fun cancelAll() = manager.activeNotifications.filter { it.id == NOTIFICATION_ID }
+        .forEach { manager.cancel(it.tag, it.id) }
 
     @SuppressLint("MissingPermission")
     private fun post(callerPackage: String, type: Nip55RequestType) {

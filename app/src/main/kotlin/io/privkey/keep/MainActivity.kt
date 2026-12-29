@@ -30,6 +30,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.fragment.app.FragmentActivity
@@ -999,6 +1000,24 @@ fun MainScreen(
         )
     }
 
+    // Over whatever is open instead of in its place, so an account or group being created
+    // is still there afterwards.
+    notifiedApp?.let { pkg ->
+        Dialog(
+            onDismissRequest = { notifiedApp = null },
+            properties = DialogProperties(dismissOnClickOutside = false, usePlatformDefaultWidth = false)
+        ) {
+            key(pkg) {
+                AppPermissionsScreen(
+                    packageName = pkg,
+                    permissionStore = permissionStore,
+                    signPolicyStore = signPolicyStore,
+                    onDismiss = { notifiedApp = null }
+                )
+            }
+        }
+    }
+
     approver?.let { controller ->
         ApproverScreen(
             controller = controller,
@@ -1007,19 +1026,6 @@ fun MainScreen(
             backgroundServiceEnabled = foregroundServiceEnabled,
             onDismiss = { approver = null }
         )
-        return
-    }
-
-    // Ahead of every other screen, so the tap always shows it and Back returns to what was open.
-    notifiedApp?.let { pkg ->
-        key(pkg) {
-            AppPermissionsScreen(
-                packageName = pkg,
-                permissionStore = permissionStore,
-                signPolicyStore = signPolicyStore,
-                onDismiss = { notifiedApp = null }
-            )
-        }
         return
     }
 

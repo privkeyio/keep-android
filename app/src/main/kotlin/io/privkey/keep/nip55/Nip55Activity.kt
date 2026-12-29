@@ -108,6 +108,7 @@ class Nip55Activity : FragmentActivity() {
         private const val MAX_CONTENT_LENGTH = 1024 * 1024
         private const val MAX_PUBKEY_LENGTH = 128
         private const val MAX_EXTRA_LENGTH = 2048
+        private const val MAX_PERMISSIONS_LENGTH = 8 * 1024 // as in the core
         // keep-mobile owns the batch cap; read it rather than duplicate the value and
         // risk drift across the RMP boundary. Bounds accumulation against a spammy caller.
         // Computed (not a stored val) so the FFI call happens at the use site during
@@ -446,13 +447,14 @@ class Nip55Activity : FragmentActivity() {
 
         val returnType = extras.getString("returnType") ?: "signature"
         val compressionType = extras.getString("compressionType") ?: "none"
-        val currentUser = extras.getString("current_user")
-        val permissions = extras.getString("permissions")
+        // A login asks which account this is, so it has none to match yet.
+        val currentUser = extras.getString("current_user").takeUnless { type == Nip55RequestType.GET_PUBLIC_KEY }
+        // Only pre-selects what the user may allow, so a list too long to use costs just that.
+        val permissions = extras.getString("permissions")?.takeIf { it.length <= MAX_PERMISSIONS_LENGTH }
 
         if (returnType.length > MAX_EXTRA_LENGTH) return null
         if (compressionType.length > MAX_EXTRA_LENGTH) return null
         if (currentUser != null && currentUser.length > MAX_PUBKEY_LENGTH) return null
-        if (permissions != null && permissions.length > MAX_EXTRA_LENGTH) return null
 
         val callbackUrl = extras.getString("callbackUrl")
             ?.takeIf { it.length <= MAX_EXTRA_LENGTH }
@@ -1014,7 +1016,12 @@ class Nip55Activity : FragmentActivity() {
     }
 }
 
-private val PERCENT_ENCODED = Regex("[\\x21-\\x7E&&[^\"#<>\\\\^`{|}]]*%[0-9A-Fa-f]{2}[\\x21-\\x7E&&[^\"#<>\\\\^`{|}]]*")
+private const val NEVER_IN_AN_ENCODED_URI = "\"#<>\\^`{|}"
+private val ENCODED_BYTE = Regex("%[0-9A-Fa-f]{2}")
+
+// Two passes, since one pattern for both takes quadratic time on a body built to fail it.
+private fun isPercentEncoded(body: String) =
+    body.all { it in '!'..'~' && it !in NEVER_IN_AN_ENCODED_URI } && ENCODED_BYTE.containsMatchIn(body)
 
 /**
  * What a nostrsigner URI asks to be signed, encrypted or decrypted. Apps send it either as
@@ -1023,5 +1030,5 @@ private val PERCENT_ENCODED = Regex("[\\x21-\\x7E&&[^\"#<>\\\\^`{|}]]*%[0-9A-Fa-
  */
 internal fun requestContent(uri: String): String {
     val body = uri.substringAfter(':', "")
-    return if (PERCENT_ENCODED.matches(body)) Uri.decode(body.substringBefore('?')) else body
+    return if (isPercentEncoded(body)) Uri.decode(body.substringBefore('?')) else body
 }

@@ -1,5 +1,6 @@
 package io.privkey.keep.nip55
 
+import android.accessibilityservice.AccessibilityService
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -481,8 +482,21 @@ class Nip55CrossProcessRequestInstrumentedTest {
                 )
                 assertTrue("the main screen must open", screenShows(context.getString(R.string.settings_kill_switch_title), 10_000))
                 assertTrue("a forged request must open nothing", !screenShows("com.example.forged", 2_000))
+
+                // An account being created must survive the tap. Its words are already on paper.
+                press(R.string.main_create_account_button)
+                assertTrue(screenShows(context.getString(R.string.create_account_generated_hint), 10_000))
+                press(R.string.common_next)
+                assertTrue(screenShows(context.getString(R.string.create_account_seed_warning), 10_000))
+                val words = screenTexts()
+                assertTrue("the words must be readable here", words.size > 12)
+
                 posted.notification.contentIntent.send()
                 assertTrue("the tap must open the app's page", screenShows(clientPkg, 10_000))
+                InstrumentationRegistry.getInstrumentation().uiAutomation
+                    .performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                assertTrue("Back must return to it", screenShows(context.getString(R.string.create_account_seed_warning), 10_000))
+                assertTrue("the same words must still be there", words == screenTexts())
             } finally {
                 onboarding.setCompleted(wasCompleted)
             }
@@ -499,6 +513,19 @@ class Nip55CrossProcessRequestInstrumentedTest {
             Thread.sleep(200)
         }
         return false
+    }
+
+    private fun nodes(node: AccessibilityNodeInfo?): List<AccessibilityNodeInfo> =
+        if (node == null) emptyList() else listOf(node) + (0 until node.childCount).flatMap { nodes(node.getChild(it)) }
+
+    private fun screenTexts() = nodes(InstrumentationRegistry.getInstrumentation().uiAutomation.rootInActiveWindow)
+        .mapNotNull { it.text?.toString() }
+
+    private fun press(label: Int) {
+        val text = context.getString(label)
+        val root = InstrumentationRegistry.getInstrumentation().uiAutomation.rootInActiveWindow
+        val button = nodes(root).first { node -> node.isClickable && nodes(node).any { it.text?.toString() == text } }
+        assertTrue("press $text", button.performAction(AccessibilityNodeInfo.ACTION_CLICK))
     }
 
     // Walked by hand, since a search by text does not reach Compose content.

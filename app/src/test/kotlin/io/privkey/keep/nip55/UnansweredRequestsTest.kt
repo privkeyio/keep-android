@@ -129,11 +129,11 @@ class UnansweredRequestsTest {
     }
 
     @Test
-    fun aResetForgetsWaitingRequestsAndNamesTheAppsNotifiedAbout() {
+    fun aResetForgetsWaitingRequests() {
         requests.needsApproval(APP, SIGN_EVENT, "a")
         advance(4)
         requests.needsApproval(OTHER, SIGN_EVENT, "a")
-        assertEquals(setOf(APP), requests.reset())
+        requests.reset()
         advance(50)
         assertEquals(1, notified.size)
     }

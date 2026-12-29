@@ -4,6 +4,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -14,6 +15,7 @@ import io.privkey.keep.uniffi.Nip55RequestType
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -37,16 +39,17 @@ class Nip55RequestContentTest {
         notifications.cancel(caller, UnansweredRequestNotifier.NOTIFICATION_ID)
     }
 
-    private fun intent(type: String, body: String) = Intent(context, Nip55Activity::class.java).apply {
+    private fun intent(type: String, body: String, extras: Map<String, String>) = Intent(context, Nip55Activity::class.java).apply {
         action = Intent.ACTION_VIEW
         data = Uri.parse("nostrsigner:$body")
         putExtra("type", type)
+        extras.forEach { (name, value) -> putExtra(name, value) }
         putExtra("nip55_nonce", app.getCallerVerificationStore()!!.generateNonce(caller))
     }
 
-    private fun shown(type: String, body: String): Nip55Request {
+    private fun shown(type: String, body: String, extras: Map<String, String> = emptyMap()): Nip55Request {
         lateinit var request: Nip55Request
-        ActivityScenario.launchActivityForResult<Nip55Activity>(intent(type, body)).use { scenario ->
+        ActivityScenario.launchActivityForResult<Nip55Activity>(intent(type, body, extras)).use { scenario ->
             scenario.onActivity { activity ->
                 request = Nip55Activity::class.java.getDeclaredField("request")
                     .apply { isAccessible = true }.get(activity) as Nip55Request
@@ -78,6 +81,19 @@ class Nip55RequestContentTest {
     }
 
     @Test
+    fun aLoginIsShownWhateverElseTheAppSends() {
+        fun permissions(count: Int) = List(count) { """{"type":"sign_event","kind":$it}""" }.joinToString(",", "[", "]")
+        val usable = permissions(100)
+        assertTrue(usable.length > 2048)
+        val request = shown("get_public_key", "", mapOf("permissions" to usable, "current_user" to "npub1other"))
+        assertEquals(Nip55RequestType.GET_PUBLIC_KEY, request.requestType)
+        assertEquals(usable, request.permissions)
+        assertNull("no account to match yet", request.currentUser)
+        assertNull("too long to use", shown("get_public_key", "", mapOf("permissions" to permissions(400))).permissions)
+        assertEquals("ab", shown("nip44_encrypt", "hi", mapOf("current_user" to "ab")).currentUser)
+    }
+
+    @Test
     fun aRequestAnsweredOnScreenIsNotNotifiedAndAnotherIs() {
         val nip04 = "q2hlbGxv+/8=?iv=AAECAwQFBgcICQoLDA0ODw=="
         app.unansweredRequests.needsApproval(caller, Nip55RequestType.NIP04_DECRYPT, nip04)
@@ -89,10 +105,31 @@ class Nip55RequestContentTest {
         assertTrue("never opened", notified(UnansweredRequestNotifier.GRACE_MS + 6_000))
     }
 
+    @Test
+    fun aLongBodyIsReadQuickly() {
+        val body = "%41".repeat(60_000) + "{"
+        val started = SystemClock.elapsedRealtime()
+        assertEquals(body, requestContent("nostrsigner:$body"))
+        val took = SystemClock.elapsedRealtime() - started
+        assertTrue("took $took ms", took < 1_000)
+    }
+
+    @Test
+    fun aNoticeFromBeforeARestartIsCleared() {
+        app.unansweredRequests.needsApproval(caller, Nip55RequestType.NIP04_DECRYPT, "a")
+        assertTrue(notified(UnansweredRequestNotifier.GRACE_MS + 6_000))
+        UnansweredRequestNotifier(context).cancelAll()
+        val deadline = SystemClock.elapsedRealtime() + 3_000
+        while (showing() && SystemClock.elapsedRealtime() < deadline) Thread.sleep(100)
+        assertFalse(showing())
+    }
+
+    private fun showing() = notifications.activeNotifications.any { it.tag == caller }
+
     private fun notified(withinMs: Long): Boolean {
         val deadline = System.currentTimeMillis() + withinMs
         while (System.currentTimeMillis() < deadline) {
-            if (notifications.activeNotifications.any { it.tag == caller }) return true
+            if (showing()) return true
             Thread.sleep(100)
         }
         return false
