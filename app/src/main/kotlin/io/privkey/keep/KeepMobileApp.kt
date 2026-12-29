@@ -35,6 +35,7 @@ import io.privkey.keep.storage.AndroidSigningAuditStorage
 import io.privkey.keep.storage.AutoStartStore
 import io.privkey.keep.storage.BiometricTimeoutStore
 import io.privkey.keep.storage.ForegroundServiceStore
+import io.privkey.keep.storage.KeystoreEncryptedPrefs
 import io.privkey.keep.storage.KillSwitchStore
 import io.privkey.keep.storage.carryKillSwitch
 import io.privkey.keep.storage.OnboardingStore
@@ -59,6 +60,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -303,8 +305,19 @@ class KeepMobileApp : Application() {
             val db = Nip55Database.getInstance(this)
             val store = PermissionStore(db)
             permissionStore = store
+            val safeguards = AutoSigningSafeguards(this)
+            // Without its record of who was approved, an app under the same name but signed
+            // by someone else is asked about as new, so nothing saved for the old one may be
+            // left for it. A failure leaves the damaged file for the next launch.
+            KeystoreEncryptedPrefs.resetIfDamaged(this, CallerVerificationStore.PREFS_NAME) {
+                runBlocking {
+                    store.revokeAllPermissions()
+                    store.clearAllAppSettings()
+                }
+                check(safeguards.clearAll()) { "not saved" }
+            }
             callerVerificationStore = CallerVerificationStore(this)
-            autoSigningSafeguards = AutoSigningSafeguards(this)
+            autoSigningSafeguards = safeguards
             signingRateLimiter = SigningRateLimiter(AndroidSigningRateLimiterStorage(this))
             val eventLog = EventLogStore.getInstance(db)
             eventLogStore = eventLog

@@ -25,6 +25,9 @@ object LegacyPrefsMigration {
             return newPrefs
         }
 
+        // Not marked, so a value the file holds is still carried once it loads.
+        if (!loads(context, prefsName)) return newPrefs
+
         try {
             val legacyPrefs = openLegacyPrefs(context, prefsName) ?: run {
                 markerPrefs.edit().putBoolean(migrationMarker, true).apply()
@@ -177,7 +180,13 @@ object LegacyPrefsMigration {
         return if (fromNewStore == PrefRead.Unreadable) PrefRead.Unreadable else PrefRead.Absent
     }
 
+    private fun loads(context: Context, prefsName: String): Boolean =
+        runCatching { KeystoreEncryptedPrefs.requireLoadable(context, prefsName) }.isSuccess
+
     private fun openLegacyPrefs(context: Context, prefsName: String): SharedPreferences? {
+        // Opening writes keysets when it finds none, which over a file that loaded as empty
+        // only because it is damaged would replace it, and a PIN in it would read as not set.
+        if (!loads(context, prefsName)) return null
         return try {
             val masterKey = MasterKey.Builder(context)
                 .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)

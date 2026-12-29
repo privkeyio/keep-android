@@ -33,8 +33,15 @@ class BiometricTimeoutStore(context: Context) {
     }
 
     private val prefs: SharedPreferences = run {
+        val reset = KeystoreEncryptedPrefs.startResetIfDamaged(context, PREFS_NAME)
         val newPrefs = KeystoreEncryptedPrefs.create(context, PREFS_NAME)
-        LegacyPrefsMigration.migrateIfNeeded(context, PREFS_NAME, newPrefs)
+        LegacyPrefsMigration.migrateIfNeeded(context, PREFS_NAME, newPrefs).also {
+            // Off by default, so a lock that may have been on is kept on. It applies only
+            // where a biometric can open it.
+            if (reset && it.edit().putBoolean(KEY_LOCK_ON_LAUNCH, true).commit()) {
+                KeystoreEncryptedPrefs.finishReset(context, PREFS_NAME)
+            }
+        }
     }
 
     private var lastAuthRealtime: Long = 0L

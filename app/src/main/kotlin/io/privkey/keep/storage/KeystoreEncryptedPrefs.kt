@@ -11,6 +11,7 @@ import android.util.Log
 import android.util.Xml
 import io.privkey.keep.BuildConfig
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
@@ -26,6 +27,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserException
 
 object KeystoreEncryptedPrefs {
 
@@ -77,6 +79,10 @@ object KeystoreEncryptedPrefs {
         "__androidx_security_crypto_encrypted_prefs_key_keyset__",
         "__androidx_security_crypto_encrypted_prefs_value_keyset__",
     )
+
+    // Left where a damaged file was replaced, until whatever the reset owes has been saved.
+    private const val DAMAGED_FILE_REPLACED = "__damaged_file_replaced__"
+    private val OWN_RECORDS = setOf(HMAC_KEY_PREF, STRANDED_EPOCH_PREF, DAMAGED_FILE_REPLACED)
     private const val HMAC_KEY_LENGTH = 32
     private const val DETERMINISTIC_HMAC_SEED = "keystore_prefs_hmac_key"
 
@@ -115,6 +121,69 @@ object KeystoreEncryptedPrefs {
         )
     }
 
+    /**
+     * Throws when [prefsName]'s file is there and will not parse. SharedPreferences loads
+     * such a file as empty, and a write over that would replace the file and whatever it
+     * held.
+     */
+    internal fun requireLoadable(context: Context, prefsName: String) {
+        // Waits for the load, which restores a backup left by an interrupted write.
+        val _ = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE).all
+        requireLoadable(prefsFile(context, prefsName))
+    }
+
+    /**
+     * Empties [prefsName] when its file will not parse, after [beforeReset]. Only for a
+     * file whose defaults are the safe answers, since the reads would throw instead.
+     */
+    internal fun resetIfDamaged(context: Context, prefsName: String, beforeReset: () -> Unit = {}) {
+        if (startResetIfDamaged(context, prefsName, beforeReset)) finishReset(context, prefsName)
+    }
+
+    /**
+     * [resetIfDamaged] up to the point where the reset is only owed. Answers true again on
+     * every launch until [finishReset], so what has to be saved with it is not lost.
+     */
+    internal fun startResetIfDamaged(context: Context, prefsName: String, beforeReset: () -> Unit = {}): Boolean {
+        val prefs = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+        // Entries in memory prove the file loaded, whatever a second look at it says.
+        val loaded = prefs.all
+        if (DAMAGED_FILE_REPLACED in loaded) return true
+        if (loaded.isNotEmpty() || !isDamaged(prefsFile(context, prefsName))) return false
+        beforeReset()
+        val _ = prefs.edit().putString(DAMAGED_FILE_REPLACED, "").commit()
+        return true
+    }
+
+    internal fun finishReset(context: Context, prefsName: String) {
+        val _ = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE).edit().remove(DAMAGED_FILE_REPLACED).commit()
+    }
+
+    // A file that could not be read just now is not one that will not parse.
+    private fun isDamaged(file: File): Boolean = try {
+        requireLoadable(file)
+        false
+    } catch (e: XmlPullParserException) {
+        true
+    } catch (e: IllegalStateException) {
+        true
+    } catch (e: IOException) {
+        false
+    }
+
+    // A damaged file loaded as empty, and clearing what is already empty writes nothing and
+    // still reports success. So one entry is written over it first, for the clear to remove.
+    private fun replaceIfDamaged(prefs: SharedPreferences, file: File) {
+        if (runCatching { requireLoadable(file) }.isSuccess) return
+        val _ = prefs.edit().putString(DAMAGED_FILE_REPLACED, "").commit()
+    }
+
+    // A backup means a write of ours is under way, and a load would have restored it, so
+    // the file is ours.
+    private fun requireLoadable(file: File) {
+        if (!confirmedAbsent(file) && confirmedAbsent(File(file.path + ".bak"))) recordEntries(file)
+    }
+
     /** The Keystore alias of [prefsName]'s own key. */
     internal fun keyAliasFor(prefsName: String): String = KEY_ALIAS_PREFIX + prefsName
 
@@ -124,7 +193,9 @@ object KeystoreEncryptedPrefs {
      * the clear and the key removal held.
      */
     fun discard(context: Context, prefsName: String): Boolean {
-        val cleared = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE).edit().clear().commit()
+        val prefs = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+        replaceIfDamaged(prefs, prefsFile(context, prefsName))
+        val cleared = prefs.edit().clear().commit()
         val keyGone = runCatching {
             KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }.deleteEntry(KEY_ALIAS_PREFIX + prefsName)
         }.isSuccess
@@ -152,7 +223,7 @@ object KeystoreEncryptedPrefs {
             recordEntries(file) == 0 && confirmedAbsent(backup)
         }
         return onDisk && context.getSharedPreferences(prefsName, Context.MODE_PRIVATE).all.keys
-            .all { it == HMAC_KEY_PREF || it == STRANDED_EPOCH_PREF }
+            .all { it in OWN_RECORDS }
     }
 
     private fun prefsFile(context: Context, prefsName: String) = File(context.dataDir, "shared_prefs/$prefsName.xml")
@@ -181,7 +252,7 @@ object KeystoreEncryptedPrefs {
                 XmlPullParser.START_TAG -> when (++depth) {
                     1 -> check(++roots == 1 && parser.name == "map") { "${file.name} is not one map" }
                     2 -> parser.getAttributeValue(null, "name").let {
-                        if (it != HMAC_KEY_PREF && it != STRANDED_EPOCH_PREF) entries++
+                        if (it !in OWN_RECORDS) entries++
                     }
                 }
                 XmlPullParser.END_TAG -> depth--
@@ -468,17 +539,14 @@ object KeystoreEncryptedPrefs {
                 check(key.size == HMAC_KEY_LENGTH) { "Decoded HMAC key has wrong length: ${key.size}" }
                 return if (key.contentEquals(legacyGlobalKey)) rotateOffPublishedKey(key) else key
             }
-            // SharedPreferences loads a file it cannot parse as empty, and a key committed
-            // over that would replace the file and whatever it held. A backup means a write
-            // of ours is under way, and a load would have restored it, so the file is ours.
-            if (!confirmedAbsent(file) && confirmedAbsent(File(file.path + ".bak"))) recordEntries(file)
+            requireLoadable(file)
             val key = ByteArray(HMAC_KEY_LENGTH).also { SecureRandom().nextBytes(it) }
             val encoded = Base64.encodeToString(key, Base64.NO_WRAP)
             val encryptedHmacKey = encrypt(secretKey, encoded, HMAC_KEY_PREF)
             val registryHash = hmacWithKey(KEY_REGISTRY, deterministicHmacKey())
             val hasExistingEntries = basePrefs.contains(registryHash)
             val fileHoldsEntries =
-                basePrefs.all.keys.any { it != HMAC_KEY_PREF && it != STRANDED_EPOCH_PREF && it !in LEGACY_KEYSETS }
+                basePrefs.all.keys.any { it !in OWN_RECORDS && it !in LEGACY_KEYSETS }
             val persisted = if (hasExistingEntries) {
                 migrateFromDeterministicKey(key, encryptedHmacKey).also { ok ->
                     if (!ok && BuildConfig.DEBUG) Log.e("KeystoreEncryptedPrefs", "HMAC migration failed, using deterministic fallback key")
@@ -1370,6 +1438,7 @@ object KeystoreEncryptedPrefs {
              */
             private fun applyChanges(): Boolean {
                 if (clearRequested) {
+                    replaceIfDamaged(basePrefs, file)
                     baseEditor.clear()
                     keyCache.clear()
                     reverseKeyCache.clear()
