@@ -5,7 +5,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.StateRestorationTester
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -44,9 +44,8 @@ import java.util.concurrent.atomic.AtomicInteger
 @RunWith(AndroidJUnit4::class)
 class OnboardingScreenTest {
 
-    // createComposeRule() is deprecated in favor of the v2 API; the classic rule
-    // is intentional here, and the project builds with -Werror.
-    @Suppress("DEPRECATION")
+    // The classic rule runs what follows an IO hop on the IO thread, where it can miss a
+    // recomposition or corrupt the composition. This one returns to the main thread.
     @get:Rule
     val compose = createComposeRule()
 
