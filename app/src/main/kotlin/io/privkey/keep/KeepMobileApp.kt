@@ -52,6 +52,7 @@ import io.privkey.keep.uniffi.RelayConfigInfo
 import io.privkey.keep.uniffi.SignPolicyStore
 import io.privkey.keep.uniffi.SigningAuditLog
 import io.privkey.keep.uniffi.SigningRateLimiter
+import io.privkey.keep.uniffi.StorageRead
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -705,7 +706,11 @@ class KeepMobileApp : Application() {
 
     private suspend fun approvalsMatchAccount(): Boolean = withContext(Dispatchers.IO) {
         try {
-            permissionStore?.approvalsBelongTo(AppSignPolicyOverrides.activeAccount()) == true
+            val account = AppSignPolicyOverrides.activeAccount()
+            // A failed read also answers null. Taken for no account, it would let an approval
+            // be saved with no owner, which the next account that reads would then own.
+            if (account == null && storage?.readActiveShareKey() != StorageRead.Absent) return@withContext false
+            permissionStore?.approvalsBelongTo(account) == true
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {

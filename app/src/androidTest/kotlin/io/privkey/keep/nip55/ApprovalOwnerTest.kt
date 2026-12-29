@@ -13,8 +13,12 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.privkey.keep.KeepMobileApp
 import io.privkey.keep.R
+import io.privkey.keep.storage.KeystoreEncryptedPrefs
+import io.privkey.keep.storage.PrefRead
+import io.privkey.keep.storage.corruptExistingValue
 import io.privkey.keep.uniffi.Nip55RequestType
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -43,6 +47,7 @@ class ApprovalOwnerTest {
     private val database = Nip55Database.getInstance(context)
     private val storeField = KeepMobileApp::class.java.getDeclaredField("permissionStore").apply { isAccessible = true }
     private val callersField = KeepMobileApp::class.java.getDeclaredField("callerVerificationStore").apply { isAccessible = true }
+    private val wipeLock = KeepMobileApp::class.java.getDeclaredField("approvalWipeLock").apply { isAccessible = true }.get(app) as Mutex
     private val originalActiveAccount = AppSignPolicyOverrides.activeAccount
     private var active: String? = "account-a"
 
@@ -98,14 +103,24 @@ class ApprovalOwnerTest {
         }
     }
 
+    /** Asks, and waits for the wipe that starts in the background to have failed too. */
+    private fun refusedAndRetried(wiped: PermissionStore) {
+        val before = wiped.revocationMark(caller)
+        assertFalse("a wipe that fails must not hand the approvals over", usable())
+        val deadline = System.currentTimeMillis() + 10_000
+        // The mark moves while the lock is held, so the lock free after that is the retry done.
+        while (wiped.revocationMark(caller) == before || wipeLock.isLocked) {
+            assertTrue("the wipe was not retried", System.currentTimeMillis() < deadline)
+            Thread.sleep(20)
+        }
+    }
+
     private fun switchWithAFailedWipe() {
         storeField.set(app, brokenStore)
         runBlocking { app.clearApprovals() }
         active = "account-b"
         runBlocking { app.clearApprovals() }
-        assertFalse("a wipe that fails must not hand the approvals over", usable())
-        // Let the retry that started fail before the real store is back.
-        Thread.sleep(500)
+        refusedAndRetried(brokenStore)
         storeField.set(app, store)
         assertEquals("the failed wipe left the approval behind", 1, saved().size)
     }
@@ -127,8 +142,7 @@ class ApprovalOwnerTest {
         runBlocking { app.clearApprovals() }
         assertTrue(saved().isEmpty())
         assertEquals("account-a", owner())
-        assertFalse(usable())
-        Thread.sleep(500)
+        refusedAndRetried(store)
         assertTrue("the failed clear left the trust behind", isTrusted())
 
         callersField.set(app, callers)
@@ -138,7 +152,7 @@ class ApprovalOwnerTest {
     }
 
     @Test
-    fun aLateApprovalSeesTheWipeBeforeTrustIsCleared() {
+    fun aWipeThatClearsNothingStillStopsALateApproval() {
         val approvedAt = store.revocationMark(caller)
         callersField.set(app, null)
         storeField.set(app, brokenStore)
@@ -171,6 +185,24 @@ class ApprovalOwnerTest {
         assertTrue(usable())
         assertEquals(1, saved().size)
         assertTrue(isTrusted())
+    }
+
+    @Test
+    fun anAccountThatCannotBeReadIsNotTakenForNoAccount() {
+        val prefs = KeystoreEncryptedPrefs.create(context, ACCOUNTS)
+        assertEquals("needs an install with no account", PrefRead.Absent, prefs.readString(POINTER))
+        runBlocking { database.permissionDao().deleteOwner() }
+        active = null
+        assertTrue(usable())
+        try {
+            assertTrue(prefs.edit().putString(POINTER, "account-a").commit())
+            corruptExistingValue(context, ACCOUNTS, POINTER) { it.putString(POINTER, "account-a") }
+            assertFalse(usable())
+            assertNull(owner())
+        } finally {
+            prefs.edit().remove(POINTER).commit()
+        }
+        assertEquals(1, saved().size)
     }
 
     @Test
@@ -219,5 +251,10 @@ class ApprovalOwnerTest {
         data = Uri.parse("nostrsigner:")
         putExtra("type", "get_public_key")
         putExtra("id", "owner")
+    }
+
+    private companion object {
+        const val ACCOUNTS = "keep_multi_share_prefs"
+        const val POINTER = "active_share_key"
     }
 }
