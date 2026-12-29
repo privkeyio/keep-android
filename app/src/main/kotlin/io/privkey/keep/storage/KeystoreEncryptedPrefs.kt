@@ -70,6 +70,13 @@ object KeystoreEncryptedPrefs {
     // hashed names on this file cannot all be computed any more. Read on every
     // open: the instance that mints is rarely the one a later delete runs on.
     private const val STRANDED_EPOCH_PREF = "__stranded_epoch__"
+
+    // Opening the legacy store to look for old values leaves its two keysets in the same
+    // file. They are keys rather than entries, so on their own they strand nothing.
+    private val LEGACY_KEYSETS = setOf(
+        "__androidx_security_crypto_encrypted_prefs_key_keyset__",
+        "__androidx_security_crypto_encrypted_prefs_value_keyset__",
+    )
     private const val HMAC_KEY_LENGTH = 32
     private const val DETERMINISTIC_HMAC_SEED = "keystore_prefs_hmac_key"
 
@@ -471,7 +478,7 @@ object KeystoreEncryptedPrefs {
             val registryHash = hmacWithKey(KEY_REGISTRY, deterministicHmacKey())
             val hasExistingEntries = basePrefs.contains(registryHash)
             val fileHoldsEntries =
-                basePrefs.all.keys.any { it != HMAC_KEY_PREF && it != STRANDED_EPOCH_PREF }
+                basePrefs.all.keys.any { it != HMAC_KEY_PREF && it != STRANDED_EPOCH_PREF && it !in LEGACY_KEYSETS }
             val persisted = if (hasExistingEntries) {
                 migrateFromDeterministicKey(key, encryptedHmacKey).also { ok ->
                     if (!ok && BuildConfig.DEBUG) Log.e("KeystoreEncryptedPrefs", "HMAC migration failed, using deterministic fallback key")
@@ -499,7 +506,10 @@ object KeystoreEncryptedPrefs {
             // Not durable in the second case, and it does not need to be:
             // nothing committed, so every later open resolves the same way
             // and recomputes it.
-            val stranded = fileHoldsEntries && (!hasExistingEntries || !persisted)
+            //
+            // A key that did not persist strands even an empty file. SharedPreferences keeps
+            // the failed write in memory, so another instance here can name entries with it.
+            val stranded = !persisted || (fileHoldsEntries && !hasExistingEntries)
             namesPredateThisKey = namesPredateThisKey || stranded
             return if (persisted) key else deterministicHmacKey()
         }
