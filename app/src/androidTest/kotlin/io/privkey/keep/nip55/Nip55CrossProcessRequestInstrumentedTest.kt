@@ -4,11 +4,23 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.view.View
+import android.view.ViewGroup
+import android.view.inspector.WindowInspector
+import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.core.content.ContextCompat
+import androidx.core.view.children
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.privkey.keep.KeepMobileApp
+import io.privkey.keep.MainActivity
+import io.privkey.keep.R
+import io.privkey.keep.pressBackOnDialog
 import io.privkey.keep.storage.PinRecord
 import io.privkey.keep.storage.PinStore
 import io.privkey.keep.storage.PrefRead
@@ -28,6 +40,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Cross-process coverage of the NIP-55 provider's post-caller-gate branches (gh #374).
@@ -438,6 +451,113 @@ class Nip55CrossProcessRequestInstrumentedTest {
         }
     }
 
+    // The client never opens the approval screen, so the user hears of the request from Keep.
+    @Test
+    fun crossProcess_requestNeedingApproval_isLoggedAndNotified() {
+        InstrumentationRegistry.getInstrumentation().uiAutomation
+            .grantRuntimePermission(context.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
+        val manager = context.getSystemService(android.app.NotificationManager::class.java)
+        val since = System.currentTimeMillis()
+        try {
+            val raw = runClientQuery(rid("unanswered"), "io.privkey.keep.SIGN_EVENT", signProjection)
+            assertTrue("the request must go to the user: $raw", raw.endsWith("cursor=null"))
+            val entry = awaitLog(app().getEventLogStore()!!, since) {
+                it.source == clientPkg && it.message.contains("needs your approval")
+            }
+            assertNotNull("the request must be logged", entry)
+            assertTrue("no event content in the log: ${entry!!.message}", !entry.message.contains("gm"))
+
+            val deadline = System.currentTimeMillis() + 15_000
+            var posted = manager.activeNotifications.firstOrNull { it.tag == clientPkg }
+            while (posted == null && System.currentTimeMillis() < deadline) {
+                Thread.sleep(200)
+                posted = manager.activeNotifications.firstOrNull { it.tag == clientPkg }
+            }
+            assertNotNull("the request must be notified about", posted)
+            val extras = posted!!.notification.extras
+            val shown = "${extras.getCharSequence("android.title")} ${extras.getCharSequence("android.text")}"
+            assertTrue("no event content in the notification: $shown", !shown.contains("gm"))
+
+            // Tapping it opens that app's page. The activity is exported, so an app Keep did
+            // not notify about must not open one.
+            val onboarding = app().getOnboardingStore()!!
+            val wasCompleted = onboarding.isCompleted()
+            try {
+                onboarding.setCompleted(true)
+                context.startActivity(
+                    Intent(context, MainActivity::class.java)
+                        .putExtra(UnansweredRequestNotifier.EXTRA_PACKAGE, "com.example.forged")
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                )
+                assertScreenShows("the main screen must open", context.getString(R.string.settings_kill_switch_title))
+                assertTrue("a forged request must open nothing", !screenShows("com.example.forged", 2_000))
+
+                // An account being created must survive the tap. Its words are already on paper.
+                press(R.string.main_create_account_button)
+                assertScreenShows("account creation must open", context.getString(R.string.create_account_generated_hint))
+                press(R.string.common_next)
+                assertScreenShows("the words must show", context.getString(R.string.create_account_seed_warning))
+                val words = screenTexts()
+                assertTrue("the words must be readable here", words.size > 12)
+
+                posted.notification.contentIntent.send()
+                assertScreenShows("the tap must open the app's page", clientPkg)
+                pressBackOnDialog()
+                val deadline = System.currentTimeMillis() + 10_000
+                while (screenTexts() != words && System.currentTimeMillis() < deadline) Thread.sleep(200)
+                assertTrue("Back must return to the same words", words == screenTexts())
+            } finally {
+                onboarding.setCompleted(wasCompleted)
+            }
+        } finally {
+            manager.cancel(clientPkg, UnansweredRequestNotifier.NOTIFICATION_ID)
+        }
+    }
+
+    private fun screenShows(text: String, timeoutMs: Long): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (screenTexts().any { text in it }) return true
+            Thread.sleep(200)
+        }
+        return false
+    }
+
+    private fun assertScreenShows(message: String, text: String) {
+        val shown = screenShows(text, 10_000)
+        assertTrue("$message, but it shows ${screenTexts()}", shown)
+    }
+
+    // Read from Keep's own windows. The accessibility tree of the active window can be
+    // another window's, such as a notification popping up, or an outdated copy.
+    private fun <T> onScreen(block: (List<SemanticsNode>) -> T): T {
+        val result = AtomicReference<T>()
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val roots = WindowInspector.getGlobalWindowViews().filter { it.isAttachedToWindow }.flatMap(::composeRoots)
+            result.set(block(roots.flatMap { nodes(it.semanticsOwner.rootSemanticsNode) }))
+        }
+        return result.get()
+    }
+
+    private fun composeRoots(view: View): List<ViewRootForTest> =
+        listOfNotNull(view as? ViewRootForTest) +
+            ((view as? ViewGroup)?.children?.flatMap { composeRoots(it) }?.toList() ?: emptyList())
+
+    private fun nodes(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::nodes)
+
+    private fun texts(node: SemanticsNode) = node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
+
+    private fun screenTexts(): List<String> = onScreen { all -> all.flatMap(::texts) }
+
+    private fun press(label: Int) {
+        val text = context.getString(label)
+        val pressed = onScreen { all ->
+            all.firstOrNull { text in texts(it) && SemanticsActions.OnClick in it.config }
+                ?.config?.get(SemanticsActions.OnClick)?.action?.invoke()
+        }
+        assertEquals("press $text on ${screenTexts()}", true, pressed)
+    }
+
     // An opted-in caller whose limit state will not decrypt: the core rewrites it as reached
     // and the request goes to the user, and the pause is in the event log in every build.
     @Test
@@ -453,7 +573,7 @@ class Nip55CrossProcessRequestInstrumentedTest {
 
             val raw = runClientQuery(rid("limits"), "io.privkey.keep.SIGN_EVENT", signProjection)
             assertTrue("a paused caller goes to the user, not signed for: $raw", raw.endsWith("cursor=null"))
-            val entry = awaitLog(log, since) { it.source == clientPkg && it.category == EventLogCategory.SIGNER.name }
+            val entry = awaitLog(log, since) { it.source == clientPkg && it.level == EventLogLevel.WARN.name }
             assertNotNull("the pause must be logged", entry)
             assertEquals(EventLogLevel.WARN.name, entry!!.level)
             assertTrue(entry.message, entry.message.contains("paused until"))

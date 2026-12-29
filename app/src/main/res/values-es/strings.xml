@@ -36,11 +36,11 @@
 
     <string name="sign_policy">Política de firma</string>
     <string name="sign_policy_basic">Básica</string>
-    <string name="sign_policy_basic_description">Aprobar automáticamente las solicitudes con permisos guardados. Los nuevos permisos pedirán aprobación.</string>
+    <string name="sign_policy_basic_description">Aprobar automáticamente una solicitud cuando hayas guardado un permiso para ella. Para todo lo demás se te preguntará.</string>
     <string name="sign_policy_manual">Manual</string>
-    <string name="sign_policy_manual_description">Mostrar siempre la pantalla de aprobación para cada solicitud de firma, sin importar los permisos guardados.</string>
+    <string name="sign_policy_manual_description">Mostrar siempre la pantalla de aprobación para cada solicitud de firma de las aplicaciones de este dispositivo, sin importar los permisos guardados. No afecta a las aplicaciones conectadas mediante el búnker.</string>
     <string name="sign_policy_auto">Automática</string>
-    <string name="sign_policy_auto_description">Aprobar automáticamente todas las solicitudes de firma sin preguntar. ADVERTENCIA: Es la opción menos segura y solo debería usarse si confías plenamente en todas las aplicaciones conectadas.</string>
+    <string name="sign_policy_auto_description">Aprobar automáticamente una solicitud solo cuando hayas guardado un permiso para ella, por ahora igual que Básica. Para todo lo demás se te preguntará.</string>
     <string name="sign_policy_app_override">Anulación por aplicación</string>
     <string name="sign_policy_use_global">Usar ajuste global</string>
     <string name="sign_policy_global_setting">Ajuste global</string>
@@ -58,6 +58,11 @@
     <string name="notification_channel_background_signing_description">Notificaciones cuando las aplicaciones firman eventos en segundo plano</string>
     <string name="notification_background_signing_title">Firma en segundo plano</string>
     <string name="notification_background_signing_text"><xliff:g id="app_name" example="Damus">%1$s</xliff:g>: <xliff:g id="message" example="Signed event">%2$s</xliff:g></string>
+    <string name="notification_channel_unanswered">Solicitudes que necesitan aprobación</string>
+    <string name="notification_channel_unanswered_description">Notificaciones cuando una aplicación hizo una solicitud en segundo plano y Keep necesita tu aprobación</string>
+    <string name="notification_unanswered_title"><xliff:g id="app_name" example="Damus">%1$s</xliff:g> necesita tu aprobación</string>
+    <string name="notification_unanswered_text">Sin responder: <xliff:g id="request_type" example="Signing Request">%1$s</xliff:g>. Abre <xliff:g id="app_name" example="Damus">%2$s</xliff:g> e inténtalo de nuevo para ver la pantalla de aprobación.</string>
+    <string name="notification_unanswered_public">Una aplicación necesita tu aprobación</string>
     <string name="notification_kind_suffix">" (tipo "<xliff:g id="kind" example="1">%1$d</xliff:g>)</string>
 
     <string name="auto_signing_opt_in">Activar la firma AUTOMÁTICA</string>

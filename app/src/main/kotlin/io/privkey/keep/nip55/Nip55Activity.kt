@@ -1,9 +1,11 @@
 package io.privkey.keep.nip55
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.util.Log
 import android.view.WindowManager
+import androidx.annotation.VisibleForTesting
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
@@ -106,6 +108,7 @@ class Nip55Activity : FragmentActivity() {
         private const val MAX_CONTENT_LENGTH = 1024 * 1024
         private const val MAX_PUBKEY_LENGTH = 128
         private const val MAX_EXTRA_LENGTH = 2048
+        private const val MAX_PERMISSIONS_LENGTH = 8 * 1024 // as in the core
         // keep-mobile owns the batch cap; read it rather than duplicate the value and
         // risk drift across the RMP boundary. Bounds accumulation against a spammy caller.
         // Computed (not a stored val) so the FFI call happens at the use site during
@@ -136,6 +139,24 @@ class Nip55Activity : FragmentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIntent(intent)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val caller = callerPackage ?: return
+        gate.pending.forEach { keepApp?.approvalScreenShows(this, caller, it.request.requestType, it.request.content) }
+    }
+
+    // Left with Home, the screen is no longer seen, so the app's other requests are notified again.
+    override fun onStop() {
+        keepApp?.unansweredRequests?.screenClosed(this)
+        super.onStop()
+    }
+
+    // A screen that finishes while it is being created never stops.
+    override fun onDestroy() {
+        keepApp?.unansweredRequests?.screenClosed(this)
+        super.onDestroy()
     }
 
     override fun onResume() {
@@ -199,6 +220,8 @@ class Nip55Activity : FragmentActivity() {
             // guard above; RESET/ACCUMULATE both accumulated the item.
             else -> {}
         }
+
+        keepApp?.approvalScreenShows(this, caller, parsed.requestType, parsed.content)
 
         // Legacy single-request fields drive the single-request path and UI.
         request = parsed
@@ -389,9 +412,13 @@ class Nip55Activity : FragmentActivity() {
         val uri = uriStr ?: return null
         val h = handler ?: return null
 
-        val parsed = runCatching { h.parseIntentUri(uri) }.getOrNull()
-            ?: (if (uri.startsWith("nostrsigner:")) parseRequestFromExtras(intent, uri) else null)
-            ?: return null
+        // The core reads only a request carried whole in the URI. Given one that carries its
+        // type in the extras, it would answer with a public key request instead.
+        val parsed = if (intent.hasExtra("type")) {
+            parseRequestFromExtras(intent, uri)
+        } else {
+            runCatching { h.parseIntentUri(uri) }.getOrNull()
+        } ?: return null
 
         if (BuildConfig.DEBUG) Log.d(TAG, "Parsed request: type=${parsed.requestType.name}, contentLen=${parsed.content.length}, pubkey=${parsed.pubkey?.take(8)}")
         return parsed
@@ -420,7 +447,7 @@ class Nip55Activity : FragmentActivity() {
         if (isV3 && v3Kind == null) return null
         val v3Scope = extras.getString("scope") ?: ""
         if (v3Scope.length > MAX_EXTRA_LENGTH) return null
-        val uriBody = android.net.Uri.parse(uri).schemeSpecificPart?.substringBefore('?') ?: ""
+        val uriBody = requestContent(uri)
         val content = if (uriBody.isNotEmpty()) {
             uriBody
         } else {
@@ -433,13 +460,14 @@ class Nip55Activity : FragmentActivity() {
 
         val returnType = extras.getString("returnType") ?: "signature"
         val compressionType = extras.getString("compressionType") ?: "none"
-        val currentUser = extras.getString("current_user")
-        val permissions = extras.getString("permissions")
+        // A login asks which account this is, so it has none to match yet.
+        val currentUser = extras.getString("current_user").takeUnless { type == Nip55RequestType.GET_PUBLIC_KEY }
+        // Only pre-selects what the user may allow, so a list too long to use costs just that.
+        val permissions = extras.getString("permissions")?.takeIf { it.length <= MAX_PERMISSIONS_LENGTH }
 
         if (returnType.length > MAX_EXTRA_LENGTH) return null
         if (compressionType.length > MAX_EXTRA_LENGTH) return null
         if (currentUser != null && currentUser.length > MAX_PUBKEY_LENGTH) return null
-        if (permissions != null && permissions.length > MAX_EXTRA_LENGTH) return null
 
         val callbackUrl = extras.getString("callbackUrl")
             ?.takeIf { it.length <= MAX_EXTRA_LENGTH }
@@ -693,7 +721,8 @@ class Nip55Activity : FragmentActivity() {
         return nip55ExtractRelayHost(req.content) ?: RELAY_NONE
     }
 
-    private suspend fun recordGrantAndTrust(
+    @VisibleForTesting
+    internal suspend fun recordGrantAndTrust(
         store: PermissionStore?,
         callerId: String,
         approvedAt: Long,
@@ -705,9 +734,6 @@ class Nip55Activity : FragmentActivity() {
         val kept = rememberedDuration(req.requestType, eventKind, relay, duration)
         val permResult = runCatching {
             store?.grantPermission(callerId, req.requestType, eventKind, kept, relay, approvedAt)
-            if (eventKind != null && !isSensitiveKind(eventKind) && kept != PermissionDuration.JUST_THIS_TIME && !req.requestType.isNip44V3()) {
-                store?.grantPermission(callerId, req.requestType, null, kept, approvedAt = approvedAt)
-            }
 
             // An account switch clears caller trust too, so a late approval must not restore it.
             if (callerPendingFirstUse && store?.revocationMark(callerId) == approvedAt) {
@@ -1001,4 +1027,21 @@ class Nip55Activity : FragmentActivity() {
         setResult(RESULT_CANCELED, resultIntent)
         finish()
     }
+}
+
+private const val NEVER_IN_AN_ENCODED_URI = "\"#<>\\^`{|}"
+private val ENCODED_BYTE = Regex("%[0-9A-Fa-f]{2}")
+
+// Two passes, since one pattern for both takes quadratic time on a body built to fail it.
+private fun isPercentEncoded(body: String) =
+    body.all { it in '!'..'~' && it !in NEVER_IN_AN_ENCODED_URI } && ENCODED_BYTE.containsMatchIn(body)
+
+/**
+ * What a nostrsigner URI asks to be signed, encrypted or decrypted. Apps send it either as
+ * it is or percent-encoded. Encoded content has no bare question mark, so one starts the
+ * query. Content sent as it is may hold any character, NIP-04's "?iv=" and hashtags included.
+ */
+internal fun requestContent(uri: String): String {
+    val body = uri.substringAfter(':', "")
+    return if (isPercentEncoded(body)) Uri.decode(body.substringBefore('?')) else body
 }

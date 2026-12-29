@@ -469,7 +469,18 @@ class Nip55ContentProvider : ContentProvider() {
                 rejectedCursor(null)
             }
             is Nip55Outcome.Error -> errorCursor(outcome.message, null)
-            is Nip55Outcome.RequireUi -> null
+            is Nip55Outcome.RequireUi -> {
+                if (currentApp.unansweredRequests.shouldLog(callerPackage, requestType)) {
+                    currentApp.logActivityEvent(
+                        EventLogCategory.SIGNER,
+                        EventLogLevel.INFO,
+                        callerPackage,
+                        "background request needs your approval: ${requestType.name.lowercase()}"
+                    )
+                }
+                currentApp.unansweredRequests.needsApproval(callerPackage, requestType, rawContent)
+                null
+            }
         }
     }
 

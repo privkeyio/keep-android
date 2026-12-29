@@ -36,11 +36,11 @@
 
     <string name="sign_policy">Sign Policy</string>
     <string name="sign_policy_basic">Basic</string>
-    <string name="sign_policy_basic_description">Auto-approve requests for saved permissions. New permissions will prompt for approval.</string>
+    <string name="sign_policy_basic_description">Approve a request automatically when you have saved a permission for it. Ask you about everything else.</string>
     <string name="sign_policy_manual">Manual</string>
-    <string name="sign_policy_manual_description">Always show approval screen for every signing request, regardless of saved permissions.</string>
+    <string name="sign_policy_manual_description">Always show the approval screen for every signing request from apps on this device, regardless of saved permissions. Apps connected through the bunker are not affected.</string>
     <string name="sign_policy_auto">Auto</string>
-    <string name="sign_policy_auto_description">Auto-approve all signing requests without any prompts. WARNING: This is the least secure option and should only be used if you fully trust all connected apps.</string>
+    <string name="sign_policy_auto_description">Approve a request automatically only when you have saved a permission for it, the same as Basic for now. Ask you about everything else.</string>
     <string name="sign_policy_app_override">App Override</string>
     <string name="sign_policy_use_global">Use global setting</string>
     <string name="sign_policy_global_setting">Global Setting</string>
@@ -59,6 +59,11 @@
     <string name="notification_channel_background_signing_description">Notifications when apps sign events in the background</string>
     <string name="notification_background_signing_title">Background Signing</string>
     <string name="notification_background_signing_text"><xliff:g id="app_name" example="Damus">%1$s</xliff:g>: <xliff:g id="message" example="Signed event">%2$s</xliff:g></string>
+    <string name="notification_channel_unanswered">Requests Needing Approval</string>
+    <string name="notification_channel_unanswered_description">Notifications when an app asked in the background and Keep needs your approval</string>
+    <string name="notification_unanswered_title"><xliff:g id="app_name" example="Damus">%1$s</xliff:g> needs your approval</string>
+    <string name="notification_unanswered_text">Not answered: <xliff:g id="request_type" example="Signing Request">%1$s</xliff:g>. Open <xliff:g id="app_name" example="Damus">%2$s</xliff:g> and try again to see the approval screen.</string>
+    <string name="notification_unanswered_public">An app needs your approval</string>
     <string name="notification_kind_suffix">" (kind "<xliff:g id="kind" example="1">%1$d</xliff:g>)</string>
 
     <string name="auto_signing_opt_in">Enable AUTO signing</string>

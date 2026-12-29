@@ -38,6 +38,11 @@
             </intent-filter>
         </activity>
 
+        <activity-alias
+            android:name=".ShowApp"
+            android:targetActivity=".MainActivity"
+            android:exported="false" />
+
         <activity
             android:name=".nip55.Nip55Activity"
             android:exported="true"

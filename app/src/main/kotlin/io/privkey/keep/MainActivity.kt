@@ -30,6 +30,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.fragment.app.FragmentActivity
@@ -69,6 +70,7 @@ import io.privkey.keep.nip55.PermissionsManagementScreen
 import io.privkey.keep.nip55.RelayAuthWhitelistScreen
 import io.privkey.keep.nip55.SignPolicyScreen
 import io.privkey.keep.nip55.SigningHistoryScreen
+import io.privkey.keep.nip55.UnansweredRequestNotifier
 import io.privkey.keep.storage.AndroidKeystoreStorage
 import io.privkey.keep.storage.AutoStartStore
 import io.privkey.keep.storage.BiometricTimeoutStore
@@ -93,14 +95,32 @@ class MainActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.action == ApproverNotifier.ACTION_SHOW_APPROVER) approverRequested = true
+        appRequested = requestedApp(intent) ?: appRequested
     }
 
     private var biometricHelper: BiometricHelper? = null
     private var approverRequested by mutableStateOf(false)
+    private var appRequested by mutableStateOf<String?>(null)
+
+    // Other apps can start this activity, but not under the alias the notification uses.
+    private fun requestedApp(intent: Intent?): String? =
+        intent?.takeIf { it.component?.className == UnansweredRequestNotifier.SHOW_APP_ALIAS }
+            ?.getStringExtra(UnansweredRequestNotifier.EXTRA_PACKAGE)
+
+    // A tap waits here while Keep is locked, and the notification is already gone.
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(UnansweredRequestNotifier.EXTRA_PACKAGE, appRequested)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) approverRequested = intent?.action == ApproverNotifier.ACTION_SHOW_APPROVER
+        if (savedInstanceState == null) {
+            approverRequested = intent?.action == ApproverNotifier.ACTION_SHOW_APPROVER
+            appRequested = requestedApp(intent)
+        } else {
+            appRequested = savedInstanceState.getString(UnansweredRequestNotifier.EXTRA_PACKAGE)
+        }
 
         val app = application as? KeepMobileApp ?: run { finish(); return }
         biometricHelper = BiometricHelper(this, app.getBiometricTimeoutStore())
@@ -245,6 +265,7 @@ class MainActivity : FragmentActivity() {
                         val safeOnboardingStore = onboardingStore ?: return@Surface
                         OnboardingScreen(
                             signPolicyStore = safeSignPolicyStore,
+                            isPolicyUnset = app::isSignPolicyUnset,
                             onDone = { policy ->
                                 onboardingScope.launch {
                                     withContext(Dispatchers.IO) {
@@ -337,6 +358,8 @@ class MainActivity : FragmentActivity() {
                             resetApprover = app::resetUnreadableApprover,
                             approverRequested = approverRequested,
                             onApproverRequestHandled = { approverRequested = false },
+                            appRequested = appRequested,
+                            onAppRequestHandled = { appRequested = null },
                             authenticateApprover = { signature, title, subtitle ->
                                 biometricHelper?.authenticateSignature(signature, title, subtitle)
                             },
@@ -493,6 +516,8 @@ fun MainScreen(
     resetApprover: () -> ApproverReset<ApproverController> = { ApproverReset.NotReset },
     approverRequested: Boolean = false,
     onApproverRequestHandled: () -> Unit = {},
+    appRequested: String? = null,
+    onAppRequestHandled: () -> Unit = {},
     authenticateApprover: ApproverAuthenticator = { _, _, _ -> null },
     confirmApproverOwner: OwnerConfirmation = { false },
     confirmRelayResetOwner: OwnerConfirmation = { false },
@@ -611,6 +636,13 @@ fun MainScreen(
         if (approverRequested) {
             openApprover()
             onApproverRequestHandled()
+        }
+    }
+    var notifiedApp by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(appRequested) {
+        if (appRequested != null) {
+            notifiedApp = appRequested
+            onAppRequestHandled()
         }
     }
     var showWalletDescriptorScreen by remember { mutableStateOf(false) }
@@ -974,6 +1006,24 @@ fun MainScreen(
                 }
             }
         )
+    }
+
+    // Over whatever is open instead of in its place, so an account or group being created
+    // is still there afterwards.
+    notifiedApp?.let { pkg ->
+        Dialog(
+            onDismissRequest = { notifiedApp = null },
+            properties = DialogProperties(dismissOnClickOutside = false, usePlatformDefaultWidth = false)
+        ) {
+            key(pkg) {
+                AppPermissionsScreen(
+                    packageName = pkg,
+                    permissionStore = permissionStore,
+                    signPolicyStore = signPolicyStore,
+                    onDismiss = { notifiedApp = null }
+                )
+            }
+        }
     }
 
     approver?.let { controller ->
