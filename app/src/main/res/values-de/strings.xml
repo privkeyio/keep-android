@@ -35,11 +35,11 @@
 
     <string name="sign_policy">Signierrichtlinie</string>
     <string name="sign_policy_basic">Einfach</string>
-    <string name="sign_policy_basic_description">Anfragen mit gespeicherten Berechtigungen automatisch genehmigen. Neue Berechtigungen erfordern eine Genehmigung.</string>
+    <string name="sign_policy_basic_description">Eine Anfrage automatisch genehmigen, wenn du eine Berechtigung dafür gespeichert hast. Bei allem anderen wirst du gefragt.</string>
     <string name="sign_policy_manual">Manuell</string>
-    <string name="sign_policy_manual_description">Für jede Signieranfrage immer den Genehmigungsbildschirm anzeigen, unabhängig von gespeicherten Berechtigungen.</string>
+    <string name="sign_policy_manual_description">Für jede Signieranfrage von Apps auf diesem Gerät immer den Genehmigungsbildschirm anzeigen, unabhängig von gespeicherten Berechtigungen. Über den Bunker verbundene Apps sind nicht betroffen.</string>
     <string name="sign_policy_auto">Automatisch</string>
-    <string name="sign_policy_auto_description">Alle Signieranfragen ohne Nachfrage automatisch genehmigen. WARNUNG: Dies ist die unsicherste Option und sollte nur verwendet werden, wenn du allen verbundenen Apps voll vertraust.</string>
+    <string name="sign_policy_auto_description">Eine Anfrage nur dann automatisch genehmigen, wenn du eine Berechtigung dafür gespeichert hast, derzeit genau wie bei Einfach. Bei allem anderen wirst du gefragt.</string>
     <string name="sign_policy_app_override">App-Überschreibung</string>
     <string name="sign_policy_use_global">Globale Einstellung verwenden</string>
     <string name="sign_policy_global_setting">Globale Einstellung</string>
@@ -57,6 +57,11 @@
     <string name="notification_channel_background_signing_description">Benachrichtigungen, wenn Apps Ereignisse im Hintergrund signieren</string>
     <string name="notification_background_signing_title">Hintergrundsignierung</string>
     <string name="notification_background_signing_text"><xliff:g id="app_name" example="Damus">%1$s</xliff:g>: <xliff:g id="message" example="Signed event">%2$s</xliff:g></string>
+    <string name="notification_channel_unanswered">Anfragen, die eine Genehmigung brauchen</string>
+    <string name="notification_channel_unanswered_description">Benachrichtigungen, wenn eine App im Hintergrund angefragt hat und Keep deine Genehmigung braucht</string>
+    <string name="notification_unanswered_title"><xliff:g id="app_name" example="Damus">%1$s</xliff:g> braucht deine Genehmigung</string>
+    <string name="notification_unanswered_text">Nicht beantwortet: <xliff:g id="request_type" example="Signing Request">%1$s</xliff:g>. Öffne <xliff:g id="app_name" example="Damus">%2$s</xliff:g> und versuche es erneut, um den Genehmigungsbildschirm zu sehen.</string>
+    <string name="notification_unanswered_public">Eine App braucht deine Genehmigung</string>
     <string name="notification_kind_suffix">" (Art "<xliff:g id="kind" example="1">%1$d</xliff:g>)</string>
 
     <string name="auto_signing_opt_in">AUTOMATISCHES Signieren aktivieren</string>

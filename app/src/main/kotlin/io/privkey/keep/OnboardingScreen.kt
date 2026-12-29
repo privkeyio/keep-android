@@ -44,13 +44,16 @@ import kotlinx.coroutines.withContext
 @Composable
 fun OnboardingScreen(
     signPolicyStore: SignPolicyStore,
+    isPolicyUnset: () -> Boolean,
     onDone: (SignPolicy) -> Unit
 ) {
     var selectedPolicy by rememberSaveable { mutableStateOf(SignPolicy.MANUAL) }
     var userInteracted by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        val loaded = withContext(Dispatchers.IO) { signPolicyStore.globalPolicy().toSignPolicy() }
+        val loaded = withContext(Dispatchers.IO) {
+            if (isPolicyUnset()) SignPolicy.BASIC else signPolicyStore.globalPolicy().toSignPolicy()
+        }
         if (!userInteracted) selectedPolicy = loaded
     }
 

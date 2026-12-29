@@ -3,6 +3,7 @@ package io.privkey.keep
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -12,18 +13,22 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.privkey.keep.storage.SignPolicy
 import io.privkey.keep.storage.SignPolicySelectionPrefs
+import io.privkey.keep.storage.corruptExistingValue
 import io.privkey.keep.storage.toSignPolicy
 import io.privkey.keep.ui.theme.KeepAndroidTheme
+import io.privkey.keep.uniffi.SignPolicySelection
 import io.privkey.keep.uniffi.SignPolicySelectionStorage
 import io.privkey.keep.uniffi.SignPolicyStore
 import io.privkey.keep.uniffi.StorageRead
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -65,11 +70,19 @@ class OnboardingScreenTest {
     }
 
     private fun setContent(onDone: (SignPolicy) -> Unit) {
+        val checked = AtomicBoolean()
         compose.setContent {
             KeepAndroidTheme {
-                OnboardingScreen(signPolicyStore, onDone = onDone)
+                OnboardingScreen(
+                    signPolicyStore,
+                    { SignPolicySelectionPrefs(context).isGlobalPolicyUnset().also { checked.set(true) } },
+                    onDone = onDone
+                )
             }
         }
+        // The stored policy arrives off the main thread, after the Manual placeholder.
+        compose.waitUntil(5_000) { checked.get() }
+        Thread.sleep(300)
         compose.waitForIdle()
     }
 
@@ -86,6 +99,37 @@ class OnboardingScreenTest {
         auto.performScrollTo().performClick()
         compose.waitForIdle()
         auto.assertIsSelected()
+    }
+
+    @Test
+    fun aFreshInstallStartsOnBasicWithoutSavingIt() {
+        assertTrue(SignPolicySelectionPrefs(context).isGlobalPolicyUnset())
+        setContent {}
+
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(isSelected() and hasText(context.getString(R.string.sign_policy_basic)))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(SignPolicy.MANUAL, signPolicyStore.globalPolicy().toSignPolicy())
+    }
+
+    @Test
+    fun aStoredManualStaysSelected() {
+        assertTrue(signPolicyStore.setGlobalPolicy(SignPolicySelection.MANUAL))
+        setContent {}
+
+        optionCard(context.getString(R.string.sign_policy_manual)).performScrollTo().assertIsSelected()
+    }
+
+    @Test
+    fun aPolicyThatCannotBeReadStaysOnManual() {
+        assertTrue(signPolicyStore.setGlobalPolicy(SignPolicySelection.AUTO))
+        corruptExistingValue(context, SIGN_POLICY_SELECTION_PREFS, SignPolicySelectionPrefs.GLOBAL_POLICY_KEY) {
+            it.putString(SignPolicySelectionPrefs.GLOBAL_POLICY_KEY, "2")
+        }
+        setContent {}
+
+        optionCard(context.getString(R.string.sign_policy_manual)).performScrollTo().assertIsSelected()
     }
 
     @Test
@@ -125,7 +169,7 @@ class OnboardingScreenTest {
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
             KeepAndroidTheme {
-                OnboardingScreen(countingStore, onDone = {})
+                OnboardingScreen(countingStore, { false }, onDone = {})
             }
         }
         compose.waitForIdle()

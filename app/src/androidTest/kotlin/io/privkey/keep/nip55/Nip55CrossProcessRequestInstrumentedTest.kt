@@ -4,11 +4,14 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.content.ContextCompat
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.privkey.keep.KeepMobileApp
+import io.privkey.keep.MainActivity
+import io.privkey.keep.R
 import io.privkey.keep.storage.PinRecord
 import io.privkey.keep.storage.PinStore
 import io.privkey.keep.storage.PrefRead
@@ -438,6 +441,71 @@ class Nip55CrossProcessRequestInstrumentedTest {
         }
     }
 
+    // The client never opens the approval screen, so the user hears of the request from Keep.
+    @Test
+    fun crossProcess_requestNeedingApproval_isLoggedAndNotified() {
+        InstrumentationRegistry.getInstrumentation().uiAutomation
+            .grantRuntimePermission(context.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
+        val manager = context.getSystemService(android.app.NotificationManager::class.java)
+        val since = System.currentTimeMillis()
+        try {
+            val raw = runClientQuery(rid("unanswered"), "io.privkey.keep.SIGN_EVENT", signProjection)
+            assertTrue("the request must go to the user: $raw", raw.endsWith("cursor=null"))
+            val entry = awaitLog(app().getEventLogStore()!!, since) {
+                it.source == clientPkg && it.message.contains("needs your approval")
+            }
+            assertNotNull("the request must be logged", entry)
+            assertTrue("no event content in the log: ${entry!!.message}", !entry.message.contains("gm"))
+
+            val deadline = System.currentTimeMillis() + 15_000
+            var posted = manager.activeNotifications.firstOrNull { it.tag == clientPkg }
+            while (posted == null && System.currentTimeMillis() < deadline) {
+                Thread.sleep(200)
+                posted = manager.activeNotifications.firstOrNull { it.tag == clientPkg }
+            }
+            assertNotNull("the request must be notified about", posted)
+            val extras = posted!!.notification.extras
+            val shown = "${extras.getCharSequence("android.title")} ${extras.getCharSequence("android.text")}"
+            assertTrue("no event content in the notification: $shown", !shown.contains("gm"))
+
+            // Tapping it opens that app's page. The activity is exported, so an app Keep did
+            // not notify about must not open one.
+            val onboarding = app().getOnboardingStore()!!
+            val wasCompleted = onboarding.isCompleted()
+            try {
+                onboarding.setCompleted(true)
+                context.startActivity(
+                    Intent(context, MainActivity::class.java)
+                        .setAction(UnansweredRequestNotifier.ACTION_SHOW_APP)
+                        .putExtra(UnansweredRequestNotifier.EXTRA_PACKAGE, "com.example.forged")
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                )
+                assertTrue("the main screen must open", screenShows(context.getString(R.string.settings_kill_switch_title), 10_000))
+                assertTrue("a forged request must open nothing", !screenShows("com.example.forged", 2_000))
+                posted.notification.contentIntent.send()
+                assertTrue("the tap must open the app's page", screenShows(clientPkg, 10_000))
+            } finally {
+                onboarding.setCompleted(wasCompleted)
+            }
+        } finally {
+            manager.cancel(clientPkg, UnansweredRequestNotifier.NOTIFICATION_ID)
+        }
+    }
+
+    private fun screenShows(text: String, timeoutMs: Long): Boolean {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (holdsText(automation.rootInActiveWindow, text)) return true
+            Thread.sleep(200)
+        }
+        return false
+    }
+
+    // Walked by hand, since a search by text does not reach Compose content.
+    private fun holdsText(node: AccessibilityNodeInfo?, text: String): Boolean =
+        node != null && (node.text?.contains(text) == true || (0 until node.childCount).any { holdsText(node.getChild(it), text) })
+
     // An opted-in caller whose limit state will not decrypt: the core rewrites it as reached
     // and the request goes to the user, and the pause is in the event log in every build.
     @Test
@@ -453,7 +521,7 @@ class Nip55CrossProcessRequestInstrumentedTest {
 
             val raw = runClientQuery(rid("limits"), "io.privkey.keep.SIGN_EVENT", signProjection)
             assertTrue("a paused caller goes to the user, not signed for: $raw", raw.endsWith("cursor=null"))
-            val entry = awaitLog(log, since) { it.source == clientPkg && it.category == EventLogCategory.SIGNER.name }
+            val entry = awaitLog(log, since) { it.source == clientPkg && it.level == EventLogLevel.WARN.name }
             assertNotNull("the pause must be logged", entry)
             assertEquals(EventLogLevel.WARN.name, entry!!.level)
             assertTrue(entry.message, entry.message.contains("paused until"))

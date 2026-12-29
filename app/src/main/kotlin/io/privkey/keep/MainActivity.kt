@@ -69,6 +69,7 @@ import io.privkey.keep.nip55.PermissionsManagementScreen
 import io.privkey.keep.nip55.RelayAuthWhitelistScreen
 import io.privkey.keep.nip55.SignPolicyScreen
 import io.privkey.keep.nip55.SigningHistoryScreen
+import io.privkey.keep.nip55.UnansweredRequestNotifier
 import io.privkey.keep.storage.AndroidKeystoreStorage
 import io.privkey.keep.storage.AutoStartStore
 import io.privkey.keep.storage.BiometricTimeoutStore
@@ -93,14 +94,25 @@ class MainActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.action == ApproverNotifier.ACTION_SHOW_APPROVER) approverRequested = true
+        appRequested = requestedApp(intent) ?: appRequested
     }
 
     private var biometricHelper: BiometricHelper? = null
     private var approverRequested by mutableStateOf(false)
+    private var appRequested by mutableStateOf<String?>(null)
+
+    // This activity is exported, so only an app Keep itself notified about is opened.
+    private fun requestedApp(intent: Intent?): String? =
+        intent?.takeIf { it.action == UnansweredRequestNotifier.ACTION_SHOW_APP }
+            ?.getStringExtra(UnansweredRequestNotifier.EXTRA_PACKAGE)
+            ?.takeIf { (application as? KeepMobileApp)?.unansweredRequests?.wasNotified(it) == true }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) approverRequested = intent?.action == ApproverNotifier.ACTION_SHOW_APPROVER
+        if (savedInstanceState == null) {
+            approverRequested = intent?.action == ApproverNotifier.ACTION_SHOW_APPROVER
+            appRequested = requestedApp(intent)
+        }
 
         val app = application as? KeepMobileApp ?: run { finish(); return }
         biometricHelper = BiometricHelper(this, app.getBiometricTimeoutStore())
@@ -245,6 +257,7 @@ class MainActivity : FragmentActivity() {
                         val safeOnboardingStore = onboardingStore ?: return@Surface
                         OnboardingScreen(
                             signPolicyStore = safeSignPolicyStore,
+                            isPolicyUnset = app::isSignPolicyUnset,
                             onDone = { policy ->
                                 onboardingScope.launch {
                                     withContext(Dispatchers.IO) {
@@ -337,6 +350,8 @@ class MainActivity : FragmentActivity() {
                             resetApprover = app::resetUnreadableApprover,
                             approverRequested = approverRequested,
                             onApproverRequestHandled = { approverRequested = false },
+                            appRequested = appRequested,
+                            onAppRequestHandled = { appRequested = null },
                             authenticateApprover = { signature, title, subtitle ->
                                 biometricHelper?.authenticateSignature(signature, title, subtitle)
                             },
@@ -493,6 +508,8 @@ fun MainScreen(
     resetApprover: () -> ApproverReset<ApproverController> = { ApproverReset.NotReset },
     approverRequested: Boolean = false,
     onApproverRequestHandled: () -> Unit = {},
+    appRequested: String? = null,
+    onAppRequestHandled: () -> Unit = {},
     authenticateApprover: ApproverAuthenticator = { _, _, _ -> null },
     confirmApproverOwner: OwnerConfirmation = { false },
     confirmRelayResetOwner: OwnerConfirmation = { false },
@@ -611,6 +628,13 @@ fun MainScreen(
         if (approverRequested) {
             openApprover()
             onApproverRequestHandled()
+        }
+    }
+    LaunchedEffect(appRequested) {
+        if (appRequested != null) {
+            selectedAppPackage = appRequested
+            showConnectedApps = true
+            onAppRequestHandled()
         }
     }
     var showWalletDescriptorScreen by remember { mutableStateOf(false) }

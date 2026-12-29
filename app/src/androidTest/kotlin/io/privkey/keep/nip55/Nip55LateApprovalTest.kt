@@ -88,18 +88,55 @@ class Nip55LateApprovalTest {
         }
     }
 
+    // Signing needs a live node and a fingerprint, so this drives the step that saves the choice.
+    @Test
+    fun rememberingOneKindDoesNotAllowOthers() {
+        assumeTrue("the test caller is already trusted", isFirstUse())
+        val note = Nip55Request(
+            requestType = Nip55RequestType.SIGN_EVENT,
+            content = """{"kind":1,"content":"gm","tags":[]}""",
+            pubkey = null,
+            returnType = "signature",
+            compressionType = "none",
+            callbackUrl = null,
+            id = null,
+            currentUser = null,
+            permissions = null,
+            kind = null,
+            scope = null
+        )
+        try {
+            ActivityScenario.launchActivityForResult<Nip55Activity>(connectIntent("one-kind")).use { scenario ->
+                scenario.onActivity { activity ->
+                    runBlocking {
+                        activity.recordGrantAndTrust(
+                            permissions, caller, permissions.revocationMark(caller), note, 1, PermissionDuration.FOREVER
+                        )
+                    }
+                }
+            }
+            assertEquals(
+                listOf(Nip55RequestType.SIGN_EVENT.name to 1),
+                runBlocking { permissions.getPermissionsForCaller(caller) }.map { it.requestType to it.eventKind }
+            )
+        } finally {
+            callers.untrustPackage(caller)
+        }
+    }
+
     private fun isFirstUse() =
         callers.verifyOrTrust(caller) is CallerVerificationStore.VerificationResult.FirstUseRequiresApproval
 
+    private fun connectIntent(id: String) = Intent(context, Nip55Activity::class.java).apply {
+        action = Intent.ACTION_VIEW
+        data = Uri.parse("nostrsigner:")
+        putExtra("nip55_nonce", callers.generateNonce(caller))
+        putExtra("type", "get_public_key")
+        putExtra("id", id)
+    }
+
     private fun approve(thenDisconnect: Boolean) {
-        val intent = Intent(context, Nip55Activity::class.java).apply {
-            action = Intent.ACTION_VIEW
-            data = Uri.parse("nostrsigner:")
-            putExtra("nip55_nonce", callers.generateNonce(caller))
-            putExtra("type", "get_public_key")
-            putExtra("id", "late-$thenDisconnect")
-        }
-        ActivityScenario.launchActivityForResult<Nip55Activity>(intent).use { scenario ->
+        ActivityScenario.launchActivityForResult<Nip55Activity>(connectIntent("late-$thenDisconnect")).use { scenario ->
             val approve = context.getString(R.string.connections_nip55_approve)
             compose.waitUntil(10_000) { compose.onAllNodes(hasText(approve)).fetchSemanticsNodes().isNotEmpty() }
             scenario.onActivity { activity ->

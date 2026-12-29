@@ -27,6 +27,8 @@ import io.privkey.keep.nip55.EventLogLevel
 import io.privkey.keep.nip55.EventLogStore
 import io.privkey.keep.nip55.Nip55Database
 import io.privkey.keep.nip55.PermissionStore
+import io.privkey.keep.nip55.UnansweredRequestNotifier
+import io.privkey.keep.nip55.UnansweredRequests
 import io.privkey.keep.service.KeepAliveService
 import io.privkey.keep.service.NetworkConnectivityManager
 import io.privkey.keep.service.SigningNotificationManager
@@ -47,6 +49,7 @@ import io.privkey.keep.uniffi.KeepLiveState
 import io.privkey.keep.uniffi.KeepMobile
 import io.privkey.keep.uniffi.KeepStateCallback
 import io.privkey.keep.uniffi.Nip55Handler
+import io.privkey.keep.uniffi.Nip55RequestType
 import io.privkey.keep.uniffi.PeerStatus
 import io.privkey.keep.uniffi.ProxyConfigInfo
 import io.privkey.keep.uniffi.RelayConfigInfo
@@ -81,6 +84,7 @@ class KeepMobileApp : Application() {
     private var storage: AndroidKeystoreStorage? = null
     private var killSwitchStore: KillSwitchStore? = null
     private var signPolicyStore: SignPolicyStore? = null
+    private var signPolicyPrefs: SignPolicySelectionPrefs? = null
     @Volatile
     private var relayAuthWhitelistStore: RelayAuthWhitelistStore? = null
     private var autoStartStore: AutoStartStore? = null
@@ -107,6 +111,8 @@ class KeepMobileApp : Application() {
     private var eventLogStore: EventLogStore? = null
     private var networkManager: NetworkConnectivityManager? = null
     private var signingNotificationManager: SigningNotificationManager? = null
+    private val unansweredRequestNotifier by lazy { UnansweredRequestNotifier(this) }
+    internal val unansweredRequests: UnansweredRequests by lazy { unansweredRequestNotifier.requests(applicationScope) }
     private var initError: String? = null
     private var connectionJob: Job? = null
     private var reconnectJob: Job? = null
@@ -150,7 +156,9 @@ class KeepMobileApp : Application() {
             storage = newStorage
             AppSignPolicyOverrides.activeAccount = { runCatching { newStorage.getActiveShareKey() }.getOrNull() }
             killSwitchStore = KillSwitchStore(this)
-            signPolicyStore = SignPolicyStore(SignPolicySelectionPrefs(this))
+            val policyPrefs = SignPolicySelectionPrefs(this)
+            signPolicyPrefs = policyPrefs
+            signPolicyStore = SignPolicyStore(policyPrefs)
             relayAuthWhitelistStore = RelayAuthWhitelistStore(this)
             autoStartStore = AutoStartStore(this)
             foregroundServiceStore = ForegroundServiceStore(this)
@@ -467,6 +475,14 @@ class KeepMobileApp : Application() {
     }
 
     fun getSignPolicyStore(): SignPolicyStore? = signPolicyStore
+
+    /** False when a policy is stored but cannot be read, which the core treats as Manual. */
+    fun isSignPolicyUnset(): Boolean = signPolicyPrefs?.isGlobalPolicyUnset() == true
+
+    internal fun approvalScreenShows(screen: Any, callerPackage: String, type: Nip55RequestType, content: String) {
+        unansweredRequests.screenShows(screen, callerPackage, type, content)
+        unansweredRequestNotifier.cancel(callerPackage)
+    }
 
     fun getRelayAuthWhitelistStore(): RelayAuthWhitelistStore? = relayAuthWhitelistStore
 

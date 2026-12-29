@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import android.view.WindowManager
+import androidx.annotation.VisibleForTesting
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
@@ -138,6 +139,11 @@ class Nip55Activity : FragmentActivity() {
         handleIntent(intent)
     }
 
+    override fun onDestroy() {
+        keepApp?.unansweredRequests?.screenClosed(this)
+        super.onDestroy()
+    }
+
     override fun onResume() {
         super.onResume()
         if (keepApp?.isSigningKilled() == true) finishWithError("signing_disabled")
@@ -199,6 +205,8 @@ class Nip55Activity : FragmentActivity() {
             // guard above; RESET/ACCUMULATE both accumulated the item.
             else -> {}
         }
+
+        keepApp?.approvalScreenShows(this, caller, parsed.requestType, parsed.content)
 
         // Legacy single-request fields drive the single-request path and UI.
         request = parsed
@@ -693,7 +701,8 @@ class Nip55Activity : FragmentActivity() {
         return nip55ExtractRelayHost(req.content) ?: RELAY_NONE
     }
 
-    private suspend fun recordGrantAndTrust(
+    @VisibleForTesting
+    internal suspend fun recordGrantAndTrust(
         store: PermissionStore?,
         callerId: String,
         approvedAt: Long,
@@ -705,9 +714,6 @@ class Nip55Activity : FragmentActivity() {
         val kept = rememberedDuration(req.requestType, eventKind, relay, duration)
         val permResult = runCatching {
             store?.grantPermission(callerId, req.requestType, eventKind, kept, relay, approvedAt)
-            if (eventKind != null && !isSensitiveKind(eventKind) && kept != PermissionDuration.JUST_THIS_TIME && !req.requestType.isNip44V3()) {
-                store?.grantPermission(callerId, req.requestType, null, kept, approvedAt = approvedAt)
-            }
 
             // An account switch clears caller trust too, so a late approval must not restore it.
             if (callerPendingFirstUse && store?.revocationMark(callerId) == approvedAt) {
