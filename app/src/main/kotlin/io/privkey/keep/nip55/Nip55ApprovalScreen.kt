@@ -1,5 +1,6 @@
 package io.privkey.keep.nip55
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -10,13 +11,19 @@ import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import android.graphics.drawable.Drawable
+import android.icu.lang.UCharacter
+import android.icu.lang.UProperty
 import io.privkey.keep.R
 import io.privkey.keep.ui.components.AppAvatar
 import kotlinx.coroutines.Dispatchers
@@ -92,10 +99,58 @@ internal data class EventPreview(
 
 private const val MAX_TAG_COUNT = 500
 private const val MAX_TAG_VALUE_LENGTH = 1024
-private const val MAX_CONTENT_LENGTH = 10_000
+private const val MAX_SHOWN_CONTENT = 10_000
+private const val COLLAPSED_LINES = 5
+private const val BATCH_LINES = 2
 
 private fun sanitizeTTag(value: String): String =
-    value.filterNot { it.isISOControl() || it in '\u2000'..'\u200F' || it in '\u2028'..'\u202F' || it in '\uFFF0'..'\uFFFF' }
+    value.filterNot { it.isISOControl() || it.category == CharCategory.FORMAT || it in '\u2000'..'\u200F' || it in '\u2028'..'\u202F' || it in '\uFFF0'..'\uFFFF' }
+
+// Emoji and several scripts need these, so one is marked only when it follows another.
+private const val ZERO_WIDTH_NON_JOINER = 0x200C
+private const val ZERO_WIDTH_JOINER = 0x200D
+private const val EMOJI_STYLE = 0xFE0F
+private val JOINERS = setOf(ZERO_WIDTH_NON_JOINER, ZERO_WIDTH_JOINER, 0xFE0E, EMOJI_STYLE)
+
+/**
+ * The start of [content] with every character that is invisible or reorders the text replaced
+ * by a visible mark, so nothing being signed is left out unseen.
+ */
+internal fun shownContent(content: String): String = buildString {
+    var previous = 0
+    content.take(MAX_SHOWN_CONTENT).codePoints().forEach { cp ->
+        val hidden = when (cp) {
+            '\n'.code, '\t'.code -> false
+            in JOINERS -> previous in JOINERS && !(previous == EMOJI_STYLE && cp == ZERO_WIDTH_JOINER)
+            else -> Character.isISOControl(cp) ||
+                Character.getType(cp).toByte() in setOf(Character.FORMAT, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR) ||
+                UCharacter.hasBinaryProperty(cp, UProperty.DEFAULT_IGNORABLE_CODE_POINT)
+        }
+        if (hidden) append('\uFFFD') else appendCodePoint(cp)
+        previous = cp
+    }
+}
+
+// A NIP-44 v3 kind can be larger than an Int, which turns it negative.
+private fun kindName(context: android.content.Context, kind: Int): String =
+    if (kind < 0) context.getString(R.string.event_kind_unknown, kind.toUInt().toLong()) else EventKind.displayName(context, kind)
+
+/** The other side of an encryption, or null for a request that does not use one. */
+@Composable
+private fun Nip55Request.otherParty(): Pair<String, String>? {
+    val label = when (requestType) {
+        Nip55RequestType.NIP04_ENCRYPT, Nip55RequestType.NIP44_ENCRYPT, Nip55RequestType.NIP44_V3_ENCRYPT ->
+            R.string.connections_nip55_recipient_label
+        Nip55RequestType.NIP04_DECRYPT, Nip55RequestType.NIP44_DECRYPT, Nip55RequestType.NIP44_V3_DECRYPT ->
+            R.string.connections_nip55_conversation_label
+        Nip55RequestType.GET_PUBLIC_KEY, Nip55RequestType.SIGN_EVENT, Nip55RequestType.DECRYPT_ZAP_EVENT -> return null
+    }
+    val key = pubkey.orEmpty()
+    // The core also takes a compressed key, which has its parity in front.
+    val xOnly = if (key.length == 66 && (key.startsWith("02") || key.startsWith("03"))) key.drop(2) else key
+    val value = if (isHex64(xOnly)) formatPubkeyDisplay(xOnly) else stringResource(R.string.connections_nip55_invalid_key)
+    return stringResource(label) to value
+}
 
 internal fun parseEventPreview(eventJson: String): EventPreview? = runCatching {
     val json = JSONObject(eventJson)
@@ -123,7 +178,7 @@ internal fun parseEventPreview(eventJson: String): EventPreview? = runCatching {
 
     EventPreview(
         kind = kind,
-        content = json.optString("content", "").take(MAX_CONTENT_LENGTH),
+        content = json.optString("content", ""),
         pTags = pTags,
         eTags = eTags,
         tTags = tTags,
@@ -143,85 +198,74 @@ fun ApprovalScreen(
     onReject: (PermissionDuration, RelayAuthScope?) -> Unit
 ) {
     val context = LocalContext.current
-    var isLoading by remember { mutableStateOf(false) }
-    var selectedDuration by remember { mutableStateOf(PermissionDuration.JUST_THIS_TIME) }
-    val eventPreview = remember(request) {
-        if (request.requestType == Nip55RequestType.SIGN_EVENT) parseEventPreview(request.content) else null
-    }
-    // Kind-22242 (NIP-42) relay auth: let the user scope the grant to this relay or all.
-    val relayAuthHost = remember(request) {
-        if (isRelayAuth(request.requestType, request.eventKind())) nip55ExtractRelayHost(request.content) else null
-    }
-    // A relay auth whose relay cannot be read has nothing to scope a remembered
-    // choice to, so it is only ever answered once.
-    val unreadableRelayAuth = isRelayAuth(request.requestType, request.eventKind()) && relayAuthHost == null
-    val canRememberChoice = (callerVerified || showFirstUseWarning) && callerPackage != null && !unreadableRelayAuth
-    var relayScope by remember { mutableStateOf(RelayAuthScope.SPECIFIC) }
-    // A client MAY pre-declare a permission bundle alongside get_public_key; the
-    // user picks which to grant. Parsing/validation happens in Rust.
-    val declaredPermissions = remember(request) {
-        if (request.requestType == Nip55RequestType.GET_PUBLIC_KEY) {
-            nip55ParsePermissions(request.permissions)
-        } else {
-            emptyList()
+    // A request can replace another while the screen is open. It starts afresh, so a duration
+    // picked for the last one, or its scroll position, does not carry over out of sight.
+    key(request, callerPackage) {
+        var isLoading by remember { mutableStateOf(false) }
+        var selectedDuration by remember { mutableStateOf(PermissionDuration.JUST_THIS_TIME) }
+        val eventPreview = remember(request) {
+            if (request.requestType == Nip55RequestType.SIGN_EVENT) parseEventPreview(request.content) else null
         }
-    }
-    val permissionChecked = remember(declaredPermissions) {
-        mutableStateListOf<Boolean>().apply { repeat(declaredPermissions.size) { add(true) } }
-    }
-    val bundleHasSensitiveKind = remember(declaredPermissions) {
-        declaredPermissions.any { it.kind?.let { k -> isSensitiveKind(k) } == true }
-    }
-    val callerInfo = rememberCallerInfo(callerPackage)
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        AppAvatar(
-            key = callerPackage ?: "unknown",
-            name = callerInfo.label,
-            drawable = callerInfo.icon,
-            size = 56.dp
-        )
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        Text(
-            text = request.requestType.headerTitle(context),
-            style = MaterialTheme.typography.headlineMedium
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        CallerLabel(callerPackage, callerVerified)
-
-        if (showFirstUseWarning) {
-            Spacer(modifier = Modifier.height(8.dp))
-            FirstUseWarning(signatureFingerprint = callerSignatureFingerprint)
-        } else if (!callerVerified) {
-            Spacer(modifier = Modifier.height(8.dp))
-            UnverifiedCallerWarning()
+        val eventKind = remember(request) { request.eventKind() }
+        val shownKind = eventPreview?.kind ?: eventKind
+        // Kind-22242 (NIP-42) relay auth: let the user scope the grant to this relay or all.
+        val relayAuthHost = remember(request) {
+            if (isRelayAuth(request.requestType, eventKind)) nip55ExtractRelayHost(request.content) else null
         }
-
-        if (riskAssessment != null && riskAssessment.factors.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(8.dp))
-            RiskIndicator(riskAssessment)
+        // A relay auth whose relay cannot be read has nothing to scope a remembered
+        // choice to, so it is only ever answered once.
+        val unreadableRelayAuth = isRelayAuth(request.requestType, eventKind) && relayAuthHost == null
+        val canRememberChoice = (callerVerified || showFirstUseWarning) && callerPackage != null && !unreadableRelayAuth
+        var relayScope by remember { mutableStateOf(RelayAuthScope.SPECIFIC) }
+        // A client MAY pre-declare a permission bundle alongside get_public_key; the
+        // user picks which to grant. Parsing/validation happens in Rust.
+        val declaredPermissions = remember(request) {
+            if (request.requestType == Nip55RequestType.GET_PUBLIC_KEY) {
+                nip55ParsePermissions(request.permissions)
+            } else {
+                emptyList()
+            }
         }
+        val permissionChecked = remember(declaredPermissions) {
+            mutableStateListOf<Boolean>().apply { repeat(declaredPermissions.size) { add(true) } }
+        }
+        val bundleHasSensitiveKind = remember(declaredPermissions) {
+            declaredPermissions.any { it.kind?.let { k -> isSensitiveKind(k) } == true }
+        }
+        ApprovalLayout(
+            title = request.requestType.headerTitle(context),
+            callerPackage = callerPackage,
+            callerVerified = callerVerified,
+            showFirstUseWarning = showFirstUseWarning,
+            callerSignatureFingerprint = callerSignatureFingerprint,
+            riskAssessment = riskAssessment,
+            footer = {
+                val effectiveDuration = if (canRememberChoice) selectedDuration else PermissionDuration.JUST_THIS_TIME
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        val contentScrollState = rememberScrollState()
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f, fill = false)
-                .verticalScroll(contentScrollState)
+                ApprovalFooter(
+                    approveLabel = stringResource(R.string.connections_nip55_approve),
+                    isLoading = isLoading,
+                    onReject = {
+                        // Idempotency guard: a same-frame second tap (or an approve-then-reject)
+                        // landing before the footer recomposes to a spinner must not commit a
+                        // second decision. Protects the consent-integrity boundary independent of
+                        // recomposition timing.
+                        if (!isLoading) {
+                            isLoading = true
+                            onReject(effectiveDuration, if (relayAuthHost != null) relayScope else null)
+                        }
+                    },
+                    onApprove = {
+                        if (!isLoading) {
+                            isLoading = true
+                            val granted = declaredPermissions.filterIndexed { i, _ -> permissionChecked.getOrElse(i) { false } }
+                            onApprove(effectiveDuration, granted, if (relayAuthHost != null) relayScope else null)
+                        }
+                    }
+                )
+            }
         ) {
-            RequestDetailsCard(request, eventPreview)
+            RequestDetailsCard(request, eventPreview, shownKind)
 
             if (relayAuthHost != null && canRememberChoice) {
                 Spacer(modifier = Modifier.height(16.dp))
@@ -232,43 +276,123 @@ fun ApprovalScreen(
                 Spacer(modifier = Modifier.height(16.dp))
                 PermissionsBundleCard(declaredPermissions, permissionChecked)
             }
-        }
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        if (canRememberChoice) {
-            DurationSelector(
-                selectedDuration = selectedDuration,
-                onDurationSelected = { selectedDuration = it },
-                isSensitiveKind = (eventPreview != null && isSensitiveKind(eventPreview.kind)) || bundleHasSensitiveKind
-            )
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        val effectiveDuration = if (canRememberChoice) selectedDuration else PermissionDuration.JUST_THIS_TIME
-
-        ApprovalFooter(
-            approveLabel = stringResource(R.string.connections_nip55_approve),
-            isLoading = isLoading,
-            onReject = {
-                // Idempotency guard: a same-frame second tap (or an approve-then-reject)
-                // landing before the footer recomposes to a spinner must not commit a
-                // second decision. Protects the consent-integrity boundary independent of
-                // recomposition timing.
-                if (!isLoading) {
-                    isLoading = true
-                    onReject(effectiveDuration, if (relayAuthHost != null) relayScope else null)
-                }
-            },
-            onApprove = {
-                if (!isLoading) {
-                    isLoading = true
-                    val granted = declaredPermissions.filterIndexed { i, _ -> permissionChecked.getOrElse(i) { false } }
-                    onApprove(effectiveDuration, granted, if (relayAuthHost != null) relayScope else null)
-                }
+            if (canRememberChoice) {
+                Spacer(modifier = Modifier.height(16.dp))
+                DurationSelector(
+                    selectedDuration = selectedDuration,
+                    onDurationSelected = { selectedDuration = it },
+                    isSensitiveKind = shownKind?.let { isSensitiveKind(it) } == true || bundleHasSensitiveKind
+                )
             }
+        }
+    }
+}
+
+/** Text the app wrote, in a box so it cannot pass for what Keep says around it. */
+@Composable
+private fun AppContentBox(text: String, style: TextStyle, maxLines: Int, onTextLayout: (TextLayoutResult) -> Unit = {}) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Text(
+            text = text,
+            modifier = Modifier.clipToBounds().padding(8.dp),
+            style = style,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = onTextLayout
         )
+    }
+}
+
+private val ROOMY_HEIGHT = 480.dp
+
+/**
+ * The app asking and the buttons stay on screen, and all between them scrolls. With little
+ * height for the text size the icon goes and the title shrinks, so [details] keep some of it.
+ */
+@Composable
+private fun ApprovalLayout(
+    title: String,
+    callerPackage: String?,
+    callerVerified: Boolean,
+    showFirstUseWarning: Boolean,
+    callerSignatureFingerprint: String?,
+    riskAssessment: RiskAssessment?,
+    footer: @Composable () -> Unit,
+    details: @Composable ColumnScope.() -> Unit
+) {
+    val callerInfo = rememberCallerInfo(callerPackage)
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        val roomy = maxHeight >= ROOMY_HEIGHT * LocalDensity.current.fontScale
+        val gap = if (roomy) 24.dp else 8.dp
+        val maxHeight = maxHeight
+        Column(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = gap),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            if (roomy) {
+                AppAvatar(
+                    key = callerPackage ?: "unknown",
+                    name = callerInfo.label,
+                    drawable = callerInfo.icon,
+                    size = 56.dp
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+
+            Text(
+                text = title,
+                style = if (roomy) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleMedium
+            )
+
+            Spacer(modifier = Modifier.height(if (roomy) 8.dp else 0.dp))
+
+            // Whole, but a long name scrolls instead of taking the room of the details.
+            Box(Modifier.heightIn(max = maxHeight / 4).verticalScroll(rememberScrollState())) {
+                CallerLabel(callerPackage, callerVerified)
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            val scrollState = rememberScrollState()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(scrollState)
+            ) {
+                if (showFirstUseWarning) {
+                    FirstUseWarning(signatureFingerprint = callerSignatureFingerprint)
+                    Spacer(modifier = Modifier.height(8.dp))
+                } else if (!callerVerified) {
+                    UnverifiedCallerWarning()
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+
+                if (riskAssessment != null && riskAssessment.factors.isNotEmpty()) {
+                    RiskIndicator(riskAssessment)
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                details()
+            }
+
+            // Shows that there is more below.
+            if (scrollState.canScrollForward) HorizontalDivider()
+            Spacer(modifier = Modifier.height(gap))
+            footer()
+        }
     }
 }
 
@@ -359,102 +483,62 @@ fun BatchApprovalScreen(
     onApprove: (PermissionDuration) -> Unit,
     onReject: (PermissionDuration) -> Unit
 ) {
-    var isLoading by remember { mutableStateOf(false) }
-    // A batch row does not show a relay auth's relay, so no choice about one is
-    // remembered from here.
-    val anyRelayAuth = remember(requests) { requests.any { isRelayAuth(it.requestType, it.eventKind()) } }
-    val canRememberChoice = (callerVerified || showFirstUseWarning) && callerPackage != null && !anyRelayAuth
-    var selectedDuration by remember { mutableStateOf(PermissionDuration.JUST_THIS_TIME) }
-    val anySensitive = remember(requests) {
-        requests.any { req -> req.eventKind()?.let { isSensitiveKind(it) } == true }
-    }
-    val callerInfo = rememberCallerInfo(callerPackage)
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        AppAvatar(
-            key = callerPackage ?: "unknown",
-            name = callerInfo.label,
-            drawable = callerInfo.icon,
-            size = 56.dp
-        )
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        Text(
-            text = stringResource(R.string.connections_nip55_batch_header, requests.size),
-            style = MaterialTheme.typography.headlineMedium
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        CallerLabel(callerPackage, callerVerified)
-
-        if (showFirstUseWarning) {
-            Spacer(modifier = Modifier.height(8.dp))
-            FirstUseWarning(signatureFingerprint = callerSignatureFingerprint)
-        } else if (!callerVerified) {
-            Spacer(modifier = Modifier.height(8.dp))
-            UnverifiedCallerWarning()
+    // Afresh for each batch, as for a single request.
+    key(requests, callerPackage) {
+        var isLoading by remember { mutableStateOf(false) }
+        // A batch row does not show a relay auth's relay, so no choice about one is
+        // remembered from here.
+        val anyRelayAuth = remember(requests) { requests.any { isRelayAuth(it.requestType, it.eventKind()) } }
+        val canRememberChoice = (callerVerified || showFirstUseWarning) && callerPackage != null && !anyRelayAuth
+        var selectedDuration by remember { mutableStateOf(PermissionDuration.JUST_THIS_TIME) }
+        val anySensitive = remember(requests) {
+            requests.any { req -> req.eventKind()?.let { isSensitiveKind(it) } == true }
         }
+        ApprovalLayout(
+            title = stringResource(R.string.connections_nip55_batch_header, requests.size),
+            callerPackage = callerPackage,
+            callerVerified = callerVerified,
+            showFirstUseWarning = showFirstUseWarning,
+            callerSignatureFingerprint = callerSignatureFingerprint,
+            riskAssessment = riskAssessment,
+            footer = {
+                val effectiveDuration = if (canRememberChoice) selectedDuration else PermissionDuration.JUST_THIS_TIME
 
-        if (riskAssessment != null && riskAssessment.factors.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(8.dp))
-            RiskIndicator(riskAssessment)
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        val scrollState = rememberScrollState()
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f, fill = false)
+                ApprovalFooter(
+                    approveLabel = stringResource(R.string.connections_nip55_batch_approve_all, requests.size),
+                    isLoading = isLoading,
+                    onReject = {
+                        isLoading = true
+                        onReject(effectiveDuration)
+                    },
+                    onApprove = {
+                        isLoading = true
+                        onApprove(effectiveDuration)
+                    }
+                )
+            }
         ) {
-            Column(
-                modifier = Modifier
-                    .padding(16.dp)
-                    .verticalScroll(scrollState),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                requests.forEachIndexed { index, req ->
-                    BatchRequestRow(index + 1, req)
-                    if (index < requests.size - 1) HorizontalDivider()
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    requests.forEachIndexed { index, req ->
+                        BatchRequestRow(index + 1, req)
+                        if (index < requests.size - 1) HorizontalDivider()
+                    }
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        if (canRememberChoice) {
-            DurationSelector(
-                selectedDuration = selectedDuration,
-                onDurationSelected = { selectedDuration = it },
-                isSensitiveKind = anySensitive
-            )
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        val effectiveDuration = if (canRememberChoice) selectedDuration else PermissionDuration.JUST_THIS_TIME
-
-        ApprovalFooter(
-            approveLabel = stringResource(R.string.connections_nip55_batch_approve_all, requests.size),
-            isLoading = isLoading,
-            onReject = {
-                isLoading = true
-                onReject(effectiveDuration)
-            },
-            onApprove = {
-                isLoading = true
-                onApprove(effectiveDuration)
+            if (canRememberChoice) {
+                Spacer(modifier = Modifier.height(16.dp))
+                DurationSelector(
+                    selectedDuration = selectedDuration,
+                    onDurationSelected = { selectedDuration = it },
+                    isSensitiveKind = anySensitive
+                )
             }
-        )
+        }
     }
 }
 
@@ -474,10 +558,10 @@ private fun BatchRequestRow(index: Int, request: Nip55Request) {
         Spacer(modifier = Modifier.height(2.dp))
         Text(text = request.requestType.displayName(context), style = MaterialTheme.typography.bodyLarge)
 
-        if (eventPreview != null) {
+        (eventPreview?.kind ?: request.eventKind())?.let { kind ->
             Spacer(modifier = Modifier.height(4.dp))
-            DetailRow(stringResource(R.string.connections_nip55_event_kind_label), EventKind.displayName(context, eventPreview.kind))
-            sensitiveKindWarning(eventPreview.kind)?.let { warning ->
+            DetailRow(stringResource(R.string.connections_nip55_event_kind_label), kindName(context, kind))
+            sensitiveKindWarning(kind)?.let { warning ->
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = warning,
@@ -485,28 +569,17 @@ private fun BatchRequestRow(index: Int, request: Nip55Request) {
                     color = MaterialTheme.colorScheme.error
                 )
             }
-            if (eventPreview.content.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = eventPreview.content,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        } else if (request.content.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = request.content,
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
         }
 
-        request.pubkey?.let { pk ->
+        request.otherParty()?.let { (label, value) ->
             Spacer(modifier = Modifier.height(4.dp))
-            DetailRow(stringResource(R.string.connections_nip55_recipient_label), formatPubkeyDisplay(pk), MaterialTheme.typography.bodySmall)
+            DetailRow(label, value, MaterialTheme.typography.bodySmall)
+        }
+
+        val content = eventPreview?.content ?: request.content
+        if (content.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            AppContentBox(remember(content) { shownContent(content) }, MaterialTheme.typography.bodySmall, BATCH_LINES)
         }
     }
 }
@@ -678,44 +751,39 @@ private fun WarningCard(
 }
 
 @Composable
-private fun ColumnScope.RequestDetailsCard(request: Nip55Request, eventPreview: EventPreview?) {
-    val scrollState = rememberScrollState()
+private fun RequestDetailsCard(request: Nip55Request, eventPreview: EventPreview?, kind: Int?) {
     val context = LocalContext.current
 
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .weight(1f, fill = false)
-    ) {
-        Column(
-            modifier = Modifier
-                .padding(16.dp)
-                .verticalScroll(scrollState)
-        ) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp)) {
             DetailRow(stringResource(R.string.connections_nip55_type_label), request.requestType.displayName(context))
 
-            if (eventPreview != null) {
-                EventPreviewSection(eventPreview)
-            } else if (request.content.isNotEmpty()) {
+            kind?.let { KindSection(it) }
+
+            request.otherParty()?.let { (label, value) ->
                 Spacer(modifier = Modifier.height(12.dp))
-                ExpandableContentSection(request.content)
+                DetailRow(label, value, MaterialTheme.typography.bodyMedium)
             }
 
-            request.pubkey?.let { pk ->
+            eventPreview?.let { EventTagsSection(it) }
+
+            // Last and in a box of its own, so what the app wrote cannot pass for the rows above.
+            val content = eventPreview?.content ?: request.content
+            if (content.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(12.dp))
-                DetailRow(stringResource(R.string.connections_nip55_recipient_label), formatPubkeyDisplay(pk), MaterialTheme.typography.bodyMedium)
+                ExpandableContentSection(content)
             }
         }
     }
 }
 
 @Composable
-private fun EventPreviewSection(preview: EventPreview) {
+private fun KindSection(kind: Int) {
     val context = LocalContext.current
     Spacer(modifier = Modifier.height(12.dp))
-    DetailRow(stringResource(R.string.connections_nip55_event_kind_label), EventKind.displayName(context, preview.kind))
+    DetailRow(stringResource(R.string.connections_nip55_event_kind_label), kindName(context, kind))
 
-    sensitiveKindWarning(preview.kind)?.let { warning ->
+    sensitiveKindWarning(kind)?.let { warning ->
         Spacer(modifier = Modifier.height(8.dp))
         Card(
             colors = CardDefaults.cardColors(
@@ -731,11 +799,10 @@ private fun EventPreviewSection(preview: EventPreview) {
         }
     }
 
-    if (preview.content.isNotEmpty()) {
-        Spacer(modifier = Modifier.height(12.dp))
-        ExpandableContentSection(preview.content)
-    }
+}
 
+@Composable
+private fun EventTagsSection(preview: EventPreview) {
     if (preview.recipientPubkey != null) {
         Spacer(modifier = Modifier.height(12.dp))
         DetailRow(stringResource(R.string.connections_nip55_recipient_label), formatPubkeyDisplay(preview.recipientPubkey), MaterialTheme.typography.bodyMedium)
@@ -753,10 +820,11 @@ private fun EventPreviewSection(preview: EventPreview) {
 }
 
 @Composable
-private fun ExpandableContentSection(content: String, maxLength: Int = 200) {
-    var expanded by remember { mutableStateOf(false) }
-    val needsTruncation = content.length > maxLength
-    val displayText = if (expanded || !needsTruncation) content else "${content.take(maxLength)}..."
+private fun ExpandableContentSection(content: String) {
+    var expanded by remember(content) { mutableStateOf(false) }
+    var isCut by remember(content) { mutableStateOf(false) }
+    val shown = remember(content) { shownContent(content) }
+    val leftOut = (content.length - MAX_SHOWN_CONTENT).coerceAtLeast(0)
 
     Text(
         text = stringResource(R.string.connections_nip55_content_label),
@@ -764,17 +832,23 @@ private fun ExpandableContentSection(content: String, maxLength: Int = 200) {
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
     Spacer(modifier = Modifier.height(4.dp))
-    Text(
-        text = displayText,
-        style = MaterialTheme.typography.bodyMedium,
-        maxLines = if (expanded) Int.MAX_VALUE else 5,
-        overflow = TextOverflow.Ellipsis
-    )
-    if (needsTruncation) {
+    AppContentBox(shown, MaterialTheme.typography.bodyMedium, if (expanded) Int.MAX_VALUE else COLLAPSED_LINES) {
+        // Measured, as line breaks can hide the end of a text of any length.
+        if (!expanded) isCut = it.hasVisualOverflow
+    }
+    if (leftOut > 0) {
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = pluralStringResource(R.plurals.connections_nip55_content_left_out, leftOut, leftOut),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error
+        )
+    }
+    if (isCut) {
         TextButton(
             onClick = { expanded = !expanded },
             contentPadding = PaddingValues(0.dp),
-            modifier = Modifier.height(32.dp)
+            modifier = Modifier.heightIn(min = 32.dp)
         ) {
             Text(
                 text = if (expanded) stringResource(R.string.connections_nip55_show_less) else stringResource(R.string.connections_nip55_show_more),

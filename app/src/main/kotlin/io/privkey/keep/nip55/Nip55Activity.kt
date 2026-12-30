@@ -124,6 +124,7 @@ class Nip55Activity : FragmentActivity() {
             WindowManager.LayoutParams.FLAG_SECURE,
             WindowManager.LayoutParams.FLAG_SECURE
         )
+        window.setHideOverlayWindows(true)
         val app = application as? KeepMobileApp
         biometricHelper = BiometricHelper(this, app?.getBiometricTimeoutStore())
         handler = app?.getNip55Handler()
