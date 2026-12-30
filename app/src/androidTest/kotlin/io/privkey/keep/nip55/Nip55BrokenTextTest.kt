@@ -10,7 +10,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.privkey.keep.KeepMobileApp
 import io.privkey.keep.uniffi.nip55SignableEventKind
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -35,7 +34,8 @@ class Nip55BrokenTextTest {
 
     private fun refused(type: String, body: String, vararg extras: Pair<String, String>) =
         ActivityScenario.launchActivityForResult<Nip55Activity>(intent(type, body, extras.toMap())).use {
-            assertNotNull("the app must be told", it.result.resultData?.getStringExtra("error"))
+            // Not the message for a locked app, a stopped signer or an unknown caller.
+            assertEquals("Request failed", it.result.resultData?.getStringExtra("error"))
         }
 
     @Test fun pubkey() = refused("nip44_encrypt", "hi", "pubkey" to half)
