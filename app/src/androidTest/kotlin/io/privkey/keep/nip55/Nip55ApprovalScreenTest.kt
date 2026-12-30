@@ -490,12 +490,14 @@ class Nip55ApprovalScreenTest {
         content = """{"kind":22242,"content":"","tags":[["relay","$relay"],["challenge","c"]]}"""
     )
 
-    private fun rememberChoiceCount(relay: String): Int {
+    private fun rememberChoiceCount(relay: String) = rememberChoiceCount(relayAuthRequest(relay))
+
+    private fun rememberChoiceCount(request: Nip55Request): Int {
         var duration: PermissionDuration? = null
         compose.setContent {
             KeepAndroidTheme {
                 ApprovalScreen(
-                    request = relayAuthRequest(relay),
+                    request = request,
                     callerPackage = "com.example.client",
                     callerVerified = true,
                     onApprove = { d, _, _ -> duration = d },
@@ -519,6 +521,11 @@ class Nip55ApprovalScreenTest {
     @Test
     fun relayAuth_withoutAReadableRelay_isOnlyAnsweredOnce() {
         assertEquals(0, rememberChoiceCount("https://relay.example.com"))
+    }
+
+    @Test
+    fun anEventWhoseKindCannotBeRead_isOnlyAnsweredOnce() {
+        assertEquals(0, rememberChoiceCount(signEventRequest().copy(content = UNREADABLE_EVENT)))
     }
 
     private fun batchRememberChoiceCount(requests: List<Nip55Request>): Int {
@@ -545,5 +552,14 @@ class Nip55ApprovalScreenTest {
     @Test
     fun batch_withARelayAuth_doesNotOfferToRememberTheChoice() {
         assertEquals(0, batchRememberChoiceCount(listOf(signEventRequest(), relayAuthRequest("wss://relay.example.com").copy(id = "req-2"))))
+    }
+
+    @Test
+    fun batch_withAnEventWhoseKindCannotBeRead_doesNotOfferToRememberTheChoice() {
+        assertEquals(0, batchRememberChoiceCount(listOf(signEventRequest(), signEventRequest().copy(id = "req-2", content = UNREADABLE_EVENT))))
+    }
+
+    private companion object {
+        const val UNREADABLE_EVENT = """{"kind":1,"content":"how are you"""
     }
 }

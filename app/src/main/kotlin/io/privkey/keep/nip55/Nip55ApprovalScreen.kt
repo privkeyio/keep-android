@@ -215,7 +215,7 @@ fun ApprovalScreen(
         // A relay auth whose relay cannot be read has nothing to scope a remembered
         // choice to, so it is only ever answered once.
         val unreadableRelayAuth = isRelayAuth(request.requestType, eventKind) && relayAuthHost == null
-        val canRememberChoice = (callerVerified || showFirstUseWarning) && callerPackage != null && !unreadableRelayAuth
+        val canRememberChoice = (callerVerified || showFirstUseWarning) && callerPackage != null && !unreadableRelayAuth && !isUnreadableEvent(request.requestType, eventKind)
         var relayScope by remember { mutableStateOf(RelayAuthScope.SPECIFIC) }
         // A client MAY pre-declare a permission bundle alongside get_public_key; the
         // user picks which to grant. Parsing/validation happens in Rust.
@@ -488,8 +488,10 @@ fun BatchApprovalScreen(
         var isLoading by remember { mutableStateOf(false) }
         // A batch row does not show a relay auth's relay, so no choice about one is
         // remembered from here.
-        val anyRelayAuth = remember(requests) { requests.any { isRelayAuth(it.requestType, it.eventKind()) } }
-        val canRememberChoice = (callerVerified || showFirstUseWarning) && callerPackage != null && !anyRelayAuth
+        val anyAnsweredOnce = remember(requests) {
+            requests.any { isRelayAuth(it.requestType, it.eventKind()) || isUnreadableEvent(it.requestType, it.eventKind()) }
+        }
+        val canRememberChoice = (callerVerified || showFirstUseWarning) && callerPackage != null && !anyAnsweredOnce
         var selectedDuration by remember { mutableStateOf(PermissionDuration.JUST_THIS_TIME) }
         val anySensitive = remember(requests) {
             requests.any { req -> req.eventKind()?.let { isSensitiveKind(it) } == true }
