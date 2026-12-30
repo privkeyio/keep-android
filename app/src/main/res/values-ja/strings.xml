@@ -57,6 +57,7 @@
     <string name="sign_policy_resume_title">確認なしで承認しますか？</string>
     <string name="sign_policy_resume_text">これらのリクエストには保存した権限があります。ポリシーを「%1$s」にすると、確認なしで承認されます。</string>
     <string name="sign_policy_resume_confirm">ポリシーを変更</string>
+    <string name="sign_policy_not_saved">保存されたことを確認できませんでした。再起動後に以前の設定に戻る場合があります。もう一度お試しください。</string>
     <string name="sign_policy_unconfirmed_title">これらのアプリのポリシーを選び直してください</string>
     <string name="sign_policy_unconfirmed_text">保存された署名ポリシーを確認できなかったため、これらのアプリのリクエストは毎回確認されます。アプリを開いてポリシーを選び直してください。</string>
     <string name="sign_policy_app_override">アプリ個別設定</string>

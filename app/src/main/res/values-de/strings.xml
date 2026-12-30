@@ -58,6 +58,7 @@
     <string name="sign_policy_resume_title">Diese ohne Nachfrage genehmigen?</string>
     <string name="sign_policy_resume_text">Für diese Anfragen hast du Berechtigungen gespeichert. Sobald die Richtlinie auf %1$s steht, genehmigt Keep sie ohne Nachfrage.</string>
     <string name="sign_policy_resume_confirm">Richtlinie ändern</string>
+    <string name="sign_policy_not_saved">Keep konnte nicht bestätigen, dass dies gespeichert wurde. Nach einem Neustart gilt möglicherweise wieder deine vorherige Einstellung. Versuche es erneut.</string>
     <string name="sign_policy_unconfirmed_title">Richtlinie für diese Apps erneut wählen</string>
     <string name="sign_policy_unconfirmed_text">Keep konnte die für sie gespeicherte Signierrichtlinie nicht bestätigen und fragt deshalb bei jeder ihrer Anfragen nach. Öffne eine App und wähle ihre Richtlinie erneut.</string>
     <string name="sign_policy_app_override">App-Überschreibung</string>

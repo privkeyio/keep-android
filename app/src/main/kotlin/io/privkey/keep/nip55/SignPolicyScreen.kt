@@ -19,8 +19,10 @@ import io.privkey.keep.storage.toSelection
 import io.privkey.keep.storage.toSignPolicy
 import io.privkey.keep.ui.components.SignPolicyOptionRow
 import io.privkey.keep.uniffi.SignPolicyStore
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -49,18 +51,30 @@ fun SignPolicyScreen(
     // One read or write at a time, so what is shown is what the last of them left.
     val access = remember { Mutex() }
     var savedCheck by remember { mutableStateOf<Job?>(null) }
+    var saves by remember { mutableIntStateOf(0) }
+    var notSaved by remember { mutableStateOf(false) }
+
+    // What an earlier read or write found says nothing about a policy picked since.
+    fun showPolicy(policy: SignPolicy, asOf: Int) {
+        if (asOf == saves) selectedPolicy = policy
+    }
 
     // Again when the choice is answered, which can happen over this screen.
     LaunchedEffect(choiceState) {
+        val asOf = saves
         access.withLock {
-            selectedPolicy = withContext(Dispatchers.IO) { signPolicyStore.globalPolicy().toSignPolicy() }
+            showPolicy(withContext(Dispatchers.IO) { signPolicyStore.globalPolicy().toSignPolicy() }, asOf)
         }
     }
 
     fun save(policy: SignPolicy) {
         val previous = selectedPolicy ?: SignPolicy.MANUAL
         selectedPolicy = policy
-        coroutineScope.launch {
+        saves += 1
+        val save = saves
+        notSaved = false
+        // A pick still waiting for an earlier save must land even if the screen is left.
+        val _ = coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
             // The store now reports whether the write persisted, which
             // a read-back cannot establish: the preferences layer
             // updates its in-memory map before the disk write, so it
@@ -71,15 +85,19 @@ fun SignPolicyScreen(
             // Overshooting toward the stricter tier costs the user a
             // prompt; leaving the looser one in place would silently
             // widen auto-approval.
-            access.withLock {
-                selectedPolicy = withContext(Dispatchers.IO) {
-                    val target = policy.toSelection()
-                    if (manualChoice?.choose(signPolicyStore, target) ?: signPolicyStore.setGlobalPolicy(target)) {
-                        policy
-                    } else {
-                        minOf(policy, previous, compareBy { it.ordinal })
-                            .also { signPolicyStore.setGlobalPolicy(it.toSelection()) }
+            withContext(NonCancellable) {
+                access.withLock {
+                    val (left, saved) = withContext(Dispatchers.IO) {
+                        val target = policy.toSelection()
+                        if (manualChoice?.choose(signPolicyStore, target) ?: signPolicyStore.setGlobalPolicy(target)) {
+                            policy to true
+                        } else {
+                            minOf(policy, previous, compareBy { it.ordinal })
+                                .also { signPolicyStore.setGlobalPolicy(it.toSelection()) } to false
+                        }
                     }
+                    showPolicy(left, save)
+                    if (save == saves) notSaved = !saved
                 }
             }
         }
@@ -131,6 +149,14 @@ fun SignPolicyScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (choiceIsOpen) ManualPolicyChoiceCard(onOpen = onManualChoice)
+            if (notSaved) {
+                Text(
+                    // Saved permissions go on being used while the choice is open, whatever is selected here.
+                    stringResource(if (choiceIsOpen) R.string.manual_choice_failed else R.string.sign_policy_not_saved),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
             if (unconfirmedApps.isNotEmpty()) UnconfirmedPoliciesCard(unconfirmedApps, onOpenApp)
             Text(
                 text = stringResource(R.string.sign_policy_global_setting),

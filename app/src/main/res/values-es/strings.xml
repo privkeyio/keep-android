@@ -59,6 +59,7 @@
     <string name="sign_policy_resume_title">¿Aprobar estas solicitudes sin preguntar?</string>
     <string name="sign_policy_resume_text">Guardaste permisos para estas solicitudes. Cuando la política sea %1$s, Keep las aprobará sin preguntarte.</string>
     <string name="sign_policy_resume_confirm">Cambiar política</string>
+    <string name="sign_policy_not_saved">Keep no pudo confirmar que esto se guardó. Tras un reinicio podría volver a aplicarse el ajuste anterior. Inténtalo de nuevo.</string>
     <string name="sign_policy_unconfirmed_title">Elige de nuevo la política de estas aplicaciones</string>
     <string name="sign_policy_unconfirmed_text">Keep no pudo confirmar la política de firma guardada para ellas, así que siempre pregunta por sus solicitudes. Abre una aplicación y elige de nuevo su política.</string>
     <string name="sign_policy_app_override">Anulación por aplicación</string>

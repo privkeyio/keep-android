@@ -17,6 +17,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.privkey.keep.R
 import io.privkey.keep.uniffi.SignPolicyStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -59,14 +60,18 @@ fun PermissionsManagementScreen(
         velocityUsage = packages.associateWith { permissionStore.getVelocityUsage(it) }
     }
 
-    LaunchedEffect(Unit) {
+    // Whether saved allows are used changes when the choice is answered, which can happen over this screen.
+    val choiceState = manualChoice?.state?.collectAsState()?.value
+    LaunchedEffect(choiceState) {
         try {
             loadPermissionsData()
+            loadError = null
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             loadError = errLoad
-        } finally {
-            isLoading = false
         }
+        isLoading = false
     }
 
     fun refreshPermissions() {

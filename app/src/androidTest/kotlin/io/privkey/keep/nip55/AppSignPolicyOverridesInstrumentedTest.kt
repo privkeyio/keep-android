@@ -923,32 +923,23 @@ class AppSignPolicyOverridesInstrumentedTest {
 
     /**
      * A clear whose core write does not durably land still takes the chosen tier out of
-     * force: dropping the row leaves the leftover known to one side only, which resolves
-     * to Manual rather than to the tier the user cleared.
-     *
-     * Dropping the row first is what keeps it that way across a startup. The migration
-     * copies from the row's tier, so a row left behind would be written back into the
-     * empty slot and revert the clear outright.
+     * force: the row records the leftover as Manual, which is what it resolves to, so the
+     * app stays listed and the migration has no looser tier to copy back.
      */
     @Test
     fun aClearWhoseCoreWriteDoesNotPersistStillTakesEffect() = runBlocking {
         val flaky = SignPolicyStore(UnremovableStorage(PKG))
-        AppSignPolicyOverrides.setOverride(flaky, store, PKG, SignPolicySelection.MANUAL)
+        AppSignPolicyOverrides.setOverride(flaky, store, PKG, SignPolicySelection.AUTO)
 
         AppSignPolicyOverrides.setOverride(flaky, store, PKG, null)
 
-        assertNull(store.getAppSettings(PKG))
-        assertEquals(SignPolicySelection.MANUAL, flaky.appOverride(ACCOUNT, PKG))
-        // The clear took effect in that the chosen tier is gone, but the leftover is known
-        // to one side only, so it resolves strict instead of following the global.
+        assertEquals("the leftover stays listed", SignPolicy.MANUAL.ordinal, store.getAppSignPolicyOverride(PKG))
+        assertEquals(SignPolicySelection.AUTO, flaky.appOverride(ACCOUNT, PKG))
         assertEquals(
             SignPolicySelection.MANUAL,
             AppSignPolicyOverrides.override(flaky, store, PKG)
         )
 
-        // The row is gone, so the migration has nothing to copy back. Asserted on the
-        // resolved policy rather than on the row, which was already absent and would hold
-        // whatever the migration did.
         AppSignPolicyOverrides.migrateLegacyOverrides(flaky, store, markers)
         assertEquals(
             SignPolicySelection.MANUAL,

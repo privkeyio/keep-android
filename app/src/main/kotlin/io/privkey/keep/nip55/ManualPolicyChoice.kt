@@ -41,6 +41,7 @@ class ManualPolicyChoice(
     )
     val state: StateFlow<State> = _state.asStateFlow()
     private val attempted = MutableStateFlow(false)
+    private var unconfirmed = false
 
     /** Whether the user put the choice off, which holds until Keep is started again. */
     @Volatile
@@ -98,9 +99,11 @@ class ManualPolicyChoice(
      */
     suspend fun choose(core: SignPolicyStore, policy: SignPolicySelection): Boolean = lock.withLock {
         val manual = policy == SignPolicySelection.MANUAL
-        val alreadyManual = manual && readGlobal() != StorageRead.Unavailable && core.globalPolicy() == policy
+        // After a failed save the preferences serve a value from memory that may not be on disk.
+        val alreadyManual = manual && !unconfirmed && readGlobal() != StorageRead.Unavailable && core.globalPolicy() == policy
         val ended = !manual || persisted(State.DONE)
         val saved = runCatching { core.setGlobalPolicy(policy) }.getOrDefault(false) || alreadyManual
+        unconfirmed = !saved
         if (manual) {
             if (ended) enter(State.DONE)
         } else if (saved) {

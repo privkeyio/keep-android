@@ -1,6 +1,7 @@
 package io.privkey.keep.nip55
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,20 +66,48 @@ class ManualPolicyChoiceScreenTest {
 
     @Volatile
     private var appReads = CountDownLatch(0)
+    private val appReadsBegun = AtomicInteger()
     private val appReadsDone = AtomicInteger()
+
+    /** Holds the saves of one value until it is let go. */
+    private class Hold {
+        val reached = CountDownLatch(1)
+        val letGo = CountDownLatch(1)
+    }
+    private val holds = ConcurrentHashMap<String, Hold>()
+
+    // Without a commit the value is served from memory, but is not on disk.
+    @Volatile
+    private var commits = true
     private val core = SignPolicyStore(object : SignPolicySelectionStorage {
         override fun load(key: String): StorageRead {
             val global = key == SignPolicySelectionPrefs.GLOBAL_POLICY_KEY
+            if (!global) appReadsBegun.incrementAndGet()
             check((if (global) globalReads else appReads).await(20, TimeUnit.SECONDS))
             if (!global) appReadsDone.incrementAndGet()
             return values[key]?.let { StorageRead.Found(it) } ?: StorageRead.Absent
         }
         override fun save(key: String, value: String): Boolean {
+            holds[value]?.run {
+                reached.countDown()
+                check(letGo.await(20, TimeUnit.SECONDS))
+            }
             if (saves) values[key] = value
-            return saves
+            return saves && commits
         }
         override fun remove(key: String): Boolean = values.remove(key).let { true }
     })
+
+    @Volatile
+    private var markersSave = true
+
+    private inner class FlakyMarkers(private val real: SharedPreferences) : SharedPreferences by real {
+        override fun edit(): SharedPreferences.Editor = if (markersSave) real.edit() else object : SharedPreferences.Editor by real.edit() {
+            override fun putString(key: String?, value: String?) = this
+            override fun commit() = false
+        }
+    }
+
     private lateinit var database: Nip55Database
     private lateinit var permissions: PermissionStore
     private lateinit var choice: ManualPolicyChoice
@@ -96,7 +125,7 @@ class ManualPolicyChoiceScreenTest {
         database = Room.inMemoryDatabaseBuilder(context, Nip55Database::class.java).build()
         permissions = PermissionStore(database)
         AppSignPolicyOverrides.activeAccount = { "ab".repeat(32) }
-        choice = ManualPolicyChoice(markers) {
+        choice = ManualPolicyChoice(FlakyMarkers(markers)) {
             values[SignPolicySelectionPrefs.GLOBAL_POLICY_KEY]?.let { StorageRead.Found(it) } ?: StorageRead.Absent
         }
         runBlocking {
@@ -253,7 +282,9 @@ class ManualPolicyChoiceScreenTest {
         showSettings()
         appReads = CountDownLatch(1)
         val before = appReadsDone.get()
+        val begun = appReadsBegun.get()
         policy(R.string.sign_policy_basic).performScrollTo().performClick()
+        compose.waitUntil(10_000) { appReadsBegun.get() > begun }
         policy(R.string.sign_policy_manual).performScrollTo().performClick()
         appReads.countDown()
         compose.waitUntil(10_000) { appReadsDone.get() > before }
@@ -261,6 +292,102 @@ class ManualPolicyChoiceScreenTest {
         compose.waitForIdle()
         compose.onNodeWithText(text(R.string.sign_policy_resume_title)).assertDoesNotExist()
         assertEquals(SignPolicySelection.MANUAL, core.globalPolicy())
+    }
+
+    /** Picks Basic, after holding the next save of each of [policies]. */
+    private fun holdSaves(vararg policies: SignPolicySelection): List<Hold> = runBlocking {
+        policies.map {
+            check(choice.choose(core, it))
+            Hold().also { hold -> pending += values.getValue(SignPolicySelectionPrefs.GLOBAL_POLICY_KEY) to hold }
+        }.also {
+            check(choice.choose(core, SignPolicySelection.BASIC))
+            holds.putAll(pending)
+        }
+    }
+    private val pending = mutableListOf<Pair<String, Hold>>()
+
+    // The save before it ends on the test's own clock, which only runs while compose is waited for.
+    private fun reach(hold: Hold) = compose.waitUntil(10_000) { hold.reached.count == 0L }
+
+    @Test
+    fun aSlowerEarlierSaveDoesNotReplaceALaterChoice() {
+        val (auto, manual) = holdSaves(SignPolicySelection.AUTO, SignPolicySelection.MANUAL)
+        showSettings()
+        policy(R.string.sign_policy_auto).performScrollTo().performClick()
+        reach(auto)
+        policy(R.string.sign_policy_manual).performScrollTo().performClick()
+        auto.letGo.countDown()
+        reach(manual)
+        compose.waitForIdle()
+        policy(R.string.sign_policy_manual).assertIsSelected()
+        policy(R.string.sign_policy_basic).performScrollTo().performClick()
+        manual.letGo.countDown()
+        awaitText(R.string.sign_policy_resume_title)
+        compose.waitUntil(10_000) { core.globalPolicy() == SignPolicySelection.MANUAL }
+    }
+
+    @Test
+    fun aPickStillWaitingLandsAfterTheScreenIsLeft() {
+        val (auto) = holdSaves(SignPolicySelection.AUTO)
+        var shown by mutableStateOf(true)
+        compose.setContent {
+            KeepAndroidTheme { if (shown) SignPolicyScreen(core, permissions, choice, {}, emptyList(), {}) {} }
+        }
+        compose.waitUntil(10_000) { compose.onAllNodes(isSelected()).fetchSemanticsNodes().isNotEmpty() }
+        policy(R.string.sign_policy_auto).performScrollTo().performClick()
+        reach(auto)
+        policy(R.string.sign_policy_manual).performScrollTo().performClick()
+        shown = false
+        compose.waitForIdle()
+        auto.letGo.countDown()
+        compose.waitUntil(10_000) { core.globalPolicy() == SignPolicySelection.MANUAL }
+    }
+
+    @Test
+    fun aPolicyThatMayNotBeSavedSaysSoUntilItIs() {
+        runBlocking { check(choice.choose(core, SignPolicySelection.AUTO)) }
+        showSettings()
+        commits = false
+        policy(R.string.sign_policy_manual).performScrollTo().performClick()
+        awaitText(R.string.sign_policy_not_saved)
+        assertFalse("memory is no proof", runBlocking { choice.choose(core, SignPolicySelection.MANUAL) })
+
+        commits = true
+        policy(R.string.sign_policy_manual).performScrollTo().performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText(text(R.string.sign_policy_not_saved)).fetchSemanticsNodes().isEmpty()
+        }
+        SystemClock.sleep(500)
+        compose.waitForIdle()
+        compose.onNodeWithText(text(R.string.sign_policy_not_saved)).assertDoesNotExist()
+    }
+
+    @Test
+    fun aChoiceMadeInSettingsThatIsNotSavedSaysSo() {
+        markersSave = false
+        showSettings()
+        policy(R.string.sign_policy_manual).performScrollTo().performClick()
+        awaitText(R.string.manual_choice_failed)
+        assertEquals(State.PENDING, choice.state.value)
+
+        markersSave = true
+        policy(R.string.sign_policy_manual).performScrollTo().performClick()
+        compose.waitUntil(10_000) { choice.state.value == State.DONE }
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText(text(R.string.manual_choice_failed)).fetchSemanticsNodes().isEmpty()
+        }
+    }
+
+    @Test
+    fun aRelayPermissionSaysWhichRelays() {
+        runBlocking {
+            for (relay in listOf("wss://relay.example.com", RELAY_WILDCARD)) {
+                permissions.grantPermission(APP, Nip55RequestType.SIGN_EVENT, KIND_NIP42_AUTH, PermissionDuration.FOREVER, relay)
+            }
+        }
+        show()
+        compose.onNodeWithText("wss://relay.example.com", substring = true).assertExists()
+        compose.onNodeWithText(text(R.string.connections_nip55_relay_scope_all), substring = true).assertExists()
     }
 
     @Test
@@ -298,6 +425,16 @@ class ManualPolicyChoiceScreenTest {
         compose.waitUntil(10_000) { unusedNotes() == 1 }
         all = true
         awaitText(R.string.connections_permissions_revoke_all_header)
+        compose.waitUntil(10_000) { unusedNotes() == 1 }
+    }
+
+    @Test
+    fun theListOfAllPermissionsFollowsAChoiceMadeOverIt() {
+        compose.setContent { KeepAndroidTheme { PermissionsManagementScreen(permissions, core, choice) {} } }
+        awaitText(R.string.connections_permissions_revoke_all_header)
+        compose.waitForIdle()
+        assertEquals(0, unusedNotes())
+        runBlocking { check(choice.choose(core, SignPolicySelection.MANUAL)) }
         compose.waitUntil(10_000) { unusedNotes() == 1 }
     }
 

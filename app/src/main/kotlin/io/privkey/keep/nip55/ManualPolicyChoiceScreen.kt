@@ -232,5 +232,7 @@ internal fun labelWithPackage(label: String?, pkg: String): String =
 private fun describe(context: Context, permission: Nip55Permission): String {
     val type = findRequestType(permission.requestType)?.displayName(context) ?: formatRequestType(permission.requestType)
     val kind = permission.eventKindOrNull?.let { EventKind.displayName(context, it) }
-    return listOfNotNull(type, kind).joinToString(" · ")
+    val relay = permission.relay.takeIf { permission.eventKindOrNull == KIND_NIP42_AUTH && it != RELAY_NONE }
+        ?.let { if (it == RELAY_WILDCARD) context.getString(R.string.connections_nip55_relay_scope_all) else it }
+    return listOfNotNull(type, kind, relay).joinToString(" · ")
 }

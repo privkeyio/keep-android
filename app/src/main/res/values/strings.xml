@@ -59,6 +59,7 @@
     <string name="sign_policy_resume_title">Approve these without asking?</string>
     <string name="sign_policy_resume_text">You saved permissions for these requests. Once the policy is %1$s, Keep approves them without asking you.</string>
     <string name="sign_policy_resume_confirm">Change policy</string>
+    <string name="sign_policy_not_saved">Keep could not confirm this was saved. After a restart, the setting you had before may apply again. Try again.</string>
     <string name="sign_policy_unconfirmed_title">Choose the policy again for these apps</string>
     <string name="sign_policy_unconfirmed_text">Keep could not confirm the sign policy saved for them, so it always asks about their requests. Open an app and choose its policy again.</string>
     <string name="sign_policy_app_override">App Override</string>

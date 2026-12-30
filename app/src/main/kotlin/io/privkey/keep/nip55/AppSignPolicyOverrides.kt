@@ -235,7 +235,11 @@ object AppSignPolicyOverrides {
             permissions.setAppSignPolicyOverride(callerPackage, null)
             // Hygiene, not the clear itself: drop the now-unreachable tier so nothing
             // picks it up again. Nothing to drop when there is no store this session.
-            if (core != null) wrote(core, callerPackage, null)
+            // A leftover resolves to Manual, so record it as that. With no row and no
+            // permissions the app would be asked about without being listed anywhere.
+            if (core != null && !wrote(core, callerPackage, null)) {
+                permissions.setAppSignPolicyOverride(callerPackage, SignPolicy.MANUAL.ordinal)
+            }
             return
         }
         if (core == null) {
