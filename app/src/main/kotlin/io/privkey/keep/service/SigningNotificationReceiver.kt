@@ -17,7 +17,9 @@ class SigningNotificationReceiver : BroadcastReceiver() {
         )
 
         private fun isValidNostrSignerUri(uri: Uri): Boolean {
-            if (uri.scheme != "nostrsigner") return false
+            // Reading a query throws on a link with no slash, which is how apps send a request. It
+            // cannot be opened again from here, and is still open in the app that sent it.
+            if (uri.scheme != "nostrsigner" || uri.isOpaque) return false
             val type = uri.getQueryParameter("type") ?: return false
             return type in VALID_TYPES
         }
