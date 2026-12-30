@@ -52,7 +52,7 @@
     <string name="wallet_descriptor_version_no_chain">no wallet chain of its own</string>
     <string name="wallet_descriptor_legacy_chain">Legacy wallet chain <xliff:g id="chain" example="1a2b3c4d">%1$s</xliff:g></string>
     <string name="wallet_descriptor_share_chain">Chain stored with this share <xliff:g id="chain" example="1a2b3c4d">%1$s</xliff:g></string>
-    <string name="wallet_descriptor_share_chain_unknown">Plus any chain stored with this account\'s share, shown here while its node runs</string>
+    <string name="wallet_descriptor_share_chain_unknown">This account\'s share cannot be read right now, so this phone may co-sign on another chain that is not shown here. It may show once this account is active and its node is running. If it still does not, the stored share may be damaged, so check your backup.</string>
     <string name="wallet_descriptor_chains_unavailable">The stored versions leave this wallet\'s chains unknown, so this phone refuses every derived wallet signing request for it.</string>
     <string name="wallet_descriptor_versions_load_failed">The stored versions could not be read. This phone may still co-sign on the chains it read before.</string>
     <string name="wallet_descriptor_unlisted_title">Active account with no descriptor listed</string>
@@ -75,7 +75,7 @@
     <string name="wallet_descriptor_export_raw">Raw</string>
 
     <string name="wallet_descriptor_delete_title">Delete Descriptor?</string>
-    <string name="wallet_descriptor_delete_body">This will permanently remove the wallet descriptor for <xliff:g id="pubkey" example="abcd1234">%1$s</xliff:g></string>
+    <string name="wallet_descriptor_delete_body">This permanently removes every stored version of the wallet descriptor for <xliff:g id="pubkey" example="abcd1234">%1$s</xliff:g> from this device. Export saves only the latest version, so funds on an older one may not be found without it.</string>
     <string name="wallet_descriptor_delete_confirm">Delete</string>
     <string name="wallet_descriptor_delete_deleting">Deleting...</string>
 

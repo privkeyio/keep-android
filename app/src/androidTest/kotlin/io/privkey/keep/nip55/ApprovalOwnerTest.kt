@@ -17,6 +17,7 @@ import io.privkey.keep.storage.KeystoreEncryptedPrefs
 import io.privkey.keep.storage.PrefRead
 import io.privkey.keep.storage.corruptExistingValue
 import io.privkey.keep.uniffi.Nip55RequestType
+import io.privkey.keep.uniffi.StorageRead
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import org.junit.After
@@ -48,6 +49,8 @@ class ApprovalOwnerTest {
     private val storeField = KeepMobileApp::class.java.getDeclaredField("permissionStore").apply { isAccessible = true }
     private val callersField = KeepMobileApp::class.java.getDeclaredField("callerVerificationStore").apply { isAccessible = true }
     private val wipeLock = KeepMobileApp::class.java.getDeclaredField("approvalWipeLock").apply { isAccessible = true }.get(app) as Mutex
+    private val choiceField = KeepMobileApp::class.java.getDeclaredField("manualPolicyChoice").apply { isAccessible = true }
+    private val originalChoice = choiceField.get(app)
     private val originalActiveAccount = AppSignPolicyOverrides.activeAccount
     private var active: String? = "account-a"
 
@@ -74,6 +77,8 @@ class ApprovalOwnerTest {
     fun teardown() {
         storeField.set(app, store)
         callersField.set(app, callers)
+        choiceField.set(app, originalChoice)
+        context.deleteSharedPreferences(MARKERS)
         AppSignPolicyOverrides.activeAccount = originalActiveAccount
         runBlocking {
             store.revokeAllForApp(caller)
@@ -133,6 +138,19 @@ class ApprovalOwnerTest {
         assertEquals("account-b", owner())
         assertTrue(saved().isEmpty())
         assertFalse(isTrusted())
+    }
+
+    @Test
+    fun theManualChoiceEndsWhenTheWipeSucceedsAndNotBefore() {
+        val markers = context.getSharedPreferences(MARKERS, Context.MODE_PRIVATE)
+        check(markers.edit().putString(ManualPolicyChoice.MARKER, ManualPolicyChoice.State.PENDING.name).commit())
+        val choice = ManualPolicyChoice(markers) { StorageRead.Absent }
+        choiceField.set(app, choice)
+        switchWithAFailedWipe()
+        assertEquals("an allow is still there to ask about", ManualPolicyChoice.State.PENDING, choice.state.value)
+        assertFalse(usable())
+        awaitUsable()
+        assertEquals(ManualPolicyChoice.State.DONE, choice.state.value)
     }
 
     @Test
@@ -254,6 +272,7 @@ class ApprovalOwnerTest {
     }
 
     private companion object {
+        const val MARKERS = "approval_owner_test_markers"
         const val ACCOUNTS = "keep_multi_share_prefs"
         const val POINTER = "active_share_key"
     }

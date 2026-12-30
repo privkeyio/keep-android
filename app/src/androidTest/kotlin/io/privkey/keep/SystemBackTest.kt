@@ -205,7 +205,8 @@ class SystemBackTest {
     @Test
     fun aPlainPageClosesInsteadOfLeavingTheApp() {
         val store = SignPolicyStore(SignPolicySelectionPrefs(context))
-        show { SignPolicyScreen(signPolicyStore = store, onDismiss = { dismissals++ }) }
+        val permissions = checkNotNull((context.applicationContext as KeepMobileApp).getPermissionStore())
+        show { SignPolicyScreen(store, permissions, manualChoice = null, onManualChoice = {}, unconfirmedApps = emptyList(), onOpenApp = {}, onDismiss = { dismissals++ }) }
         pressBack()
         assertEquals(1, dismissals)
     }

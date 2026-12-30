@@ -5,12 +5,14 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.privkey.keep.R
 import io.privkey.keep.importFailureMessage
+import io.privkey.keep.walletMismatchMessage
 import io.privkey.keep.uniffi.KeepMobile
 import io.privkey.keep.uniffi.KeepMobileException
 import io.privkey.keep.uniffi.ShareInfo
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -91,6 +93,27 @@ class DuplicateImportRefusalTest {
             R.string.account_import_share_stored,
             refusal(KeepMobileException.ShareAlreadyStored::class.java) { mobile.importShare(shares[0].exportData, PASSPHRASE, "dup-import-test") }
         )
+    }
+
+    @Test
+    fun aShareOffTheChainOfTheStoredWalletIsRefusedAndTheWalletIsKept() {
+        val generated = mobile.frostGenerate(2u.toUShort(), 2u.toUShort(), "dup-import-test", PASSPHRASE)
+        val group = generated.groupPubkey
+        storage.storeOffChainWallet(group)
+        try {
+            val refused = assertThrows(KeepMobileException.WalletChainMismatch::class.java) {
+                stored { mobile.importShare(generated.shares[0].exportData, PASSPHRASE, "dup-import-test") }
+            }
+            assertEquals(group, refused.groupPubkey)
+            assertTrue(storage.listAllShares().isEmpty())
+            assertEquals(1, mobile.walletDescriptorVersions(group).versions.size)
+            val message = walletMismatchMessage(context, R.string.account_import_wallet_mismatch, refused)
+            assertTrue(message, checkNotNull(message).contains(group.take(8)))
+        } finally {
+            storage.deleteShareByKey(walletKey(group))
+        }
+        // Only the stored wallet was in the way.
+        stored { mobile.importShare(generated.shares[0].exportData, PASSPHRASE, "dup-import-test") }
     }
 
     private companion object {

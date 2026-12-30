@@ -66,6 +66,7 @@ fun AppPermissionsScreen(
     packageName: String,
     permissionStore: PermissionStore,
     signPolicyStore: SignPolicyStore? = null,
+    manualChoice: ManualPolicyChoice? = null,
     coroutineScope: CoroutineScope = rememberCoroutineScope(),
     onDismiss: () -> Unit
 ) {
@@ -125,6 +126,17 @@ fun AppPermissionsScreen(
         appSettings = settings
     }
 
+    // The policy in force depends on the app's own, on when that ends, and on the open choice.
+    val choiceState = manualChoice?.state?.collectAsState()?.value
+    var alwaysAsks by remember { mutableStateOf(false) }
+    LaunchedEffect(appState.isLoading, appState.signPolicyOverride, appSettings, choiceState) {
+        if (!appState.isLoading) {
+            alwaysAsks = withContext(Dispatchers.IO) {
+                AppSignPolicyOverrides.alwaysAsks(signPolicyStore, permissionStore, packageName, manualChoice)
+            }
+        }
+    }
+
     if (showRevokeAllDialog) {
         RevokeAllPermissionsDialog(
             packageName = packageName,
@@ -156,6 +168,7 @@ fun AppPermissionsScreen(
             packageName = packageName,
             appState = appState,
             appSettings = appSettings,
+            alwaysAsks = alwaysAsks,
             expiryDropdownExpanded = expiryDropdownExpanded,
             onExpiryDropdownExpandedChange = { expiryDropdownExpanded = it },
             signPolicyStore = signPolicyStore,
@@ -249,6 +262,7 @@ internal fun AppPermissionsListContent(
     packageName: String,
     appState: AppState,
     appSettings: Nip55AppSettings?,
+    alwaysAsks: Boolean = false,
     expiryDropdownExpanded: Boolean,
     onExpiryDropdownExpandedChange: (Boolean) -> Unit,
     signPolicyStore: SignPolicyStore?,
@@ -398,6 +412,7 @@ internal fun AppPermissionsListContent(
 
                 PermissionItem(
                     permission = permission,
+                    alwaysAsks = alwaysAsks,
                     onDecisionChange = { newDecision ->
                         if (requestType == null) return@PermissionItem
                         coroutineScope.launch {
@@ -557,6 +572,7 @@ private fun AppHeaderCard(
 @Composable
 private fun PermissionItem(
     permission: Nip55Permission,
+    alwaysAsks: Boolean,
     onDecisionChange: (PermissionDecision) -> Unit,
     onRevoke: () -> Unit,
     errorMessage: String? = null
@@ -589,6 +605,7 @@ private fun PermissionItem(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    UnusedAllowNote(permission, alwaysAsks)
                 }
 
                 IconButton(onClick = onRevoke) {

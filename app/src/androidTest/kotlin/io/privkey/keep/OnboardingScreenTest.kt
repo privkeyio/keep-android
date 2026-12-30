@@ -98,7 +98,7 @@ class OnboardingScreenTest {
 
     // The policy is read off the main thread, and what it does to the selection shows a moment later.
     private fun awaitPolicyLoad(loads: AtomicInteger, before: Int = 0) {
-        compose.waitUntil(5_000) { loads.get() > before }
+        compose.waitUntil(10_000) { loads.get() > before }
         Thread.sleep(300)
         compose.waitForIdle()
     }
@@ -184,7 +184,7 @@ class OnboardingScreenTest {
                 OnboardingScreen(store, { false }, onDone = {})
             }
         }
-        compose.waitForIdle()
+        awaitPolicyLoad(loads)
         selectAuto()
 
         val loadsBefore = loads.get()

@@ -20,6 +20,7 @@ import io.privkey.keep.uniffi.Nip55Request
 import io.privkey.keep.uniffi.Nip55RequestType
 import io.privkey.keep.uniffi.Nip55Response
 import io.privkey.keep.uniffi.NoHandle
+import io.privkey.keep.uniffi.SignPolicySelection
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -45,8 +46,16 @@ class Nip55LateApprovalTest {
     private val permissions get() = app.getPermissionStore() ?: error("permission store not initialized")
     private val callers get() = app.getCallerVerificationStore() ?: error("caller store not initialized")
 
+    private val policies get() = app.getSignPolicyStore() ?: error("policy store not initialized")
+    private lateinit var originalPolicy: SignPolicySelection
+    private val originalActiveAccount = AppSignPolicyOverrides.activeAccount
+
     @Before
     fun setup() {
+        // Manual saves no allow but the public key's, and no account reads as Manual.
+        AppSignPolicyOverrides.activeAccount = { "ab".repeat(32) }
+        originalPolicy = policies.globalPolicy()
+        check(policies.setGlobalPolicy(SignPolicySelection.BASIC))
         // The approval checks the answer against the share's group key.
         KeystoreEncryptedPrefs.create(context, SHARE_PREFS).edit()
             .putString("share_data", "share-bytes")
@@ -63,6 +72,35 @@ class Nip55LateApprovalTest {
     fun teardown() {
         context.deleteSharedPreferences(SHARE_PREFS)
         runBlocking { permissions.revokeAllForApp(caller) }
+        check(policies.setGlobalPolicy(originalPolicy))
+        AppSignPolicyOverrides.activeAccount = originalActiveAccount
+        // The approvals above were recorded as the test account's, which no other test uses.
+        runBlocking { app.clearApprovals() }
+    }
+
+    // The screen offers no such choice under Manual, but the policy can change while it is open.
+    @Test
+    fun underManualOnlyThePublicKeyIsSaved() {
+        assumeTrue("the test caller is already trusted", isFirstUse())
+        check(policies.setGlobalPolicy(SignPolicySelection.MANUAL))
+        try {
+            approve(thenDisconnect = false)
+            ActivityScenario.launchActivityForResult<Nip55Activity>(connectIntent("manual")).use { scenario ->
+                scenario.onActivity { activity ->
+                    runBlocking {
+                        activity.recordGrantAndTrust(
+                            permissions, caller, permissions.revocationMark(caller), note(), 1, PermissionDuration.FOREVER
+                        )
+                    }
+                }
+            }
+            assertEquals(
+                listOf(Nip55RequestType.GET_PUBLIC_KEY.name),
+                runBlocking { permissions.getPermissionsForCaller(caller) }.map { it.requestType }
+            )
+        } finally {
+            callers.untrustPackage(caller)
+        }
     }
 
     @Test
@@ -88,29 +126,38 @@ class Nip55LateApprovalTest {
         }
     }
 
+    @Test
+    fun theScreenFollowsThePolicyInForce() {
+        assumeTrue("the test caller is already trusted", isFirstUse())
+        for ((policy, offer) in listOf(
+            SignPolicySelection.BASIC to R.string.connections_nip55_remember_choice,
+            SignPolicySelection.MANUAL to R.string.connections_nip55_remember_denial,
+        )) {
+            check(policies.setGlobalPolicy(policy))
+            val intent = connectIntent("offer-$policy").apply {
+                data = Uri.parse("nostrsigner:${Uri.encode(note().content)}")
+                putExtra("type", "sign_event")
+            }
+            ActivityScenario.launchActivityForResult<Nip55Activity>(intent).use {
+                compose.waitUntil(10_000) {
+                    compose.onAllNodes(hasText(context.getString(R.string.connections_nip55_approve)))
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNode(hasText(context.getString(offer))).assertExists("not offered under $policy")
+            }
+        }
+    }
+
     // Signing needs a live node and a fingerprint, so this drives the step that saves the choice.
     @Test
     fun rememberingOneKindDoesNotAllowOthers() {
         assumeTrue("the test caller is already trusted", isFirstUse())
-        val note = Nip55Request(
-            requestType = Nip55RequestType.SIGN_EVENT,
-            content = """{"kind":1,"content":"gm","tags":[]}""",
-            pubkey = null,
-            returnType = "signature",
-            compressionType = "none",
-            callbackUrl = null,
-            id = null,
-            currentUser = null,
-            permissions = null,
-            kind = null,
-            scope = null
-        )
         try {
             ActivityScenario.launchActivityForResult<Nip55Activity>(connectIntent("one-kind")).use { scenario ->
                 scenario.onActivity { activity ->
                     runBlocking {
                         activity.recordGrantAndTrust(
-                            permissions, caller, permissions.revocationMark(caller), note, 1, PermissionDuration.FOREVER
+                            permissions, caller, permissions.revocationMark(caller), note(), 1, PermissionDuration.FOREVER
                         )
                     }
                 }
@@ -154,6 +201,20 @@ class Nip55LateApprovalTest {
             compose.waitUntil(10_000) { scenario.state == Lifecycle.State.DESTROYED }
         }
     }
+
+    private fun note() = Nip55Request(
+        requestType = Nip55RequestType.SIGN_EVENT,
+        content = """{"kind":1,"content":"gm","tags":[]}""",
+        pubkey = null,
+        returnType = "signature",
+        compressionType = "none",
+        callbackUrl = null,
+        id = null,
+        currentUser = null,
+        permissions = null,
+        kind = null,
+        scope = null
+    )
 
     private fun isFirstUse() =
         callers.verifyOrTrust(caller) is CallerVerificationStore.VerificationResult.FirstUseRequiresApproval

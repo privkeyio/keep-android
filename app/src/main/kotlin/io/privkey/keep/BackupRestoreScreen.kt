@@ -550,7 +550,8 @@ fun BackupRestoreScreen(
                                     val after = withContext(Dispatchers.IO) { heldGroups(storage) }
                                     val restoredSome = before != null && after != null && (after - before).isNotEmpty()
                                     restoreState = RestoreState.Error(
-                                        if (restoredSome) restorePartialMsg else restoreFailedMsg
+                                        walletMismatchMessage(context, R.string.backup_restore_wallet_mismatch, e)
+                                            ?: if (restoredSome) restorePartialMsg else restoreFailedMsg
                                     )
                                 } finally {
                                     storage.clearPendingCipher(requestId)

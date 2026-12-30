@@ -3,9 +3,12 @@ package io.privkey.keep.storage
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.privkey.keep.uniffi.KeepMobile
+import io.privkey.keep.uniffi.KeepMobileException
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -21,13 +24,13 @@ import javax.crypto.Cipher
 @RunWith(AndroidJUnit4::class)
 class RestoreBackupCipherTest {
 
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private lateinit var storage: AndroidKeystoreStorage
     private lateinit var mobile: KeepMobile
     private val created = mutableListOf<String>()
 
     @Before
     fun setup() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
         storage = AndroidKeystoreStorage(context, requireUserAuth = false, keystoreAlias = ALIAS, prefsSuffix = SUFFIX)
         mobile = KeepMobile(storage)
     }
@@ -35,6 +38,7 @@ class RestoreBackupCipherTest {
     @After
     fun teardown() {
         created.forEach { val _ = runCatching { mobile.deleteShareByKey(it) } }
+        context.deleteSharedPreferences(MULTI_PREFS)
         val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         keyStore.aliases().toList().filter { it.startsWith(ALIAS) }.forEach { keyStore.deleteEntry(it) }
     }
@@ -263,7 +267,7 @@ class RestoreBackupCipherTest {
         storage.setPendingCipher(requestId, storage.getCipherForEncryption())
         storage.setRequestIdContext(requestId)
         try {
-            assertTrue(runCatching { storage.loadShareByKey(ABSENT_GROUP) }.isFailure)
+            assertThrows(KeepMobileException.StorageNotFound::class.java) { storage.loadShareByKey(ABSENT_GROUP) }
             assertNotNull("the cipher must still be there", storage.consumePendingCipher(requestId))
         } finally {
             storage.clearRequestIdContext()
@@ -271,10 +275,46 @@ class RestoreBackupCipherTest {
         }
     }
 
+    // The core takes only StorageNotFound to mean there is no share, so one that is held but
+    // locked must never answer it.
+    @Test
+    fun outsideARequestAnAbsentShareIsAbsentAndAStoredOneIsNot() {
+        val group = importNewGroup()
+        assertThrows(KeepMobileException.StorageNotFound::class.java) { storage.loadShareByKey(ABSENT_GROUP) }
+        assertThrows(KeepMobileException.StorageException::class.java) { storage.loadShareByKey(group) }
+    }
+
+    @Test
+    fun aShareWhoseRecordIsGoneIsNotAbsentWhileItIsListedOrSetAside() {
+        val group = importNewGroup()
+        val _ = KeystoreEncryptedPrefs.create(context, storage.sharePrefsNameFor(group)).edit().remove(SHARE_DATA).commit()
+        assertThrows(KeepMobileException.StorageException::class.java) { storage.loadShareByKey(group) }
+        storage.quarantineShareByKey(group)
+        assertThrows(KeepMobileException.StorageException::class.java) { storage.loadShareByKey(group) }
+    }
+
+    @Test
+    fun noShareIsAbsentWhileTheRegistryCannotBeRead() {
+        val _ = importNewGroup()
+        corruptExistingValue(context, MULTI_PREFS, "all_share_keys") { it.putString("all_share_keys", "x") }
+        assertThrows(KeepMobileException.StorageException::class.java) { storage.loadShareByKey(ABSENT_GROUP) }
+    }
+
+    // The wallet screen reads the chains with no request and so no cipher.
+    @Test
+    fun aLockedShareDoesNotMakeTheWalletChainsUnknown() {
+        val group = importNewGroup()
+        val v = mobile.walletDescriptorVersions(group)
+        assertEquals(false, v.chainsUnavailable)
+        assertEquals("the share could not be asked", true, v.shareChainUnknown)
+        assertNull("a guess at the legacy chain", v.legacyChainIdHex)
+    }
+
     private companion object {
         const val SUFFIX = "_restore_cipher_test"
         const val ALIAS = "keep_frost_share$SUFFIX"
         const val SHARE_DATA = "share_data"
+        const val MULTI_PREFS = "keep_multi_share_prefs$SUFFIX"
         const val ABSENT_GROUP = "00000000000000000000000000000000000000000000000000000000000000ab"
         const val PASSPHRASE = "restore-cipher-test-passphrase"
         const val MANY_SHARES = 20

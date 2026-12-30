@@ -1,6 +1,7 @@
 package io.privkey.keep
 
 import android.view.WindowManager
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -64,5 +65,16 @@ class PendingDkgShareDialogTest {
         show()
         compose.waitForIdle()
         assertTrue(dialogWindowFlags() and WindowManager.LayoutParams.FLAG_SECURE != 0)
+    }
+
+    @Test
+    fun aRefusalStaysUntilItIsReadAndLeavesThePendingShareAlone() {
+        var closed = 0
+        val reason = context.getString(R.string.main_pending_dkg_recover_wallet_mismatch, "79be667e…f81798")
+        compose.setContent { KeepAndroidTheme { PendingDkgRefusedDialog(reason, onDismiss = { closed++ }) } }
+        compose.onNodeWithText(reason).assertIsDisplayed()
+        assertTrue(dialogWindowFlags() and WindowManager.LayoutParams.FLAG_SECURE != 0)
+        compose.onNodeWithText(context.getString(R.string.account_ok)).performClick()
+        compose.runOnIdle { assertEquals(1, closed) }
     }
 }

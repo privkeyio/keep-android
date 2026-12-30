@@ -12,6 +12,7 @@ import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import io.privkey.keep.MainActivity
 import io.privkey.keep.R
 import io.privkey.keep.nip46.nostrconnectDisplayName
 import io.privkey.keep.uniffi.Nip55RequestType
@@ -154,11 +155,34 @@ internal class UnansweredRequestNotifier(private val context: Context) {
     fun cancelAll() = manager.activeNotifications.filter { it.id == NOTIFICATION_ID }
         .forEach { manager.cancel(it.tag, it.id) }
 
+    /** Posted once, when the choice opens. Opening Keep shows the choice itself. */
+    @SuppressLint("MissingPermission")
+    fun postManualChoice() {
+        if (!canPost()) return
+        val contentIntent = PendingIntent.getActivity(
+            context, MANUAL_CHOICE_ID, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+        )
+        val text = context.getString(R.string.manual_choice_card)
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(context.getString(R.string.manual_choice_title))
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setAutoCancel(true)
+            .setContentIntent(contentIntent)
+            .build()
+        manager.notify(MANUAL_CHOICE_ID, notification)
+    }
+
+    fun cancelManualChoice() = manager.cancel(MANUAL_CHOICE_ID)
+
+    private fun canPost() = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+        PackageManager.PERMISSION_GRANTED
+
     @SuppressLint("MissingPermission")
     private fun post(callerPackage: String, type: Nip55RequestType) {
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
-        ) return
+        if (!canPost()) return
         val appLabel = nostrconnectDisplayName(
             runCatching {
                 val pm = context.packageManager
@@ -197,6 +221,7 @@ internal class UnansweredRequestNotifier(private val context: Context) {
         const val EXTRA_PACKAGE = "extra_package"
         const val CHANNEL_ID = "unanswered_requests"
         const val NOTIFICATION_ID = 0x4B43
+        const val MANUAL_CHOICE_ID = 0x4B44
         const val GRACE_MS = 4_000L
         private const val QUIET_MS = 5 * 60_000L
         private const val TIMER_SLACK_MS = 100L

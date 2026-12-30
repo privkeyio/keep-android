@@ -2,12 +2,15 @@ package io.privkey.keep.nip55
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.privkey.keep.R
@@ -17,24 +20,94 @@ import io.privkey.keep.storage.toSignPolicy
 import io.privkey.keep.ui.components.SignPolicyOptionRow
 import io.privkey.keep.uniffi.SignPolicyStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SignPolicyScreen(
     signPolicyStore: SignPolicyStore,
+    permissionStore: PermissionStore,
+    manualChoice: ManualPolicyChoice?,
+    onManualChoice: () -> Unit,
+    unconfirmedApps: List<String>,
+    onOpenApp: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     BackHandler(onBack = onDismiss)
+    val context = LocalContext.current
+    val choiceState = manualChoice?.state?.collectAsState()?.value
+    val choiceIsOpen = choiceState == ManualPolicyChoice.State.PENDING
+    var confirming by remember { mutableStateOf<Pair<SignPolicy, SavedAllows>?>(null) }
 
-    var selectedPolicy by remember { mutableStateOf(SignPolicy.MANUAL) }
-    var userInteracted by remember { mutableStateOf(false) }
+    // Null until it is read.
+    var selectedPolicy by remember { mutableStateOf<SignPolicy?>(null) }
     val coroutineScope = rememberCoroutineScope()
+    // One read or write at a time, so what is shown is what the last of them left.
+    val access = remember { Mutex() }
+    var savedCheck by remember { mutableStateOf<Job?>(null) }
 
-    LaunchedEffect(Unit) {
-        val loaded = withContext(Dispatchers.IO) { signPolicyStore.globalPolicy().toSignPolicy() }
-        if (!userInteracted) selectedPolicy = loaded
+    // Again when the choice is answered, which can happen over this screen.
+    LaunchedEffect(choiceState) {
+        access.withLock {
+            selectedPolicy = withContext(Dispatchers.IO) { signPolicyStore.globalPolicy().toSignPolicy() }
+        }
+    }
+
+    fun save(policy: SignPolicy) {
+        val previous = selectedPolicy ?: SignPolicy.MANUAL
+        selectedPolicy = policy
+        coroutineScope.launch {
+            // The store now reports whether the write persisted, which
+            // a read-back cannot establish: the preferences layer
+            // updates its in-memory map before the disk write, so it
+            // would hand back the new value even when the write failed.
+            //
+            // An unpersisted write is indeterminate rather than a
+            // no-op, so re-assert the stricter of the two selections.
+            // Overshooting toward the stricter tier costs the user a
+            // prompt; leaving the looser one in place would silently
+            // widen auto-approval.
+            access.withLock {
+                selectedPolicy = withContext(Dispatchers.IO) {
+                    val target = policy.toSelection()
+                    if (manualChoice?.choose(signPolicyStore, target) ?: signPolicyStore.setGlobalPolicy(target)) {
+                        policy
+                    } else {
+                        minOf(policy, previous, compareBy { it.ordinal })
+                            .also { signPolicyStore.setGlobalPolicy(it.toSelection()) }
+                    }
+                }
+            }
+        }
+    }
+
+    confirming?.let { (policy, saved) ->
+        AlertDialog(
+            onDismissRequest = { confirming = null },
+            title = { Text(stringResource(R.string.sign_policy_resume_title)) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(stringResource(R.string.sign_policy_resume_text, stringResource(policy.displayNameRes)))
+                    SavedAllowsList(saved)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirming = null
+                    save(policy)
+                }) { Text(stringResource(R.string.sign_policy_resume_confirm)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirming = null }) { Text(stringResource(R.string.common_cancel)) }
+            }
+        )
     }
 
     Scaffold(
@@ -53,9 +126,12 @@ fun SignPolicyScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (choiceIsOpen) ManualPolicyChoiceCard(onOpen = onManualChoice)
+            if (unconfirmedApps.isNotEmpty()) UnconfirmedPoliciesCard(unconfirmedApps, onOpenApp)
             Text(
                 text = stringResource(R.string.sign_policy_global_setting),
                 style = MaterialTheme.typography.titleMedium
@@ -65,32 +141,18 @@ fun SignPolicyScreen(
                 SignPolicyOptionRow(
                     policy = policy,
                     isSelected = selectedPolicy == policy,
+                    enabled = selectedPolicy != null,
                     onSelected = {
-                        userInteracted = true
-                        selectedPolicy = policy
-                        coroutineScope.launch {
-                            // The store now reports whether the write persisted, which
-                            // a read-back cannot establish: the preferences layer
-                            // updates its in-memory map before the disk write, so it
-                            // would hand back the new value even when the write failed.
-                            //
-                            // An unpersisted write is indeterminate rather than a
-                            // no-op, so re-assert the stricter of the two selections.
-                            // Overshooting toward the stricter tier costs the user a
-                            // prompt; leaving the looser one in place would silently
-                            // widen auto-approval.
-                            val shown = withContext(Dispatchers.IO) {
-                                val target = policy.toSelection()
-                                if (signPolicyStore.setGlobalPolicy(target)) {
-                                    target.toSignPolicy()
-                                } else {
-                                    val safest =
-                                        minOf(policy, selectedPolicy, compareBy { it.ordinal })
-                                    signPolicyStore.setGlobalPolicy(safest.toSelection())
-                                    safest
-                                }
+                        // The latest tap wins over one still being checked.
+                        savedCheck?.cancel()
+                        // Saved permissions are unused under Manual, except while the choice is open.
+                        if (manualChoice == null || choiceIsOpen || selectedPolicy != SignPolicy.MANUAL || policy == SignPolicy.MANUAL) {
+                            save(policy)
+                        } else {
+                            savedCheck = coroutineScope.launch {
+                                val saved = loadSavedAllows(context, manualChoice, signPolicyStore, permissionStore)
+                                if (saved.apps?.isEmpty() == true) save(policy) else confirming = policy to saved
                             }
-                            selectedPolicy = shown
                         }
                     }
                 )

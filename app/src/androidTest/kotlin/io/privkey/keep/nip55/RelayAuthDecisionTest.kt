@@ -84,6 +84,14 @@ class RelayAuthDecisionTest {
         assertEquals(Nip55Outcome.AutoApprove, decide(exact = allow()))
     }
 
+    // The same grant, under the policy that always asks.
+    @Test
+    fun aListedRelayWithAStandingPermissionIsAskedAboutUnderManual() {
+        store.add("relay.example.com")
+        val outcome = decide(exact = allow(), policy = SignPolicySelection.MANUAL)
+        assertTrue("Manual must ask, got $outcome", outcome is Nip55Outcome.RequireUi)
+    }
+
     @Test
     fun anUnlistedRelayIsRejectedEvenWithAStandingPermission() {
         store.add("other.example.com")
@@ -98,7 +106,7 @@ class RelayAuthDecisionTest {
         durationMs = null
     )
 
-    private fun decide(exact: Nip55StoredPermission?): Nip55Outcome {
+    private fun decide(exact: Nip55StoredPermission?, policy: SignPolicySelection = SignPolicySelection.BASIC): Nip55Outcome {
         val (hosts, readFailed) = relayWhitelistInputs(store)
         return handler.evaluateRequest(
             Nip55DecisionInputs(
@@ -111,7 +119,7 @@ class RelayAuthDecisionTest {
                 velocityCheck = Nip55VelocityCheck.ALLOWED,
                 relayWhitelist = hosts,
                 relayWhitelistReadFailed = readFailed,
-                policySelection = SignPolicySelection.MANUAL,
+                policySelection = policy,
                 isOptedIn = false,
                 optInRateCheck = null,
                 hasSignedKindBefore = true,

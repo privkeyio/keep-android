@@ -95,6 +95,10 @@ class Nip55ContentProvider : ContentProvider() {
         // How many provider operations may be in flight at once.
         private const val REQUEST_PERMITS = 4
 
+        // How long one waits for room. Each is quick, so a burst from one app is served
+        // rather than answered as if storage had failed.
+        private const val REQUEST_PERMIT_WAIT_MS = 500L
+
         // How long a caller waits for its audit row before the request is
         // refused. The append itself is not cancelled at it; see appendAudited.
         private const val AUDIT_APPEND_BUDGET_MS = 5_000L
@@ -163,6 +167,9 @@ class Nip55ContentProvider : ContentProvider() {
     // Refused on every request while storage stays broken, so logged once per process.
     private val storageFaultLogged = ConcurrentHashMap.newKeySet<String>()
 
+    // Likewise, as an app sets how often it asks.
+    private val policyTimeoutLogged = ConcurrentHashMap.newKeySet<String>()
+
     // Logged in every build: either one changes how this app is signed for until it clears.
     private fun logLimiterFault(app: KeepMobileApp, packageName: String, decision: AutoSignDecision) {
         val message = when (decision) {
@@ -189,7 +196,7 @@ class Nip55ContentProvider : ContentProvider() {
     // for its full, unbounded duration. Cancelling the await does not cancel the
     // orphan (orphanScope owns it). `internal` only so the bound can be unit-tested.
     internal fun <T> runWithTimeout(block: suspend () -> T): T? {
-        if (!concurrentRequestSemaphore.tryAcquire()) return null
+        if (!concurrentRequestSemaphore.tryAcquire(REQUEST_PERMIT_WAIT_MS, TimeUnit.MILLISECONDS)) return null
         return try {
             val deferred = orphanScope.async { block() }
             runBlocking {
@@ -370,11 +377,31 @@ class Nip55ContentProvider : ContentProvider() {
         // resolves to MANUAL rather than to the global. The selection passes through
         // as-is; collapsing BASIC onto AUTO here would discard the stricter Basic
         // auto-approval band the core enforces.
-        val policySelection = runWithTimeout {
-            AppSignPolicyOverrides.effectivePolicy(currentApp.getSignPolicyStore(), store, callerPackage)
-        } ?: SignPolicySelection.MANUAL
+        val choice = currentApp.getManualPolicyChoice()
+        fun readPolicy() = runWithTimeout {
+            AppSignPolicyOverrides.appliedPolicy(currentApp.getSignPolicyStore(), store, callerPackage, choice)
+        }
+        val applied = readPolicy()?.let {
+            // Waited for here, so a request that waits does not take up room others need.
+            val nowKnown = it.choice == ManualPolicyChoice.State.NOT_EVALUATED &&
+                choice != null && runBlocking { choice.awaitEvaluation() }
+            if (nowKnown) readPolicy() else it
+        }
+        val policySelection = applied?.selection ?: SignPolicySelection.MANUAL.also {
+            if (policyTimeoutLogged.add(callerPackage)) {
+                currentApp.logActivityEvent(
+                    EventLogCategory.SIGNER,
+                    EventLogLevel.WARN,
+                    callerPackage,
+                    "the sign policy could not be read in time; the request was treated as under Manual"
+                ) { policyTimeoutLogged.remove(callerPackage) }
+            }
+        }
 
-        val isOptedIn = currentApp.getAutoSigningSafeguards()?.isOptedIn(callerPackage) == true
+        // While the Manual choice is open the policy reads as Basic, and an opt-in must not
+        // approve anything Manual would not have.
+        val standsForManual = applied?.choice == ManualPolicyChoice.State.PENDING
+        val isOptedIn = !standsForManual && currentApp.getAutoSigningSafeguards()?.isOptedIn(callerPackage) == true
 
         // Opt-in auto-sign limiter: recorded here as a throttle (a null limiter or a
         // check failure falls open to the UI). Recording the attempt up-front mirrors

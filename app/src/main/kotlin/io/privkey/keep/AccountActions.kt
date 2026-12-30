@@ -7,6 +7,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import android.util.Log
 import android.widget.Toast
+import androidx.annotation.StringRes
 import io.privkey.keep.storage.AndroidKeystoreStorage
 import io.privkey.keep.uniffi.BunkerHandler
 import io.privkey.keep.uniffi.DkgConfig
@@ -19,6 +20,7 @@ import io.privkey.keep.uniffi.RelayConfigInfo
 import io.privkey.keep.uniffi.ShareInfo
 import io.privkey.keep.uniffi.QuarantineDiscard
 import io.privkey.keep.uniffi.UnreadableShareRemoval
+import io.privkey.keep.uniffi.truncateStr
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -109,6 +111,14 @@ internal fun importFailureMessage(e: Exception): Int = when (e) {
     is KeepMobileException.GroupShareAlreadyStored -> R.string.account_import_other_share_stored
     else -> R.string.account_import_failed
 }
+
+/**
+ * What to say when [e] is a share or backup that does not fit the wallet stored for its group,
+ * or null for any other failure. The core cannot tell which side is wrong, and the stored
+ * wallet can be the only record of where funds are, so [text] never offers to delete it.
+ */
+internal fun walletMismatchMessage(context: Context, @StringRes text: Int, e: Exception): String? =
+    (e as? KeepMobileException.WalletChainMismatch)?.let { context.getString(text, truncateStr(it.groupPubkey, 8u, 6u)) }
 
 /**
  * Why a pending DKG share was not recovered, when the core refused it over a stored share.
@@ -1051,8 +1061,9 @@ internal class AccountActions(
                     onResult(info)
                 } catch (e: Exception) {
                     if (BuildConfig.DEBUG) Log.e("AccountActions", "DKG recovery failed: ${e::class.simpleName}")
-                    val refusal = dkgRecoveryRefusal(e)
-                    if (refusal != null) onDismiss(appContext.getString(refusal)) else onResult(null)
+                    val refusal = walletMismatchMessage(appContext, R.string.main_pending_dkg_recover_wallet_mismatch, e)
+                        ?: dkgRecoveryRefusal(e)?.let { appContext.getString(it) }
+                    if (refusal != null) onDismiss(refusal) else onResult(null)
                 } finally {
                     if (pendingSet) storage.clearPendingCipher(requestId)
                 }
@@ -1249,7 +1260,10 @@ internal class AccountActions(
                         }
                     } catch (e: Exception) {
                         if (BuildConfig.DEBUG) Log.e("AccountActions", "Import failed: ${e::class.simpleName}")
-                        onImportStateChanged(ImportState.Error(appContext.getString(importFailureMessage(e))))
+                        onImportStateChanged(ImportState.Error(
+                            walletMismatchMessage(appContext, R.string.account_import_wallet_mismatch, e)
+                                ?: appContext.getString(importFailureMessage(e))
+                        ))
                     } finally {
                         if (pendingSet) storage.clearPendingCipher(importId)
                     }

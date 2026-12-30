@@ -14,6 +14,12 @@ import kotlinx.coroutines.CancellationException
 private const val TAG = "AppSignPolicyOverrides"
 
 /**
+ * The policy a request is decided under. [choice] is the state of the Manual choice that
+ * [selection] was read with, and null when it had no part in it.
+ */
+class AppliedPolicy(val selection: SignPolicySelection, val choice: ManualPolicyChoice.State? = null)
+
+/**
  * Per-app sign-policy overrides.
  *
  * A per-app override is normally STRICTER than the global policy (an app pinned to
@@ -72,6 +78,18 @@ object AppSignPolicyOverrides {
         callerPackage: String
     ): SignPolicySelection? = resolve(core, permissions, callerPackage).getOrNull()
 
+    /** [appliedPolicy], after waiting briefly for the Manual choice when it is not known yet. */
+    suspend fun effectivePolicy(
+        core: SignPolicyStore?,
+        permissions: PermissionStore,
+        callerPackage: String,
+        choice: ManualPolicyChoice? = null
+    ): SignPolicySelection {
+        val applied = appliedPolicy(core, permissions, callerPackage, choice)
+        if (applied.choice != ManualPolicyChoice.State.NOT_EVALUATED || choice?.awaitEvaluation() != true) return applied.selection
+        return appliedPolicy(core, permissions, callerPackage, choice).selection
+    }
+
     /**
      * Override -> global -> Manual, the precedence the signing path has always used.
      *
@@ -79,20 +97,51 @@ object AppSignPolicyOverrides {
      * cannot tell an app that has no override from one whose tier has not been migrated
      * yet. Switch to it once every override is known to live in the core.
      */
-    suspend fun effectivePolicy(
+    suspend fun appliedPolicy(
         core: SignPolicyStore?,
         permissions: PermissionStore,
-        callerPackage: String
-    ): SignPolicySelection {
+        callerPackage: String,
+        choice: ManualPolicyChoice?
+    ): AppliedPolicy {
         val resolved = resolve(core, permissions, callerPackage)
         // The row read faulted, so whether this app is pinned at all is unknown. Falling
         // to the strictest tier costs a prompt; falling to the global would hand the app
         // whatever that happens to be.
-        if (resolved.isFailure) return SignPolicySelection.MANUAL
-        return resolved.getOrNull()
-            ?: core?.let { runCatching { it.globalPolicy() }.getOrNull() }
-            ?: SignPolicySelection.MANUAL
+        if (resolved.isFailure) return AppliedPolicy(SignPolicySelection.MANUAL)
+        resolved.getOrNull()?.let { return AppliedPolicy(it) }
+        val global = core?.let { runCatching { it.globalPolicy() }.getOrNull() } ?: SignPolicySelection.MANUAL
+        return choice?.applied(global) ?: AppliedPolicy(global)
     }
+
+    /**
+     * Whether every request of [callerPackage] is asked about, so that its saved allows are
+     * not used. Never so for a bunker client, which the sign policy does not reach.
+     */
+    suspend fun alwaysAsks(
+        core: SignPolicyStore?,
+        permissions: PermissionStore,
+        callerPackage: String,
+        choice: ManualPolicyChoice?
+    ): Boolean = !callerPackage.startsWith("nip46:") &&
+        effectivePolicy(core, permissions, callerPackage, choice) == SignPolicySelection.MANUAL
+
+    /**
+     * The apps with an override that only the row or only the core knows of. They resolve to
+     * Manual whatever was chosen for them, until it is chosen again. Throws when one cannot be read.
+     */
+    suspend fun unconfirmed(core: SignPolicyStore, permissions: PermissionStore): List<String> =
+        (permissions.getAllAppSettings().map { it.callerPackage } + permissions.getAllPermissions().map { it.callerPackage })
+            .distinct()
+            .filter { !it.startsWith("nip46:") }
+            .filter { pkg ->
+                val row = permissions.getAppSettings(pkg)
+                row?.isExpired() != true && (row?.signPolicyOverride == null) != (coreOverride(core, pkg) == null)
+            }
+            .sorted()
+
+    /** Whether the global policy decides for [callerPackage]. Throws when that cannot be read. */
+    suspend fun followsGlobal(core: SignPolicyStore, permissions: PermissionStore, callerPackage: String): Boolean =
+        resolve(core, permissions, callerPackage).getOrThrow() == null
 
     private suspend fun resolve(
         core: SignPolicyStore?,

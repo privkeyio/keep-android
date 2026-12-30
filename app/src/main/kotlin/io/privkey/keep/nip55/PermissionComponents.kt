@@ -12,6 +12,23 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import io.privkey.keep.R
+import io.privkey.keep.uniffi.Nip55RequestType
+
+/** Tells the user a saved allow is kept but has no effect, for an app that is always asked about. */
+@Composable
+internal fun UnusedAllowNote(permission: Nip55Permission, alwaysAsks: Boolean) {
+    val unused = alwaysAsks &&
+        permission.permissionDecision == PermissionDecision.ALLOW &&
+        permission.requestType != Nip55RequestType.GET_PUBLIC_KEY.name &&
+        !permission.isExpired()
+    if (!unused) return
+    Text(
+        text = stringResource(R.string.connections_permission_unused_manual),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.tertiary
+    )
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
