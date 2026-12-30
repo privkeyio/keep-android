@@ -612,14 +612,15 @@ class Nip55ApprovalScreenTest {
 
     @Test
     fun everyTag_isShownAsSigned() {
-        show(event(5, listOf("a", "30023:ab:my/post"), listOf("k", "30023"), listOf("x", "one\n[\"a\",\"two\"]"), listOf("d", "a\u202Eb"), listOf("t", "\u05D0", "1")))
-        shows(context.getString(R.string.connections_nip55_tags_label, 5))
+        show(event(5, listOf("a", "30023:ab:my/post"), listOf("k", "30023"), listOf("x", "one\n[\"a\",\"two\"]"), listOf("d", "a\u202Eb"), listOf("t", "\u05D0", "1"), listOf("split", "\u0662\u0660", "\u0669")))
+        shows(context.getString(R.string.connections_nip55_tags_label, 6))
         shows("""
             1. ["a","30023:ab:my/post"]
             2. ["k","30023"]
             3. ["x","one\n[\"a\",\"two\"]"]
             4. ["d","a${"\uFFFD"}b"]
             5. ["t",${"\u2068\"\u05D0\"\u2069"},"1"]
+            6. ["split",${"\u2068\"\u0662\u0660\"\u2069"},${"\u2068\"\u0669\"\u2069"}]
         """.trimIndent())
     }
 
@@ -637,6 +638,32 @@ class Nip55ApprovalScreenTest {
         val took = SystemClock.elapsedRealtime() - opened
         assertTrue("took $took ms", took < 5_000)
         compose.onNodeWithText("larger than Keep can sign", substring = true).assertDoesNotExist()
+    }
+
+    // The form that grows the most when written out, at exactly the size the core still signs.
+    @Test
+    fun everyTagOfTheLongestEventOnScreen_isShown() {
+        val values = List(1_000) { if (it < 788) 26 else 25 }
+        val tags = values.joinToString(",") { count -> List(count) { "\"\u05D0\"" }.joinToString(",", "[", "]") }
+        val event = """{"kind":5,"content":"","tags":[$tags]}"""
+        assertTrue("${event.toByteArray().size} bytes", event.toByteArray().size in 128_000..131_072)
+        assertEquals(1_000, parseEventPreview(event)?.shownTags?.size)
+    }
+
+    // A tag cut in the middle of a character used to lose the address, the method and every tag.
+    @Test
+    fun aLongTagThatIsNoKey_doesNotHideTheOthers() {
+        for (name in listOf("p", "e")) {
+            val preview = parseEventPreview(event(27235, listOf(name, "a".repeat(1_023) + "\uD83D\uDE00"), listOf("u", "https://ok.example/")).content)
+            assertEquals(name, listOf("https://ok.example/"), preview?.httpUrls)
+            assertEquals(name, 2, preview?.shownTags?.size)
+        }
+    }
+
+    @Test
+    fun anHttpLogin_withSeveralLongAddresses_givesBothWarnings() {
+        show(event(27235, listOf("u", "a".repeat(10_001)), listOf("u", "b")))
+        shows(context.getString(R.string.connections_nip55_http_repeated, 2) + "\n" + context.resources.getQuantityString(R.plurals.connections_nip55_content_left_out, 1, 1))
     }
 
     @Test

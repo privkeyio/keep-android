@@ -109,10 +109,11 @@ internal data class EventPreview(
 private const val KIND_HTTP_AUTH = 27235
 private const val MAX_TAG_VALUE_LENGTH = 1024
 
-// The core signs no event with more tags, or of more than 128 KB, which is less than this once
-// written out. So every tag of an event that can be signed is shown.
+// The core signs no event with more tags, or of more than 128 KB. Written out that is at most 6/5
+// as long, from isolating one-letter Hebrew values, and the numbering. So every tag of an event
+// that can be signed is shown.
 private const val MAX_TAGS = 1000
-private const val MAX_SHOWN_TAGS = 160_000
+private const val MAX_SHOWN_TAGS = 170_000
 private const val MAX_SHOWN_CONTENT = 10_000
 private const val COLLAPSED_LINES = 5
 private const val COLLAPSED_LENGTH = 2_000
@@ -170,7 +171,11 @@ private fun shownJson(value: Any?): String {
     return if (rightToLeft) "\u2068$shown\u2069" else shown
 }
 
-private val RIGHT_TO_LEFT = setOf(Character.DIRECTIONALITY_RIGHT_TO_LEFT, Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC)
+private val RIGHT_TO_LEFT = setOf(
+    Character.DIRECTIONALITY_RIGHT_TO_LEFT,
+    Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC,
+    Character.DIRECTIONALITY_ARABIC_NUMBER
+)
 
 /** Tag [number], or null when it is longer than [room]. */
 private fun shownTag(number: Int, tag: Any?, room: Int): String? {
@@ -209,6 +214,9 @@ private fun Nip55Request.otherParty(): Pair<String, String>? {
     return stringResource(label) to value
 }
 
+/** The core throws on text that is not valid, which would lose the whole preview. */
+private fun isKey(value: String): Boolean = value.length == 64 && value.isValidUnicode() && isHex64(value)
+
 internal fun parseEventPreview(eventJson: String): EventPreview? = runCatching {
     val json = JSONObject(eventJson)
     val kind = json.optInt("kind", -1).takeIf { it in 0..65535 } ?: return@runCatching null
@@ -233,14 +241,14 @@ internal fun parseEventPreview(eventJson: String): EventPreview? = runCatching {
             "method" -> httpMethods.add(tag.optString(1))
         }
         if (tag.length() < 2) continue
-        val tagValue = tag.optString(1).take(MAX_TAG_VALUE_LENGTH)
+        val tagValue = tag.optString(1)
         when (tag.optString(0)) {
-            "p" -> if (isHex64(tagValue)) pTags.add(tagValue)
-            "e" -> if (isHex64(tagValue)) {
+            "p" -> if (isKey(tagValue)) pTags.add(tagValue)
+            "e" -> if (isKey(tagValue)) {
                 val relay = tag.optString(2).take(MAX_TAG_VALUE_LENGTH).takeIf { it.isNotEmpty() && it.isValidUnicode() }
                 eTags.add(tagValue to relay)
             }
-            "t" -> sanitizeTTag(tagValue).takeIf { it.isNotEmpty() }?.let { tTags.add(it) }
+            "t" -> sanitizeTTag(tagValue.take(MAX_TAG_VALUE_LENGTH)).takeIf { it.isNotEmpty() }?.let { tTags.add(it) }
         }
     }
 
@@ -956,11 +964,10 @@ private fun HttpTarget(label: String, values: List<String>, collapsedLines: Int)
             label,
             shown,
             collapsedLines,
-            when {
-                values.size > 1 -> stringResource(R.string.connections_nip55_http_repeated, values.size)
-                leftOut > 0 -> pluralStringResource(R.plurals.connections_nip55_content_left_out, leftOut, leftOut)
-                else -> null
-            }
+            listOfNotNull(
+                if (values.size > 1) stringResource(R.string.connections_nip55_http_repeated, values.size) else null,
+                if (leftOut > 0) pluralStringResource(R.plurals.connections_nip55_content_left_out, leftOut, leftOut) else null
+            ).joinToString("\n").ifEmpty { null }
         )
     }
 }

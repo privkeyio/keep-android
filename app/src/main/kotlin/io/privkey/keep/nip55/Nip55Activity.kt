@@ -420,7 +420,7 @@ class Nip55Activity : FragmentActivity() {
         } else {
             runCatching { h.parseIntentUri(uri) }.getOrNull()
         } ?: return null
-        if (!parsed.isValidUnicode()) return null
+        if (!parsed.isValidUnicode() || parsed.scope.orEmpty().length > MAX_EXTRA_LENGTH) return null
 
         if (BuildConfig.DEBUG) Log.d(TAG, "Parsed request: type=${parsed.requestType.name}, contentLen=${parsed.content.length}, pubkey=${parsed.pubkey?.take(8)}")
         return parsed
