@@ -69,7 +69,8 @@ class BunkerLegacyRecordUnreadableTest {
 
     @After
     fun teardown() {
-        mobile.destroy()
+        // Not destroyed here. The screen may still be reading its client list on another
+        // thread, and a core object used after it is destroyed crashes the process.
         File(context.dataDir, "shared_prefs").listFiles().orEmpty()
             .filter { it.name.endsWith("$SUFFIX.xml") }
             .forEach { context.deleteSharedPreferences(it.name.removeSuffix(".xml")) }
