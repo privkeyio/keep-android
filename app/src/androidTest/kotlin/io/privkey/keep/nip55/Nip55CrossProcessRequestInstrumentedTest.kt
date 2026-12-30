@@ -212,6 +212,24 @@ class Nip55CrossProcessRequestInstrumentedTest {
         assertEquals("Invalid public key", r.row0)
     }
 
+    // Half of a character makes every core call throw. Only a refusal may reach the caller.
+    @Test
+    fun crossProcess_brokenText_mapsToErrorCursor() {
+        val half = "\uD800"
+        val event = """{"kind":1,"content":"gm","tags":[]}"""
+        val requests = mapOf(
+            "content" to ("SIGN_EVENT" to arrayOf(half, "", "")),
+            "pubkey" to ("NIP44_ENCRYPT" to arrayOf("hi", half, "")),
+            "user" to ("SIGN_EVENT" to arrayOf(event, "", half)),
+            "scope" to ("NIP44_V3_ENCRYPT" to arrayOf("hi", "ab".repeat(32), "", "1", half))
+        )
+        for ((name, request) in requests) {
+            val r = parse(runClientQuery(rid("half-$name"), "io.privkey.keep.${request.first}", request.second))
+            assertEquals(name, listOf("error"), r.cols)
+            assertEquals(name, "Invalid request", r.row0)
+        }
+    }
+
     // --- Rejected: a per-app DENY decision maps to the rejected-cursor contract ---
 
     @Test

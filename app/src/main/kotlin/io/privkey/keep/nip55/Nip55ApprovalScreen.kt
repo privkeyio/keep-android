@@ -152,6 +152,9 @@ private fun Nip55Request.otherParty(): Pair<String, String>? {
     return stringResource(label) to value
 }
 
+/** The core throws on text that is not valid, which would lose the whole preview. */
+private fun isKey(value: String): Boolean = value.length == 64 && value.isValidUnicode() && isHex64(value)
+
 internal fun parseEventPreview(eventJson: String): EventPreview? = runCatching {
     val json = JSONObject(eventJson)
     val kind = json.optInt("kind", -1).takeIf { it in 0..65535 } ?: return@runCatching null
@@ -165,14 +168,14 @@ internal fun parseEventPreview(eventJson: String): EventPreview? = runCatching {
     for (i in 0 until tagCount) {
         val tag = tagsArray.optJSONArray(i) ?: continue
         if (tag.length() < 2) continue
-        val tagValue = tag.optString(1).take(MAX_TAG_VALUE_LENGTH)
+        val tagValue = tag.optString(1)
         when (tag.optString(0)) {
-            "p" -> if (isHex64(tagValue)) pTags.add(tagValue)
-            "e" -> if (isHex64(tagValue)) {
-                val relay = tag.optString(2).takeIf { it.isNotEmpty() }
+            "p" -> if (isKey(tagValue)) pTags.add(tagValue)
+            "e" -> if (isKey(tagValue)) {
+                val relay = tag.optString(2).takeIf { it.isNotEmpty() && it.isValidUnicode() }
                 eTags.add(tagValue to relay)
             }
-            "t" -> sanitizeTTag(tagValue).takeIf { it.isNotEmpty() }?.let { tTags.add(it) }
+            "t" -> sanitizeTTag(tagValue.take(MAX_TAG_VALUE_LENGTH)).takeIf { it.isNotEmpty() }?.let { tTags.add(it) }
         }
     }
 

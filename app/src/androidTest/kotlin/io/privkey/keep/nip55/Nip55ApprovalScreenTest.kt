@@ -110,6 +110,22 @@ class Nip55ApprovalScreenTest {
         }
     }
 
+    // Half of a character cannot reach the core, which would end the app.
+    @Test
+    fun aBrokenCharacterInATag_doesNotEndTheScreen() {
+        val id = "ab".repeat(32)
+        show(signEventRequest().copy(content = """{"kind":1,"content":"gm","tags":[["e","$id","\ud800"]]}"""))
+        compose.onNodeWithText(context.getString(R.string.connections_nip55_events_label)).performScrollTo().assertIsDisplayed()
+    }
+
+    // A tag cut in the middle of a character used to lose the whole preview.
+    @Test
+    fun aLongTagThatIsNoKey_doesNotHideTheEvent() {
+        val preview = parseEventPreview("""{"kind":1,"content":"gm","tags":[["p","${"a".repeat(1_023)}\uD83D\uDE00"],["t","topic"]]}""")
+        assertEquals("gm", preview?.content)
+        assertEquals(listOf("topic"), preview?.tTags)
+    }
+
     @Test
     fun signEvent_showsWhatIsBeingSigned() {
         show(signEventRequest())

@@ -298,6 +298,8 @@ class Nip55ContentProvider : ContentProvider() {
         val v3Scope: String? = if (isV3) projection?.getOrNull(4) ?: "" else null
         if (v3Scope != null && v3Scope.length > MAX_EXTRA_LENGTH)
             return errorCursor("Invalid request", null)
+        if (!listOfNotNull(rawContent, rawPubkey, currentUser, v3Scope).all { it.isValidUnicode() })
+            return errorCursor("Invalid request", null)
 
         // Derive the kind with the same serde parse the Rust decision uses, so the
         // velocity bucket, permission-candidate lookup, and relay scope are keyed by the
