@@ -7,7 +7,6 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -15,36 +14,12 @@ import androidx.core.content.ContextCompat
 import io.privkey.keep.R
 import io.privkey.keep.nip55.headerTitle
 import io.privkey.keep.uniffi.Nip55RequestType
-import java.util.UUID
-import java.util.concurrent.atomic.AtomicInteger
 
+/** Leads back to an approval the user left without answering, one for each task that holds one. */
 class SigningNotificationManager(private val context: Context) {
-    private val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-        ?: throw IllegalStateException("NotificationManager not available")
-    private val notificationIdCounter = AtomicInteger(NOTIFICATION_ID_START)
-    private val pendingLock = Any()
-
-    private val requestIdToNotificationId = object : LinkedHashMap<String, Int>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>?): Boolean {
-            if (size > MAX_PENDING_REQUESTS) {
-                eldest?.let { entry ->
-                    notificationManager.cancel(entry.value)
-                    val removed = pendingRequestData.remove(entry.key)
-                    removed?.callerPackage?.let { decrementPackageCount(it) }
-                }
-                return true
-            }
-            return false
-        }
-    }
-    private val pendingRequestData = LinkedHashMap<String, PendingRequestInfo>(16, 0.75f, true)
-    private val pendingRequestsPerPackage = HashMap<String, Int>()
+    private val manager = NotificationManagerCompat.from(context)
 
     init {
-        createNotificationChannel()
-    }
-
-    private fun createNotificationChannel() {
         val channel = NotificationChannel(
             CHANNEL_ID,
             context.getString(R.string.notification_channel_signing_requests),
@@ -56,166 +31,47 @@ class SigningNotificationManager(private val context: Context) {
             enableLights(true)
             lockscreenVisibility = Notification.VISIBILITY_SECRET
         }
-        notificationManager.createNotificationChannel(channel)
+        manager.createNotificationChannel(channel)
     }
 
     @SuppressLint("MissingPermission")
-    fun showSigningRequest(
-        requestType: Nip55RequestType,
-        callerPackage: String?,
-        intentUri: String,
-        requestId: String?
-    ): String? {
-        if (!hasNotificationPermission()) return null
-
-        val effectiveRequestId = requestId ?: generateRequestId()
-        val rawId = notificationIdCounter.getAndIncrement()
-        val notificationId = NOTIFICATION_ID_START + ((rawId - NOTIFICATION_ID_START) and NOTIFICATION_ID_MASK)
-
-        synchronized(pendingLock) {
-            if (requestIdToNotificationId.containsKey(effectiveRequestId)) {
-                return null
-            }
-
-            if (callerPackage != null) {
-                val packageCount = pendingRequestsPerPackage[callerPackage] ?: 0
-                if (packageCount >= MAX_PENDING_REQUESTS_PER_PACKAGE) {
-                    return null
-                }
-                pendingRequestsPerPackage[callerPackage] = packageCount + 1
-            }
-
-            requestIdToNotificationId[effectiveRequestId] = notificationId
-            pendingRequestData[effectiveRequestId] = PendingRequestInfo(intentUri, requestId, callerPackage)
-        }
-
-        val callerLabel = callerPackage?.let { getAppLabel(it) ?: it } ?: context.getString(R.string.unknown_app)
-
-        val contentIntent = createBroadcastIntent(ACTION_OPEN_SIGNING_REQUEST, effectiveRequestId, notificationId)
-        val deleteIntent = createBroadcastIntent(ACTION_DISMISS_REQUEST, effectiveRequestId, notificationId + DISMISS_REQUEST_CODE_OFFSET)
-
-        val publicNotification = buildNotification(
-            title = context.getString(R.string.app_name),
-            text = context.getString(R.string.notification_signing_request_pending),
-            contentIntent = contentIntent
+    fun show(requestType: Nip55RequestType, callerPackage: String, taskId: Int) {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        val open = PendingIntent.getActivity(
+            context,
+            taskId,
+            ReopenApprovalActivity.intent(context, taskId, callerPackage),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-
-        val notification = buildNotification(
-            title = requestType.headerTitle(context),
-            text = context.getString(R.string.notification_request_from, callerLabel),
-            contentIntent = contentIntent,
-            deleteIntent = deleteIntent,
-            visibility = NotificationCompat.VISIBILITY_SECRET,
-            publicVersion = publicNotification
-        )
-
-        NotificationManagerCompat.from(context).notify(notificationId, notification)
-        return effectiveRequestId
+        val label = getAppLabel(callerPackage) ?: callerPackage
+        val public = builder(context.getString(R.string.app_name), context.getString(R.string.notification_signing_request_pending), open)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .build()
+        val notification = builder(requestType.headerTitle(context), context.getString(R.string.notification_request_from, label), open)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            .setPublicVersion(public)
+            .build()
+        manager.notify(TAG, taskId, notification)
     }
 
-    fun cancelNotification(requestId: String?) {
-        val notificationId = requestId?.let { removeRequest(it) } ?: return
-        notificationManager.cancel(notificationId)
-    }
-
-    fun popPendingRequestInfo(requestId: String): PendingRequestInfo? = synchronized(pendingLock) {
-        removeRequestInternal(requestId).first
-    }
-
-    fun removeRequest(requestId: String): Int? = synchronized(pendingLock) {
-        removeRequestInternal(requestId).second
-    }
-
-    private fun removeRequestInternal(requestId: String): Pair<PendingRequestInfo?, Int?> {
-        val info = pendingRequestData.remove(requestId)
-        info?.callerPackage?.let { decrementPackageCount(it) }
-        val notificationId = requestIdToNotificationId.remove(requestId)
-        return Pair(info, notificationId)
-    }
-
-    private fun decrementPackageCount(packageName: String) {
-        val count = pendingRequestsPerPackage[packageName] ?: return
-        if (count > 1) {
-            pendingRequestsPerPackage[packageName] = count - 1
-        } else {
-            pendingRequestsPerPackage.remove(packageName)
-        }
-    }
-
-    private fun generateRequestId(): String = UUID.randomUUID().toString()
-
-    private fun hasNotificationPermission(): Boolean =
-        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    fun cancel(taskId: Int) = manager.cancel(TAG, taskId)
 
     private fun getAppLabel(packageName: String): String? = runCatching {
         val appInfo = context.packageManager.getApplicationInfo(packageName, 0)
         context.packageManager.getApplicationLabel(appInfo).toString()
     }.getOrNull()
 
-    private fun createBroadcastIntent(action: String, requestId: String, requestCode: Int): PendingIntent {
-        val intent = Intent(context, SigningNotificationReceiver::class.java).apply {
-            this.action = action
-            putExtra(EXTRA_REQUEST_ID, requestId)
-        }
-        return PendingIntent.getBroadcast(
-            context,
-            requestCode,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-    }
-
-    private fun buildNotification(
-        title: String,
-        text: String,
-        contentIntent: PendingIntent,
-        deleteIntent: PendingIntent? = null,
-        visibility: Int = NotificationCompat.VISIBILITY_PUBLIC,
-        publicVersion: Notification? = null
-    ): Notification = NotificationCompat.Builder(context, CHANNEL_ID)
+    private fun builder(title: String, text: String, open: PendingIntent) = NotificationCompat.Builder(context, CHANNEL_ID)
         .setSmallIcon(R.drawable.ic_notification)
         .setContentTitle(title)
         .setContentText(text)
         .setPriority(NotificationCompat.PRIORITY_HIGH)
         .setCategory(NotificationCompat.CATEGORY_MESSAGE)
         .setAutoCancel(true)
-        .setContentIntent(contentIntent)
-        .setVisibility(visibility)
-        .apply {
-            deleteIntent?.let { setDeleteIntent(it) }
-            publicVersion?.let { setPublicVersion(it) }
-        }
-        .build()
-
-    data class PendingRequestInfo(
-        val intentUri: String,
-        val originalRequestId: String?,
-        val callerPackage: String?,
-        val createdAt: Long = System.currentTimeMillis()
-    )
-
-    fun cleanupStaleEntries(maxAgeMillis: Long = DEFAULT_MAX_AGE_MILLIS) {
-        val now = System.currentTimeMillis()
-        val staleRequestIds = synchronized(pendingLock) {
-            pendingRequestData.entries
-                .filter { now - it.value.createdAt > maxAgeMillis }
-                .map { it.key }
-        }
-        staleRequestIds.forEach { requestId ->
-            removeRequest(requestId)?.let { notificationManager.cancel(it) }
-        }
-    }
+        .setContentIntent(open)
 
     companion object {
         const val CHANNEL_ID = "signing_requests"
-        const val ACTION_OPEN_SIGNING_REQUEST = "io.privkey.keep.action.OPEN_SIGNING_REQUEST"
-        const val ACTION_DISMISS_REQUEST = "io.privkey.keep.action.DISMISS_REQUEST"
-        const val EXTRA_REQUEST_ID = "extra_request_id"
-        private const val NOTIFICATION_ID_START = 1000
-        private const val NOTIFICATION_ID_MASK = 0x7FFFFFFF - NOTIFICATION_ID_START
-        private const val DISMISS_REQUEST_CODE_OFFSET = 100000
-        private const val DEFAULT_MAX_AGE_MILLIS = 24 * 60 * 60 * 1000L
-        private const val MAX_PENDING_REQUESTS = 1000
-        private const val MAX_PENDING_REQUESTS_PER_PACKAGE = 50
+        const val TAG = "approval"
     }
 }

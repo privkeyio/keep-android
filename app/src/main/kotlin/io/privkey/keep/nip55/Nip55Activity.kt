@@ -3,6 +3,7 @@ package io.privkey.keep.nip55
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.PowerManager
 import android.util.Log
 import android.view.WindowManager
 import androidx.annotation.VisibleForTesting
@@ -31,6 +32,8 @@ import io.privkey.keep.uniffi.Nip55Response
 import io.privkey.keep.uniffi.nip55ExtractRelayHost
 import io.privkey.keep.uniffi.nip55MaxBatchSize
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.URL
@@ -52,8 +55,7 @@ class Nip55Activity : FragmentActivity() {
     private var callerSignatureHash: String? = null
     private var callerPendingFirstUse: Boolean = false
     private var notificationManager: SigningNotificationManager? = null
-    private var intentUri: String? = null
-    private var notificationRequestId: String? = null
+    private var reminder: Job? = null
     private var isNotificationOriginated: Boolean = false
     private var riskAssessment: RiskAssessment? = null
 
@@ -70,10 +72,8 @@ class Nip55Activity : FragmentActivity() {
     private class PendingNip55Request(
         val request: Nip55Request,
         val requestId: String?,
-        val intentUri: String,
     ) {
         var risk: RiskAssessment? = null
-        var notificationRequestId: String? = null
     }
 
     // Caller identity captured with the displayed batch so a late different-caller
@@ -105,6 +105,7 @@ class Nip55Activity : FragmentActivity() {
     companion object {
         private const val TAG = "Nip55Activity"
         private val signingDispatcher = Dispatchers.Default.limitedParallelism(1)
+        private const val REMINDER_DELAY_MS = 1_500L
         private const val MAX_CONTENT_LENGTH = 1024 * 1024
         private const val MAX_PUBKEY_LENGTH = 128
         private const val MAX_EXTRA_LENGTH = 2048
@@ -144,6 +145,8 @@ class Nip55Activity : FragmentActivity() {
 
     override fun onStart() {
         super.onStart()
+        reminder?.cancel()
+        notificationManager?.cancel(taskId)
         val caller = callerPackage ?: return
         gate.pending.forEach { keepApp?.approvalScreenShows(this, caller, it.request.requestType, it.request.content) }
     }
@@ -151,12 +154,29 @@ class Nip55Activity : FragmentActivity() {
     // Left with Home, the screen is no longer seen, so the app's other requests are notified again.
     override fun onStop() {
         keepApp?.unansweredRequests?.screenClosed(this)
+        remindIfLeftUnanswered()
         super.onStop()
+    }
+
+    // Android keeps the approval in the asking app's task, where nothing else in Keep leads back to it.
+    private fun remindIfLeftUnanswered() {
+        val left = gate.pending.lastOrNull() ?: return
+        val caller = callerPackage ?: return
+        if (isFinishing || !gate.admitsAction) return
+        reminder = lifecycleScope.launch {
+            delay(REMINDER_DELAY_MS)
+            // With the screen off, the approval is still what unlocking returns to.
+            if (getSystemService(PowerManager::class.java).isInteractive) {
+                notificationManager?.show(left.request.requestType, caller, taskId)
+            }
+        }
     }
 
     // A screen that finishes while it is being created never stops.
     override fun onDestroy() {
         keepApp?.unansweredRequests?.screenClosed(this)
+        // Android may also destroy a waiting approval to save memory, and then brings it back.
+        if (isFinishing) notificationManager?.cancel(taskId)
         super.onDestroy()
     }
 
@@ -209,10 +229,9 @@ class Nip55Activity : FragmentActivity() {
         val parsedId = rawId?.takeIf { it.isNotBlank() } ?: parsed.id
 
         // Accumulate only same-caller operation requests (never get_public_key) up to
-        // the cap. On RESET the old batch's notifications are cancelled before the gate
-        // clears it, so no stale notification is left behind.
-        val item = PendingNip55Request(parsed, parsedId, uriStr ?: "")
-        when (gate.accumulate(item, caller, onReset = { cancelAllNotifications() })) {
+        // the cap.
+        val item = PendingNip55Request(parsed, parsedId)
+        when (gate.accumulate(item, caller)) {
             BatchAccumulation.DROP_OVER_CAP -> {
                 if (BuildConfig.DEBUG) Log.w(TAG, "Dropping batch request beyond cap of $MAX_BATCH_SIZE")
                 return
@@ -227,11 +246,7 @@ class Nip55Activity : FragmentActivity() {
         // Legacy single-request fields drive the single-request path and UI.
         request = parsed
         requestId = parsedId
-        intentUri = uriStr
 
-        // One notification per batch: the first request raises it; accumulated
-        // requests arrive while the approval UI is already up.
-        if (gate.pending.size == 1) showNotificationFor(item)
         calculateRiskAndSetupContent()
     }
 
@@ -322,23 +337,6 @@ class Nip55Activity : FragmentActivity() {
         callerVerified = false
         callerSignatureHash = null
         callerPendingFirstUse = false
-    }
-
-    private fun showNotificationFor(item: PendingNip55Request) {
-        if (item.intentUri.isEmpty()) return
-        val id = notificationManager?.showSigningRequest(
-            requestType = item.request.requestType,
-            callerPackage = callerPackage,
-            intentUri = item.intentUri,
-            requestId = item.requestId
-        )
-        item.notificationRequestId = id
-        notificationRequestId = id
-    }
-
-    private fun cancelAllNotifications() {
-        notificationManager?.cancelNotification(notificationRequestId)
-        gate.pending.forEach { it.notificationRequestId?.let { id -> notificationManager?.cancelNotification(id) } }
     }
 
     private fun setupContent() {
@@ -966,7 +964,6 @@ class Nip55Activity : FragmentActivity() {
 
     private fun finishWithResult(response: Nip55Response) {
         if (keepApp?.isSigningKilled() != false) return finishWithError("signing_disabled")
-        cancelAllNotifications()
         val req = request
 
         // Defense-in-depth: the single-request path already verified this before
@@ -992,7 +989,6 @@ class Nip55Activity : FragmentActivity() {
 
     private fun finishWithBatchResults(nip55Handler: Nip55Handler, responses: List<Nip55Response>) {
         if (responses.any { !it.rejected } && keepApp?.isSigningKilled() != false) return finishWithError("signing_disabled")
-        cancelAllNotifications()
         val json = runCatching { nip55Handler.serializeBatchResults(responses) }
             .onFailure { if (BuildConfig.DEBUG) Log.e(TAG, "Failed to serialize batch results: ${it::class.simpleName}") }
             .getOrNull() ?: return finishWithError("request_failed")
@@ -1010,7 +1006,6 @@ class Nip55Activity : FragmentActivity() {
     // rejected=true so the client can tell a declined request from a crash
     // (RESULT_CANCELED). finishWithError stays reserved for actual failures.
     private fun finishWithRejection() {
-        cancelAllNotifications()
         if (BuildConfig.DEBUG) Log.d(TAG, "User rejected request (requestId=$requestId)")
         val resultIntent = Intent().apply {
             putExtra("rejected", true)
@@ -1022,7 +1017,6 @@ class Nip55Activity : FragmentActivity() {
     }
 
     private fun finishWithError(error: String, userMessage: String? = null) {
-        cancelAllNotifications()
         if (BuildConfig.DEBUG) {
             val idSuffix = requestId?.let { " (requestId=$it)" }.orEmpty()
             Log.e(TAG, "NIP-55 request failed: $error$idSuffix")

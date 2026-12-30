@@ -371,9 +371,7 @@ class KeepMobileApp : Application() {
 
     private fun initializeNotifications() {
         runCatching {
-            val manager = SigningNotificationManager(this)
-            signingNotificationManager = manager
-            applicationScope.launch { manager.cleanupStaleEntries() }
+            signingNotificationManager = SigningNotificationManager(this)
         }.onFailure { e ->
             if (BuildConfig.DEBUG) Log.e(TAG, "Failed to initialize SigningNotificationManager: ${e::class.simpleName}", e)
         }

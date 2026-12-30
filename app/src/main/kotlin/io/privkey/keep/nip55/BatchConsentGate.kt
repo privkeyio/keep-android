@@ -50,11 +50,9 @@ internal class BatchConsentGate<T, C>(
     /**
      * Mirrors [Nip55Activity.handleIntent] accumulation. Returns the taken
      * [BatchAccumulation] decision, or `null` when a committed decision has already
-     * locked the batch (the item is not accumulated). On [BatchAccumulation.RESET]
-     * [onReset] runs before the pending list is cleared, so callers can cancel
-     * notifications for the requests being discarded while they are still present.
+     * locked the batch (the item is not accumulated).
      */
-    fun accumulate(item: T, caller: String, onReset: () -> Unit = {}): BatchAccumulation? {
+    fun accumulate(item: T, caller: String): BatchAccumulation? {
         if (!admitsAction) return null
         val decision = batchAccumulationDecision(
             pendingTypes = items.map(typeOf),
@@ -65,10 +63,7 @@ internal class BatchConsentGate<T, C>(
         )
         when (decision) {
             BatchAccumulation.DROP_OVER_CAP -> return decision
-            BatchAccumulation.RESET -> {
-                onReset()
-                items.clear()
-            }
+            BatchAccumulation.RESET -> items.clear()
             BatchAccumulation.ACCUMULATE -> {}
         }
         items.add(item)
