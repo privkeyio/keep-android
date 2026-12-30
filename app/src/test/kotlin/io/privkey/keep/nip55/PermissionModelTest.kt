@@ -160,7 +160,14 @@ class RememberedDurationTest {
     @Test
     fun otherKindsKeepTheirDuration() {
         assertEquals(PermissionDuration.FOREVER, rememberedDuration(Nip55RequestType.SIGN_EVENT, 1, RELAY_NONE, PermissionDuration.FOREVER))
-        assertEquals(PermissionDuration.FOREVER, rememberedDuration(Nip55RequestType.SIGN_EVENT, null, RELAY_NONE, PermissionDuration.FOREVER))
+        assertEquals(PermissionDuration.FOREVER, rememberedDuration(Nip55RequestType.NIP44_ENCRYPT, null, RELAY_NONE, PermissionDuration.FOREVER))
+        assertEquals(PermissionDuration.FOREVER, batchDuration(Nip55RequestType.NIP44_ENCRYPT, null, PermissionDuration.FOREVER))
+    }
+
+    @Test
+    fun anEventWhoseKindCannotBeReadIsNeverRemembered() {
+        assertEquals(PermissionDuration.JUST_THIS_TIME, rememberedDuration(Nip55RequestType.SIGN_EVENT, null, RELAY_NONE, PermissionDuration.FOREVER))
+        assertEquals(PermissionDuration.JUST_THIS_TIME, batchDuration(Nip55RequestType.SIGN_EVENT, null, PermissionDuration.FOREVER))
     }
 
     @Test

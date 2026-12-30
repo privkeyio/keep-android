@@ -6,5 +6,5 @@ import io.privkey.keep.uniffi.sensitiveKindWarning as rustSensitiveKindWarning
 fun isSensitiveKind(kind: Int): Boolean =
     if (kind < 0) true else rustIsSensitiveKind(kind.toUInt())
 
-fun sensitiveKindWarning(kind: Int): String? =
-    if (kind < 0) "Invalid event kind" else rustSensitiveKindWarning(kind.toUInt())
+// A NIP-44 v3 kind can be larger than an Int, which turns it negative.
+fun sensitiveKindWarning(kind: Int): String? = rustSensitiveKindWarning(kind.toUInt())
