@@ -38,6 +38,7 @@ import io.privkey.keep.uniffi.nip55ExtractRelayHost
 import io.privkey.keep.uniffi.nip55ParsePermissions
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 
 internal fun Nip55RequestType.displayName(context: android.content.Context): String = context.getString(
     when (this) {
@@ -94,10 +95,15 @@ internal data class EventPreview(
     val pTags: List<String>,
     val eTags: List<Pair<String, String?>>,
     val tTags: List<String>,
-    val recipientPubkey: String?
+    val recipientPubkey: String?,
+    /** Every tag as signed, one JSON array each, so nothing in them can pass for another tag. */
+    val allTags: List<String>,
+    /** What an HTTP login is for. A verifier may read any one of a repeated tag, so all are kept. */
+    val httpUrls: List<String>,
+    val httpMethods: List<String>
 )
 
-private const val MAX_TAG_COUNT = 500
+private const val KIND_HTTP_AUTH = 27235
 private const val MAX_TAG_VALUE_LENGTH = 1024
 private const val MAX_SHOWN_CONTENT = 10_000
 private const val COLLAPSED_LINES = 5
@@ -142,6 +148,10 @@ internal fun shownContent(content: String): String = buildString {
 private fun kindName(context: android.content.Context, kind: Int): String =
     if (kind < 0) context.getString(R.string.event_kind_unknown, kind.toUInt().toLong()) else EventKind.displayName(context, kind)
 
+// The core call throws on text that is not valid Unicode.
+private fun relayHost(request: Nip55Request, kind: Int?): String? =
+    if (isRelayAuth(request.requestType, kind)) runCatching { nip55ExtractRelayHost(request.content) }.getOrNull() else null
+
 /** The other side of an encryption, or null for a request that does not use one. */
 @Composable
 private fun Nip55Request.otherParty(): Pair<String, String>? {
@@ -168,9 +178,18 @@ internal fun parseEventPreview(eventJson: String): EventPreview? = runCatching {
     val eTags = mutableListOf<Pair<String, String?>>()
     val tTags = mutableListOf<String>()
 
-    val tagCount = minOf(tagsArray.length(), MAX_TAG_COUNT)
-    for (i in 0 until tagCount) {
+    val allTags = mutableListOf<String>()
+    val httpUrls = mutableListOf<String>()
+    val httpMethods = mutableListOf<String>()
+
+    for (i in 0 until tagsArray.length()) {
+        // Written out as JSON, which escapes line breaks. It also escapes every slash, needlessly.
+        allTags.add(JSONArray().put(tagsArray.get(i)).toString().removeSurrounding("[", "]").replace("\\/", "/"))
         val tag = tagsArray.optJSONArray(i) ?: continue
+        if (kind == KIND_HTTP_AUTH) when (tag.optString(0).lowercase(Locale.ROOT)) {
+            "u" -> httpUrls.add(tag.optString(1))
+            "method" -> httpMethods.add(tag.optString(1))
+        }
         if (tag.length() < 2) continue
         val tagValue = tag.optString(1).take(MAX_TAG_VALUE_LENGTH)
         when (tag.optString(0)) {
@@ -189,7 +208,10 @@ internal fun parseEventPreview(eventJson: String): EventPreview? = runCatching {
         pTags = pTags,
         eTags = eTags,
         tTags = tTags,
-        recipientPubkey = pTags.firstOrNull()
+        recipientPubkey = pTags.firstOrNull(),
+        allTags = allTags,
+        httpUrls = httpUrls,
+        httpMethods = httpMethods
     )
 }.getOrNull()
 
@@ -217,7 +239,7 @@ fun ApprovalScreen(
         val shownKind = eventPreview?.kind ?: eventKind
         // Kind-22242 (NIP-42) relay auth: let the user scope the grant to this relay or all.
         val relayAuthHost = remember(request) {
-            if (isRelayAuth(request.requestType, eventKind)) nip55ExtractRelayHost(request.content) else null
+            relayHost(request, eventKind)
         }
         // A relay auth whose relay cannot be read has nothing to scope a remembered
         // choice to, so it is only ever answered once.
@@ -493,7 +515,7 @@ fun BatchApprovalScreen(
     // Afresh for each batch, as for a single request.
     key(requests, callerPackage) {
         var isLoading by remember { mutableStateOf(false) }
-        // A batch row does not show a relay auth's relay, so no choice about one is
+        // A batch offers no relay scope to pick, so no choice about a relay auth is
         // remembered from here.
         val anyAnsweredOnce = remember(requests) {
             requests.any { isRelayAuth(it.requestType, it.eventKind()) || isUnreadableEvent(it.requestType, it.eventKind()) }
@@ -585,11 +607,7 @@ private fun BatchRequestRow(index: Int, request: Nip55Request) {
             DetailRow(label, value, MaterialTheme.typography.bodySmall)
         }
 
-        val content = eventPreview?.content ?: request.content
-        if (content.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(4.dp))
-            AppContentBox(remember(content) { shownContent(content) }, MaterialTheme.typography.bodySmall, BATCH_LINES)
-        }
+        DecidingDetails(request, eventPreview, BATCH_LINES)
     }
 }
 
@@ -776,12 +794,7 @@ private fun RequestDetailsCard(request: Nip55Request, eventPreview: EventPreview
 
             eventPreview?.let { EventTagsSection(it) }
 
-            // Last and in a box of its own, so what the app wrote cannot pass for the rows above.
-            val content = eventPreview?.content ?: request.content
-            if (content.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(12.dp))
-                ExpandableContentSection(content)
-            }
+            DecidingDetails(request, eventPreview, COLLAPSED_LINES)
         }
     }
 }
@@ -828,20 +841,67 @@ private fun EventTagsSection(preview: EventPreview) {
     }
 }
 
+/**
+ * What else the answer covers. Last and in boxes of their own, so what the app wrote cannot
+ * pass for the rows above.
+ */
 @Composable
-private fun ExpandableContentSection(content: String) {
+private fun DecidingDetails(request: Nip55Request, eventPreview: EventPreview?, collapsedLines: Int) {
+    val gap = if (collapsedLines == BATCH_LINES) 4.dp else 12.dp
+
+    @Composable
+    fun section(label: String, text: String) {
+        Spacer(modifier = Modifier.height(gap))
+        if (text.isBlank()) {
+            DetailRow(label, stringResource(R.string.connections_nip46_http_unspecified), MaterialTheme.typography.bodyMedium)
+        } else {
+            ExpandableContentSection(label, text, collapsedLines)
+        }
+    }
+
+    val eventKind = request.eventKind()
+    if (isRelayAuth(request.requestType, eventKind)) {
+        val host = remember(request) { relayHost(request, eventKind) }
+        Spacer(modifier = Modifier.height(gap))
+        DetailRow(
+            stringResource(R.string.connections_nip55_relay_label),
+            host ?: stringResource(R.string.connections_nip55_relay_unreadable),
+            MaterialTheme.typography.bodyMedium
+        )
+    }
+    if (eventPreview?.kind == KIND_HTTP_AUTH) {
+        eventPreview.httpUrls.ifEmpty { listOf("") }.forEach { section(stringResource(R.string.connections_nip46_http_url), it) }
+        eventPreview.httpMethods.ifEmpty { listOf("") }.forEach { section(stringResource(R.string.connections_nip46_http_method), it) }
+    }
+    val scope = request.scope.orEmpty()
+    if (request.requestType.isNip44V3() && scope.isNotEmpty()) {
+        section(stringResource(R.string.connections_nip55_scope_label), scope)
+    }
+    val tags = eventPreview?.allTags.orEmpty()
+    if (tags.isNotEmpty()) {
+        section(stringResource(R.string.connections_nip55_tags_label, tags.size), remember(tags) { tags.joinToString("\n") })
+    }
+    val content = eventPreview?.content ?: request.content
+    if (content.isNotEmpty()) {
+        Spacer(modifier = Modifier.height(gap))
+        ExpandableContentSection(stringResource(R.string.connections_nip55_content_label), content, collapsedLines)
+    }
+}
+
+@Composable
+private fun ExpandableContentSection(label: String, content: String, collapsedLines: Int) {
     var expanded by remember(content) { mutableStateOf(false) }
     var isCut by remember(content) { mutableStateOf(false) }
     val shown = remember(content) { shownContent(content) }
     val leftOut = content.length - shownLength(content)
 
     Text(
-        text = stringResource(R.string.connections_nip55_content_label),
+        text = label,
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
     Spacer(modifier = Modifier.height(4.dp))
-    AppContentBox(shown, MaterialTheme.typography.bodyMedium, if (expanded) Int.MAX_VALUE else COLLAPSED_LINES) {
+    AppContentBox(shown, MaterialTheme.typography.bodyMedium, if (expanded) Int.MAX_VALUE else collapsedLines) {
         // Measured, as line breaks can hide the end of a text of any length.
         if (!expanded) isCut = it.hasVisualOverflow
     }

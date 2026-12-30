@@ -566,6 +566,92 @@ class Nip55ApprovalScreenTest {
         assertEquals(0, batchRememberChoiceCount(listOf(signEventRequest(), signEventRequest().copy(id = "req-2", content = UNREADABLE_EVENT))))
     }
 
+    private fun event(kind: Int, vararg tags: List<String>) = signEventRequest().copy(
+        content = JSONObject().put("kind", kind).put("content", "").put("tags", JSONArray(tags.map { JSONArray(it) })).toString()
+    )
+
+    private fun shows(text: String) = compose.onNodeWithText(text).performScrollTo().assertIsDisplayed()
+
+    @Test
+    fun anHttpLogin_showsEveryAddressAndMethod() {
+        show(event(27235, listOf("u", "https://ok.example/a"), listOf("U", "https://other.example/"), listOf("method", "GET")))
+        shows("https://ok.example/a")
+        shows("https://other.example/")
+        shows("GET")
+    }
+
+    @Test
+    fun anHttpLogin_withNoAddress_saysSo() {
+        show(event(27235, listOf("u", " "), listOf("method")))
+        compose.onNodeWithText(text(R.string.connections_nip46_http_url)).assertExists()
+        compose.onAllNodesWithText(text(R.string.connections_nip46_http_unspecified)).assertCountEquals(2)
+    }
+
+    @Test
+    fun aRelayLogin_namesItsRelayOrSaysItCannotBeRead() {
+        var verified by mutableStateOf(false)
+        var request by mutableStateOf(relayAuthRequest("wss://relay.example.com"))
+        compose.setContent {
+            KeepAndroidTheme {
+                ApprovalScreen(request, "com.example.client", verified, onApprove = { _, _, _ -> }, onReject = { _, _ -> })
+            }
+        }
+        shows("relay.example.com")
+        request = relayAuthRequest("https://relay.example.com")
+        verified = true
+        compose.waitForIdle()
+        shows(text(R.string.connections_nip55_relay_unreadable))
+    }
+
+    @Test
+    fun everyTag_isShownAsSigned() {
+        show(event(5, listOf("a", "30023:ab:my/post"), listOf("k", "30023"), listOf("x", "one\n[\"a\",\"two\"]"), listOf("d", "a\u202Eb")))
+        shows(context.getString(R.string.connections_nip55_tags_label, 4))
+        shows("""
+            ["a","30023:ab:my/post"]
+            ["k","30023"]
+            ["x","one\n[\"a\",\"two\"]"]
+            ["d","a${"\uFFFD"}b"]
+        """.trimIndent())
+    }
+
+    @Test
+    fun tagsPastTheFiveHundredth_areCountedAndRead() {
+        val preview = checkNotNull(parseEventPreview(event(1, *Array(1_000) { listOf("t", "topic$it") }).content))
+        assertEquals(1_000, preview.allTags.size)
+        assertEquals("topic999", preview.tTags.last())
+    }
+
+    @Test
+    fun anEventWithNoTags_showsNoTagSection() {
+        show(signEventRequest())
+        compose.onNodeWithText(context.getString(R.string.connections_nip55_tags_label, 0)).assertDoesNotExist()
+    }
+
+    @Test
+    fun aV3Encryption_showsItsScope() {
+        show(signEventRequest().copy(requestType = Nip55RequestType.NIP44_V3_ENCRYPT, content = "hi", kind = 1u, scope = "wallet"))
+        shows(text(R.string.connections_nip55_scope_label))
+        shows("wallet")
+    }
+
+    @Test
+    fun aBatch_showsWhatEachRequestIsForAndCanBeExpanded() {
+        val long = signEvent((1..9).joinToString("\n") { "line $it" })
+        compose.setContent {
+            KeepAndroidTheme {
+                BatchApprovalScreen(
+                    listOf(event(27235, listOf("u", "https://ok.example/a")), relayAuthRequest("wss://relay.example.com"), long),
+                    "com.example.client", true, onApprove = { }, onReject = { }
+                )
+            }
+        }
+        shows("https://ok.example/a")
+        shows("relay.example.com")
+        compose.onNodeWithText(text(R.string.connections_nip55_show_more)).performScrollTo().performClick()
+        shows(text(R.string.connections_nip55_show_less))
+    }
+
     private companion object {
         const val UNREADABLE_EVENT = """{"kind":1,"content":"how are you"""
     }
