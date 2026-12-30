@@ -68,11 +68,11 @@ class OnboardingScreenTest {
         context.deleteSharedPreferences(SIGN_POLICY_SELECTION_PREFS)
     }
 
-    private fun setContent(onDone: (SignPolicy) -> Unit) {
+    private fun setContent(store: SignPolicyStore = signPolicyStore, onDone: (SignPolicy) -> Unit) {
         compose.setContent {
             KeepAndroidTheme {
                 OnboardingScreen(
-                    signPolicyStore,
+                    store,
                     { SignPolicySelectionPrefs(context).isGlobalPolicyUnset() },
                     onDone = onDone
                 )
@@ -88,6 +88,20 @@ class OnboardingScreenTest {
      */
     private fun optionCard(title: String) =
         compose.onNode(isSelectable() and hasText(title))
+
+    private fun countingStore(loads: AtomicInteger): SignPolicyStore {
+        val prefs = SignPolicySelectionPrefs(context)
+        return SignPolicyStore(object : SignPolicySelectionStorage by prefs {
+            override fun load(key: String): StorageRead = prefs.load(key).also { loads.incrementAndGet() }
+        })
+    }
+
+    // The policy is read off the main thread, and what it does to the selection shows a moment later.
+    private fun awaitPolicyLoad(loads: AtomicInteger, before: Int = 0) {
+        compose.waitUntil(5_000) { loads.get() > before }
+        Thread.sleep(300)
+        compose.waitForIdle()
+    }
 
     private fun selectAuto() {
         val auto = optionCard(context.getString(R.string.sign_policy_auto))
@@ -105,14 +119,16 @@ class OnboardingScreenTest {
             compose.onAllNodes(isSelected() and hasText(context.getString(R.string.sign_policy_basic)))
                 .fetchSemanticsNodes().isNotEmpty()
         }
-        assertEquals(SignPolicy.MANUAL, signPolicyStore.globalPolicy().toSignPolicy())
+        assertTrue(SignPolicySelectionPrefs(context).isGlobalPolicyUnset())
     }
 
     @Test
     fun aStoredManualStaysSelected() {
         assertTrue(signPolicyStore.setGlobalPolicy(SignPolicySelection.MANUAL))
         assertFalse(SignPolicySelectionPrefs(context).isGlobalPolicyUnset())
-        setContent {}
+        val loads = AtomicInteger()
+        setContent(countingStore(loads)) {}
+        awaitPolicyLoad(loads)
 
         optionCard(context.getString(R.string.sign_policy_manual)).performScrollTo().assertIsSelected()
     }
@@ -123,9 +139,10 @@ class OnboardingScreenTest {
         corruptExistingValue(context, SIGN_POLICY_SELECTION_PREFS, SignPolicySelectionPrefs.GLOBAL_POLICY_KEY) {
             it.putString(SignPolicySelectionPrefs.GLOBAL_POLICY_KEY, "2")
         }
-        // Checked here because the screen shows Manual until the policy has loaded.
         assertFalse(SignPolicySelectionPrefs(context).isGlobalPolicyUnset())
-        setContent {}
+        val loads = AtomicInteger()
+        setContent(countingStore(loads)) {}
+        awaitPolicyLoad(loads)
 
         optionCard(context.getString(R.string.sign_policy_manual)).performScrollTo().assertIsSelected()
     }
@@ -160,14 +177,11 @@ class OnboardingScreenTest {
     @Test
     fun theSelectionSurvivesTheAppBeingKilledInTheBackground() {
         val loads = AtomicInteger()
-        val prefs = SignPolicySelectionPrefs(context)
-        val countingStore = SignPolicyStore(object : SignPolicySelectionStorage by prefs {
-            override fun load(key: String): StorageRead = prefs.load(key).also { loads.incrementAndGet() }
-        })
+        val store = countingStore(loads)
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
             KeepAndroidTheme {
-                OnboardingScreen(countingStore, { false }, onDone = {})
+                OnboardingScreen(store, { false }, onDone = {})
             }
         }
         compose.waitForIdle()
@@ -175,11 +189,9 @@ class OnboardingScreenTest {
 
         val loadsBefore = loads.get()
         restoration.emulateSavedInstanceStateRestore()
-        // The stored policy is read again off the main thread after a restore, and must
-        // not replace the restored choice once it arrives.
-        compose.waitUntil(5_000) { loads.get() > loadsBefore }
-        Thread.sleep(300)
-        compose.waitForIdle()
+        // The stored policy is read again after a restore, and must not replace the
+        // restored choice once it arrives.
+        awaitPolicyLoad(loads, loadsBefore)
 
         optionCard(context.getString(R.string.sign_policy_auto)).assertIsSelected()
         assertEquals(SignPolicy.MANUAL, signPolicyStore.globalPolicy().toSignPolicy())
