@@ -30,8 +30,10 @@ while IFS= read -r line || [ -n "$line" ]; do
   [ -f "$OUT/app-$abi-release.apk" ] || fail "no rebuilt APK for $apk"
 
   certs="$(apksigner verify --print-certs "$apk")" || fail "$apk does not verify"
+  # build-tools 36 prints "Signer #1 certificate", 37 prints "V2 Signer: certificate".
+  # Any signer line counts, so an unexpected extra one makes the check fail.
   digests="$(printf '%s\n' "$certs" \
-    | sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-fA-F]+)$/\1/p' \
+    | sed -nE 's/^.*certificate SHA-256 digest: ([0-9a-fA-F]+)$/\1/p' \
     | tr 'A-F' 'a-f' | sort -u)"
   [ "$digests" = "$RELEASE_CERT_SHA256" ] \
     || fail "$apk is not signed by the release key alone (got: $(echo $digests))"
