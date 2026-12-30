@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -251,6 +252,64 @@ class Nip55ApprovalScreenTest {
         compose.onNodeWithText(text(R.string.connections_nip55_invalid_key)).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText(EventKind.displayName(context, 0)).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("a\uFFFDb").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun aRequestThatReplacesAnother_startsAfresh() {
+        val warning = context.getString(R.string.nip55_first_use_warning)
+        var request by mutableStateOf(signEvent((1..60).joinToString("\n") { "line $it" }))
+        var duration: PermissionDuration? = null
+        compose.setContent {
+            KeepAndroidTheme {
+                Box(Modifier.requiredSize(360.dp, 420.dp)) {
+                    ApprovalScreen(
+                        request, "com.example.client", true, showFirstUseWarning = true,
+                        onApprove = { d, _, _ -> duration = d }, onReject = { _, _ -> }
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText(context.getString(PermissionDuration.JUST_THIS_TIME.displayNameRes)).performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(PermissionDuration.FOREVER.displayNameRes)).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(warning).assertIsNotDisplayed()
+
+        request = signEvent((1..60).joinToString("\n") { "other $it" })
+        compose.waitForIdle()
+        compose.onNodeWithText(warning).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.connections_nip55_approve)).performClick()
+        compose.waitForIdle()
+        assertEquals(PermissionDuration.JUST_THIS_TIME, duration)
+    }
+
+    @Test
+    fun aBatchThatReplacesAnother_startsAfresh() {
+        var requests by mutableStateOf(listOf(signEvent("a"), signEvent("b")))
+        var duration: PermissionDuration? = null
+        compose.setContent {
+            KeepAndroidTheme {
+                BatchApprovalScreen(requests, "com.example.client", true, onApprove = { duration = it }, onReject = { })
+            }
+        }
+        compose.onNodeWithText(context.getString(PermissionDuration.JUST_THIS_TIME.displayNameRes)).performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(PermissionDuration.FOREVER.displayNameRes)).performClick()
+        compose.waitForIdle()
+        requests = listOf(signEvent("c"), signEvent("d"))
+        compose.waitForIdle()
+        compose.onNodeWithText(context.getString(R.string.connections_nip55_batch_approve_all, 2)).performClick()
+        compose.waitForIdle()
+        assertEquals(PermissionDuration.JUST_THIS_TIME, duration)
+    }
+
+    @Test
+    fun aVeryLongAppName_leavesRoomForTheDetails() {
+        onASmallScreen {
+            ApprovalScreen(
+                profile, "com.example.client" + ".longname".repeat(22), true,
+                onApprove = { _, _, _ -> }, onReject = { _, _ -> }
+            )
+        }
+        assertDetailsCanBeReached()
     }
 
     private fun onASmallScreen(content: @Composable () -> Unit) = compose.setContent {
