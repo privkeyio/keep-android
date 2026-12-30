@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.util.Log
 import android.view.WindowManager
 import androidx.activity.compose.setContent
+import androidx.annotation.VisibleForTesting
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -688,7 +689,8 @@ class Nip55Activity : FragmentActivity() {
         return nip55ExtractRelayHost(req.content) ?: RELAY_NONE
     }
 
-    private suspend fun recordGrantAndTrust(
+    @VisibleForTesting
+    internal suspend fun recordGrantAndTrust(
         store: PermissionStore?,
         callerId: String,
         req: Nip55Request,
@@ -699,9 +701,6 @@ class Nip55Activity : FragmentActivity() {
         val kept = rememberedDuration(req.requestType, eventKind, relay, duration)
         val permResult = runCatching {
             store?.grantPermission(callerId, req.requestType, eventKind, kept, relay)
-            if (eventKind != null && !isSensitiveKind(eventKind) && kept != PermissionDuration.JUST_THIS_TIME && !req.requestType.isNip44V3()) {
-                store?.grantPermission(callerId, req.requestType, null, kept)
-            }
 
             if (callerPendingFirstUse) {
                 val sigHash = callerSignatureHash
