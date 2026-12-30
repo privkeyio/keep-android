@@ -3,48 +3,61 @@ package io.privkey.keep.ui.theme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.ui.graphics.Color
 
-// Keep brand palette, matching the StartOS Web Admin (dark with green accents).
-val KeepGreen = Color(0xFF3FB950)
-val KeepAccent = Color(0xFF2F8F5B)
-val KeepAccentSoft = Color(0xFF1C3A2B)
-val KeepBg = Color(0xFF0F1217)
-val KeepSurface = Color(0xFF171C24)
-val KeepSurfaceVariant = Color(0xFF1D232D)
-val KeepBorder = Color(0xFF262E3A)
-val KeepText = Color(0xFFE6EDF3)
-val KeepMuted = Color(0xFF9AA4B2)
-val KeepWarn = Color(0xFFE3B341)
-val KeepError = Color(0xFFE5534B)
+// The palette of privkey.io: near-black green, one bright green, mint for highlights.
+val KeepGreen = Color(0xFF5BEE79)
+val KeepMint = Color(0xFFE7F8DD)
+val KeepBg = Color(0xFF010806)
+val KeepSurface = Color(0xFF06120C)
+val KeepSurfaceHigh = Color(0xFF0F2018)
+// Menus, dialogs and sheets, which have no border to set them off from the page.
+val KeepRaised = Color(0xFF152A1F)
+val KeepText = Color(0xFFF1F7F2)
+val KeepMuted = Color(0xFF9DB0A5)
+val KeepWarn = Color(0xFFF2C14E)
+val KeepError = Color(0xFFFF9D94)
 
-// Additive semantic tokens (derived from existing hues, low chroma on dark).
-// These do not change any existing brand color; they fill in container slots and
-// give shared components (status dots, badges, banners) consistent surfaces.
-val KeepWarnContainer = Color(0xFF2A2410)
-val KeepErrorContainer = Color(0xFF2A1513)
+// Rule separates rows and frames cards. Field outlines anything pressed or typed in.
+val KeepRule = Color(0xFF16261D)
+val KeepField = Color(0xFF64786C)
+
+private val GreenContainer = Color(0xFF0D3A22)
 
 val KeepDarkColors = darkColorScheme(
     primary = KeepGreen,
-    onPrimary = Color(0xFF06140C),
-    primaryContainer = KeepAccentSoft,
-    onPrimaryContainer = Color(0xFF7EE0A0),
-    secondary = KeepAccent,
-    onSecondary = Color(0xFF06140C),
-    secondaryContainer = KeepAccentSoft,
-    onSecondaryContainer = Color(0xFF7EE0A0),
+    onPrimary = KeepBg,
+    primaryContainer = GreenContainer,
+    onPrimaryContainer = KeepMint,
+    secondary = KeepMint,
+    onSecondary = KeepBg,
+    secondaryContainer = GreenContainer,
+    onSecondaryContainer = KeepMint,
     tertiary = KeepWarn,
     onTertiary = Color(0xFF1A1402),
-    tertiaryContainer = KeepWarnContainer,
-    onTertiaryContainer = Color(0xFFF0CE7A),
+    tertiaryContainer = Color(0xFF2B2208),
+    onTertiaryContainer = Color(0xFFF7DC9A),
     background = KeepBg,
     onBackground = KeepText,
     surface = KeepSurface,
     onSurface = KeepText,
-    surfaceVariant = KeepSurfaceVariant,
+    // Not the same as the container of a filled card, or Material takes that card's text for a hint.
+    surfaceVariant = Color(0xFF13261D),
     onSurfaceVariant = KeepMuted,
-    outline = KeepBorder,
-    outlineVariant = Color(0xFF1F2630),
+    surfaceTint = KeepGreen,
+    // Unset, these fall back to Material's own grays.
+    surfaceDim = KeepBg,
+    surfaceBright = KeepSurfaceHigh,
+    surfaceContainerLowest = KeepBg,
+    surfaceContainerLow = KeepRaised,
+    surfaceContainer = KeepRaised,
+    surfaceContainerHigh = KeepRaised,
+    surfaceContainerHighest = KeepSurfaceHigh,
+    inverseSurface = KeepMint,
+    inverseOnSurface = KeepBg,
+    inversePrimary = GreenContainer,
+    outline = KeepField,
+    outlineVariant = KeepRule,
     error = KeepError,
     onError = Color(0xFF2A0907),
-    errorContainer = KeepErrorContainer,
-    onErrorContainer = Color(0xFFF2A39C),
+    errorContainer = Color(0xFF35120F),
+    onErrorContainer = Color(0xFFFFC9C3),
 )

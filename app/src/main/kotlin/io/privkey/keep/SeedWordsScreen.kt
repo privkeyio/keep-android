@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.privkey.keep.ui.components.KeepOutlinedButton
 import java.util.Arrays
 
 @Composable
@@ -70,7 +71,7 @@ internal fun SeedWordsScreen(
         if (isLoading) {
             CircularProgressIndicator()
             Spacer(modifier = Modifier.height(24.dp))
-            OutlinedButton(
+            KeepOutlinedButton(
                 onClick = onDismiss,
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -129,7 +130,7 @@ internal fun SeedWordsScreen(
                 Text(stringResource(R.string.seed_words_saved_button))
             }
             Spacer(modifier = Modifier.height(8.dp))
-            OutlinedButton(
+            KeepOutlinedButton(
                 onClick = onDismiss,
                 modifier = Modifier.fillMaxWidth()
             ) {

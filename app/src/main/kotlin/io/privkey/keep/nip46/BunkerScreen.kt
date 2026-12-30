@@ -35,6 +35,7 @@ import io.privkey.keep.RELAY_URL_REGEX
 import io.privkey.keep.copySensitiveText
 import io.privkey.keep.isInternalHost
 import io.privkey.keep.setSecureScreen
+import io.privkey.keep.ui.components.KeepOutlinedButton
 import io.privkey.keep.uniffi.BunkerDiscardRefusal
 import io.privkey.keep.uniffi.BunkerStatus
 import io.privkey.keep.uniffi.KeepMobile
@@ -305,7 +306,7 @@ fun BunkerScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            OutlinedButton(
+            KeepOutlinedButton(
                 onClick = {
                     copySensitiveText(context, bunkerUrl, autoClear = false)
                     Toast.makeText(context, toastBunkerUrlCopied, Toast.LENGTH_SHORT).show()
@@ -323,7 +324,7 @@ fun BunkerScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            OutlinedButton(
+            KeepOutlinedButton(
                 onClick = { showScanner = true },
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -334,7 +335,7 @@ fun BunkerScreen(
         }
 
         // Offered while stopped too: a URL handed out earlier stays valid until rotated.
-        OutlinedButton(
+        KeepOutlinedButton(
             onClick = { showRotateUrlDialog = true },
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -985,7 +986,7 @@ private fun LegacyRecordUnreadableCard(onRetry: () -> Unit, onDiscard: () -> Uni
                 color = MaterialTheme.colorScheme.error
             )
             Spacer(modifier = Modifier.height(8.dp))
-            OutlinedButton(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
+            KeepOutlinedButton(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.connections_bunker_legacy_retry))
             }
             Spacer(modifier = Modifier.height(8.dp))
@@ -1011,7 +1012,7 @@ private fun UnreadableRecordCard(record: UnreadableBunkerRecord, onRetry: () -> 
                 color = MaterialTheme.colorScheme.error
             )
             Spacer(modifier = Modifier.height(8.dp))
-            OutlinedButton(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
+            KeepOutlinedButton(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.connections_bunker_legacy_retry))
             }
             Spacer(modifier = Modifier.height(8.dp))

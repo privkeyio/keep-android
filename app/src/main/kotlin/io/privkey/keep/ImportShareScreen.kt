@@ -15,6 +15,7 @@ import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -39,6 +40,7 @@ import com.google.zxing.MultiFormatReader
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.ReaderException
 import com.google.zxing.common.HybridBinarizer
+import io.privkey.keep.ui.components.KeepOutlinedButton
 import org.json.JSONObject
 import java.util.Arrays
 import java.util.concurrent.Executors
@@ -439,7 +441,7 @@ private fun ImportShareInputFields(
 
     Spacer(modifier = Modifier.height(8.dp))
 
-    OutlinedButton(
+    KeepOutlinedButton(
         onClick = onScanClick,
         modifier = Modifier.fillMaxWidth(),
         enabled = isInputEnabled
@@ -523,7 +525,7 @@ internal fun ImportButtons(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            OutlinedButton(
+            KeepOutlinedButton(
                 onClick = onDismiss,
                 modifier = Modifier.weight(1f)
             ) {
@@ -725,7 +727,13 @@ private fun ScannerOverlay(
         verticalArrangement = Arrangement.SpaceBetween,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        // The camera can show anything behind this, so nothing here relies on its color.
+        Column(
+            modifier = Modifier
+                .background(MaterialTheme.colorScheme.surface, MaterialTheme.shapes.medium)
+                .padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleLarge,
@@ -750,7 +758,13 @@ private fun ScannerOverlay(
             }
         }
 
-        OutlinedButton(onClick = onDismiss) {
+        KeepOutlinedButton(
+            onClick = onDismiss,
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface
+            )
+        ) {
             Text(stringResource(R.string.import_share_scanner_cancel))
         }
     }

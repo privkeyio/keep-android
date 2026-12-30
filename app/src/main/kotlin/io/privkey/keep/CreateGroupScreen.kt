@@ -17,6 +17,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.privkey.keep.ui.components.KeepOutlinedButton
 import io.privkey.keep.uniffi.DkgConfig
 import io.privkey.keep.uniffi.DkgParticipant
 import io.privkey.keep.uniffi.DkgProgressUpdate
@@ -385,7 +387,7 @@ fun CreateGroupScreen(
 
         Spacer(modifier = Modifier.height(24.dp))
 
-        OutlinedButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
+        KeepOutlinedButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.create_group_cancel))
         }
     }
@@ -860,7 +862,8 @@ internal fun RosterReview(
         Text(
             text = fingerprint,
             style = MaterialTheme.typography.titleLarge,
-            fontFamily = FontFamily.Monospace
+            fontFamily = FontFamily.Monospace,
+            letterSpacing = 0.sp
         )
         Spacer(modifier = Modifier.height(16.dp))
         Text(
@@ -944,14 +947,14 @@ private fun Stepper(
     ) {
         Text(text = label, style = MaterialTheme.typography.bodyLarge)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(
+            KeepOutlinedButton(
                 onClick = onDecrement,
                 enabled = canDecrement,
                 modifier = Modifier.semantics { contentDescription = decrementDescription }
             ) {
                 Text(stringResource(R.string.create_group_stepper_minus))
             }
-            OutlinedButton(
+            KeepOutlinedButton(
                 onClick = onIncrement,
                 enabled = canIncrement,
                 modifier = Modifier.semantics { contentDescription = incrementDescription }
@@ -1004,11 +1007,11 @@ private fun DkgRunView(
                 )
                 Spacer(modifier = Modifier.height(24.dp))
                 if (cancelRequested) {
-                    OutlinedButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
+                    KeepOutlinedButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
                         Text(stringResource(R.string.create_group_leave))
                     }
                 } else {
-                    OutlinedButton(
+                    KeepOutlinedButton(
                         onClick = {
                             cancelRequested = true
                             onCancel()
@@ -1041,7 +1044,7 @@ private fun DkgRunView(
                     contentColor = MaterialTheme.colorScheme.onErrorContainer
                 )
                 Spacer(modifier = Modifier.height(24.dp))
-                OutlinedButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
+                KeepOutlinedButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
                     Text(stringResource(R.string.create_group_back))
                 }
             }

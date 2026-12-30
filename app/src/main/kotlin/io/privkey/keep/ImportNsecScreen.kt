@@ -3,6 +3,7 @@ package io.privkey.keep
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.util.Log
 import androidx.activity.compose.BackHandler
+import io.privkey.keep.ui.components.KeepOutlinedButton
 import io.privkey.keep.uniffi.isValidNsecFormat
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -134,7 +135,7 @@ fun ImportNsecScreen(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        OutlinedButton(
+        KeepOutlinedButton(
             onClick = { showScanner = true },
             modifier = Modifier.fillMaxWidth(),
             enabled = isInputEnabled

@@ -9,8 +9,7 @@ import androidx.compose.ui.platform.LocalContext
 @Composable
 fun KeepAndroidTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    // Default to the Keep brand palette (dark + green, matching the StartOS Web
-    // Admin) rather than wallpaper-derived Material You, so the app is on-brand.
+    // The brand palette rather than colors derived from the wallpaper.
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {

@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import io.privkey.keep.R
 import io.privkey.keep.copySensitiveText
 import io.privkey.keep.setSecureScreen
+import io.privkey.keep.ui.components.KeepOutlinedButton
 import io.privkey.keep.uniffi.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -699,7 +700,7 @@ private fun PendingContributionsCard(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         val busy = proposal.sessionId in inFlightSessions
-                        OutlinedButton(onClick = { onReject(proposal) }, enabled = !busy) {
+                        KeepOutlinedButton(onClick = { onReject(proposal) }, enabled = !busy) {
                             Text(stringResource(R.string.wallet_descriptor_pending_reject))
                         }
                         Button(onClick = { onApprove(proposal) }, enabled = !busy) {
@@ -782,13 +783,13 @@ private fun DescriptorRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            OutlinedButton(
+            KeepOutlinedButton(
                 onClick = { onExport(descriptor) },
                 modifier = Modifier.weight(1f)
             ) {
                 Text(stringResource(R.string.wallet_descriptor_row_export))
             }
-            OutlinedButton(
+            KeepOutlinedButton(
                 onClick = { onDelete(descriptor) },
                 modifier = Modifier.weight(1f),
                 colors = ButtonDefaults.outlinedButtonColors(

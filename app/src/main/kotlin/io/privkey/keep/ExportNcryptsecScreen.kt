@@ -22,6 +22,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.privkey.keep.nip55.AUDIT_OP_EXPORT_NCRYPTSEC
 import io.privkey.keep.nip55.auditKeyExport
 import io.privkey.keep.storage.AndroidKeystoreStorage
+import io.privkey.keep.ui.components.KeepOutlinedButton
 import io.privkey.keep.uniffi.KeepMobile
 import io.privkey.keep.uniffi.ShareInfo
 import kotlinx.coroutines.CancellationException
@@ -416,7 +417,7 @@ private fun NcryptsecInputForm(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        OutlinedButton(
+        KeepOutlinedButton(
             onClick = onCancel,
             modifier = Modifier.weight(1f)
         ) {
@@ -467,7 +468,7 @@ private fun NcryptsecSuccessContent(
 
     Spacer(modifier = Modifier.height(24.dp))
 
-    OutlinedButton(
+    KeepOutlinedButton(
         onClick = { showClipboardWarning = true },
         modifier = Modifier.fillMaxWidth()
     ) {

@@ -180,7 +180,7 @@ private fun SecurityLevelItem(
     color: Color
 ) {
     val colors = MaterialTheme.colorScheme
-    val backgroundColor = if (isCurrent) color.copy(alpha = 0.12f) else colors.surfaceVariant.copy(alpha = 0.5f)
+    val backgroundColor = if (isCurrent) color.copy(alpha = 0.12f) else colors.surface
 
     Surface(
         shape = MaterialTheme.shapes.medium,

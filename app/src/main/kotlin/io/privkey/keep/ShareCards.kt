@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import io.privkey.keep.ui.components.KeepOutlinedButton
 import io.privkey.keep.uniffi.ShareInfo
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -93,21 +94,21 @@ fun NoShareCard(
                 Text(stringResource(R.string.share_cards_create_account))
             }
             Spacer(modifier = Modifier.height(8.dp))
-            OutlinedButton(onClick = onRecoverMnemonic, modifier = Modifier.fillMaxWidth()) {
+            KeepOutlinedButton(onClick = onRecoverMnemonic, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.share_cards_import_seed))
             }
             Spacer(modifier = Modifier.height(8.dp))
             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
             Spacer(modifier = Modifier.height(4.dp))
-            OutlinedButton(onClick = onImport, modifier = Modifier.fillMaxWidth()) {
+            KeepOutlinedButton(onClick = onImport, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.share_cards_import_frost))
             }
             Spacer(modifier = Modifier.height(8.dp))
-            OutlinedButton(onClick = onImportNsec, modifier = Modifier.fillMaxWidth()) {
+            KeepOutlinedButton(onClick = onImportNsec, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.share_cards_import_nsec))
             }
             Spacer(modifier = Modifier.height(8.dp))
-            OutlinedButton(onClick = onCreateGroup, modifier = Modifier.fillMaxWidth()) {
+            KeepOutlinedButton(onClick = onCreateGroup, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.share_cards_create_group))
             }
         }
