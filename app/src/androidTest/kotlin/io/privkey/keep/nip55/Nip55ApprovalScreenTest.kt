@@ -181,6 +181,11 @@ class Nip55ApprovalScreenTest {
         compose.waitForIdle()
         compose.onNodeWithText("bbb", substring = true).assertExists()
         compose.onNodeWithText(leftOut).performScrollTo().assertIsDisplayed()
+
+        request = signEvent("c".repeat(9_999) + "😀")
+        compose.waitForIdle()
+        val both = context.resources.getQuantityString(R.plurals.connections_nip55_content_left_out, 2, 2)
+        compose.onNodeWithText(both).performScrollTo().assertIsDisplayed()
     }
 
     @Test

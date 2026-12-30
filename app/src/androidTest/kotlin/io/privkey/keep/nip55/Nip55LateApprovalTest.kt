@@ -173,6 +173,7 @@ class Nip55LateApprovalTest {
             scenario.onActivity { activity ->
                 set(activity, "handler", AnsweringHandler())
                 set(activity, "storage", AndroidKeystoreStorage(context, requireUserAuth = false, prefsSuffix = SUFFIX))
+                clearRisk(activity)
                 // The answer is delivered on this thread, so it waits for this block to end.
                 Nip55Activity::class.java
                     .getDeclaredMethod("handleApprove", PermissionDuration::class.java, List::class.java, RelayAuthScope::class.java)
@@ -183,6 +184,14 @@ class Nip55LateApprovalTest {
             assertEquals(GROUP_HEX, scenario.result.resultData.getStringExtra("result"))
             // Closing a scenario whose activity is still finishing itself stalls for 45 seconds.
             compose.waitUntil(10_000) { scenario.state == Lifecycle.State.DESTROYED }
+        }
+    }
+
+    // Many requests within a minute, as other tests here send, ask for a fingerprint.
+    private fun clearRisk(activity: Nip55Activity) {
+        val gate = Nip55Activity::class.java.getDeclaredField("gate\$delegate").apply { isAccessible = true }.get(activity) as Lazy<*>
+        (gate.value as BatchConsentGate<*, *>).pending.forEach { item ->
+            checkNotNull(item).javaClass.getDeclaredField("risk").apply { isAccessible = true }.set(item, null)
         }
     }
 
