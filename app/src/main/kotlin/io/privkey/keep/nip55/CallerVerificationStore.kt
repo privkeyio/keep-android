@@ -94,7 +94,11 @@ class CallerVerificationStore(context: Context) {
         nonceStore.generate(packageName, SystemClock.elapsedRealtime().toULong())
 
     fun consumeNonce(nonce: String): NonceResult =
-        nonceStore.consume(nonce, SystemClock.elapsedRealtime().toULong()).toNonceResult()
+        if (!nonce.isValidUnicode()) {
+            NonceResult.Invalid
+        } else {
+            nonceStore.consume(nonce, SystemClock.elapsedRealtime().toULong()).toNonceResult()
+        }
 
     fun cleanupExpiredNonces() = nonceStore.cleanupExpired(SystemClock.elapsedRealtime().toULong())
 

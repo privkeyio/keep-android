@@ -53,7 +53,7 @@ const val KIND_NIP42_AUTH = 22242
 internal fun rememberedDuration(requestType: Nip55RequestType, eventKind: Int?, relay: String, duration: PermissionDuration): PermissionDuration =
     if (isRelayAuth(requestType, eventKind) && relay == RELAY_NONE || isUnreadableEvent(requestType, eventKind)) PermissionDuration.JUST_THIS_TIME else duration
 
-// A batch row does not show a relay auth's relay, so a batch choice about one is
+// A batch offers no relay scope to pick, so a batch choice about a relay auth is
 // never remembered either.
 internal fun batchDuration(requestType: Nip55RequestType, eventKind: Int?, duration: PermissionDuration): PermissionDuration =
     if (isRelayAuth(requestType, eventKind) || isUnreadableEvent(requestType, eventKind)) PermissionDuration.JUST_THIS_TIME else duration

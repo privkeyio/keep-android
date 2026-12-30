@@ -1,5 +1,6 @@
 package io.privkey.keep.nip55
 
+import android.os.SystemClock
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.Composable
@@ -564,6 +565,177 @@ class Nip55ApprovalScreenTest {
     @Test
     fun batch_withAnEventWhoseKindCannotBeRead_doesNotOfferToRememberTheChoice() {
         assertEquals(0, batchRememberChoiceCount(listOf(signEventRequest(), signEventRequest().copy(id = "req-2", content = UNREADABLE_EVENT))))
+    }
+
+    private fun event(kind: Int, vararg tags: List<String>) = signEventRequest().copy(
+        content = JSONObject().put("kind", kind).put("content", "").put("tags", JSONArray(tags.map { JSONArray(it) })).toString()
+    )
+
+    private fun shows(text: String) = compose.onNodeWithText(text).performScrollTo().assertIsDisplayed()
+
+    @Test
+    fun anHttpLogin_showsItsAddressAndMethod() {
+        show(event(27235, listOf("u", "https://ok.example/a\nb\u05D0"), listOf("method", "GET")))
+        shows("https://ok.example/a\\u000ab\\u05d0")
+        shows("GET")
+    }
+
+    @Test
+    fun anHttpLogin_withSeveralAddresses_listsThemAndWarns() {
+        show(event(27235, listOf("u", "https://ok.example/a"), listOf("U", "https://other.example/"), listOf("method", "GET")))
+        shows("1. https://ok.example/a\n2. https://other.example/")
+        shows(context.getString(R.string.connections_nip55_http_repeated, 2))
+    }
+
+    @Test
+    fun anHttpLogin_withNoAddress_saysSo() {
+        show(event(27235, listOf("u", " "), listOf("method")))
+        compose.onNodeWithText(text(R.string.connections_nip46_http_url)).assertExists()
+        compose.onAllNodesWithText(text(R.string.connections_nip46_http_unspecified)).assertCountEquals(2)
+    }
+
+    @Test
+    fun aRelayLogin_namesItsRelayOrSaysItCannotBeRead() {
+        var verified by mutableStateOf(false)
+        var request by mutableStateOf(relayAuthRequest("wss://relay.example.com"))
+        compose.setContent {
+            KeepAndroidTheme {
+                ApprovalScreen(request, "com.example.client", verified, onApprove = { _, _, _ -> }, onReject = { _, _ -> })
+            }
+        }
+        shows("relay.example.com")
+        request = relayAuthRequest("https://relay.example.com")
+        verified = true
+        compose.waitForIdle()
+        shows(text(R.string.connections_nip55_relay_unreadable))
+    }
+
+    @Test
+    fun everyTag_isShownAsSigned() {
+        show(event(5, listOf("a", "30023:ab:my/post"), listOf("k", "30023"), listOf("x", "one\n[\"a\",\"two\"]"), listOf("d", "a\u202Eb"), listOf("t", "\u05D0", "1"), listOf("split", "\u0662\u0660", "\u0669")))
+        shows(context.getString(R.string.connections_nip55_tags_label, 6))
+        shows("""
+            1. ["a","30023:ab:my/post"]
+            2. ["k","30023"]
+            3. ["x","one\n[\"a\",\"two\"]"]
+            4. ["d","a${"\uFFFD"}b"]
+            5. ["t",${"\u2068\"\u05D0\"\u2069"},"1"]
+            6. ["split",${"\u2068\"\u0662\u0660\"\u2069"},${"\u2068\"\u0669\"\u2069"}]
+        """.trimIndent())
+    }
+
+    // As many and as large as the core signs, with the one that matters last.
+    @Test
+    fun theLastTagOfTheLargestEvent_canBeRead() {
+        val tags = Array(1_000) { listOf("p", "%064x".format(it), "wss://relay.example.com/${"x".repeat(20)}") }
+        tags[999] = listOf("a", "30023:ab:the-last-one")
+        val largest = event(5, *tags)
+        assertTrue(largest.content.length in 110_000..131_072)
+        show(largest)
+        val opened = SystemClock.elapsedRealtime()
+        compose.onNodeWithText(text(R.string.connections_nip55_show_more)).performScrollTo().performClick()
+        compose.onNodeWithText("1000. [\"a\",\"30023:ab:the-last-one\"]", substring = true).assertExists()
+        val took = SystemClock.elapsedRealtime() - opened
+        assertTrue("took $took ms", took < 5_000)
+        compose.onNodeWithText("larger than Keep can sign", substring = true).assertDoesNotExist()
+    }
+
+    // The form that grows the most when written out, at exactly the size the core still signs.
+    @Test
+    fun everyTagOfTheLongestEventOnScreen_isShown() {
+        val values = List(1_000) { if (it < 788) 26 else 25 }
+        val tags = values.joinToString(",") { count -> List(count) { "\"\u05D0\"" }.joinToString(",", "[", "]") }
+        val event = """{"kind":5,"content":"","tags":[$tags]}"""
+        assertTrue("${event.toByteArray().size} bytes", event.toByteArray().size in 128_000..131_072)
+        assertEquals(1_000, parseEventPreview(event)?.shownTags?.size)
+    }
+
+    // A tag cut in the middle of a character used to lose the address, the method and every tag.
+    @Test
+    fun aLongTagThatIsNoKey_doesNotHideTheOthers() {
+        for (name in listOf("p", "e")) {
+            val preview = parseEventPreview(event(27235, listOf(name, "a".repeat(1_023) + "\uD83D\uDE00"), listOf("u", "https://ok.example/")).content)
+            assertEquals(name, listOf("https://ok.example/"), preview?.httpUrls)
+            assertEquals(name, 2, preview?.shownTags?.size)
+        }
+    }
+
+    @Test
+    fun anHttpLogin_withSeveralLongAddresses_givesBothWarnings() {
+        show(event(27235, listOf("u", "a".repeat(10_001)), listOf("u", "b")))
+        shows(context.getString(R.string.connections_nip55_http_repeated, 2) + "\n" + context.resources.getQuantityString(R.plurals.connections_nip55_content_left_out, 1, 1))
+    }
+
+    @Test
+    fun anEventTooLargeToSign_isBoundedAndSaysSo() {
+        val urls = List(50_000) { "[\"u\",\"x\"]" }.joinToString(",")
+        val huge = signEventRequest().copy(content = """{"kind":27235,"content":"","tags":[$urls]}""")
+        val started = SystemClock.elapsedRealtime()
+        show(huge)
+        compose.waitForIdle()
+        val took = SystemClock.elapsedRealtime() - started
+        assertTrue("took $took ms", took < 5_000)
+        shows(context.resources.getQuantityString(R.plurals.connections_nip55_tags_left_out, 49_000, 49_000))
+        val long = checkNotNull(parseEventPreview(event(1, listOf("t", "a"), listOf("x", "b".repeat(200_000)), listOf("t", "c")).content))
+        assertEquals(listOf("1. [\"t\",\"a\"]"), long.shownTags)
+        assertEquals(3, long.tagCount)
+    }
+
+    // Half of a character cannot reach the core, which would end the app.
+    @Test
+    fun aBrokenCharacterInATag_doesNotEndTheScreen() {
+        val id = "ab".repeat(32)
+        show(signEventRequest().copy(content = """{"kind":1,"content":"","tags":[["e","$id","\ud800"]]}"""))
+        compose.onNodeWithText(text(R.string.connections_nip55_events_label)).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun aRelayHostTooLongToBeOne_isUnreadable() {
+        show(relayAuthRequest("wss://" + "a".repeat(5_000)))
+        shows(text(R.string.connections_nip55_relay_unreadable))
+    }
+
+    @Test
+    fun anEventWithNoTags_showsNoTagSection() {
+        show(signEventRequest())
+        compose.onNodeWithText(context.getString(R.string.connections_nip55_tags_label, 0)).assertDoesNotExist()
+    }
+
+    @Test
+    fun aV3Encryption_showsItsScopeExactly() {
+        val v3 = signEventRequest().copy(requestType = Nip55RequestType.NIP44_V3_ENCRYPT, content = "hi", kind = 1u, scope = "wallet")
+        var request by mutableStateOf(v3)
+        compose.setContent {
+            KeepAndroidTheme {
+                ApprovalScreen(request, "com.example.client", true, onApprove = { _, _, _ -> }, onReject = { _, _ -> })
+            }
+        }
+        shows("\"wallet\"")
+        request = v3.copy(scope = " ")
+        compose.waitForIdle()
+        shows("\" \"")
+        request = v3.copy(scope = "")
+        compose.waitForIdle()
+        shows(text(R.string.connections_nip55_scope_none))
+    }
+
+    @Test
+    fun aBatch_showsWhatEachRequestIsForAndCanBeExpanded() {
+        val long = signEvent((1..9).joinToString("\n") { "line $it" })
+        compose.setContent {
+            KeepAndroidTheme {
+                BatchApprovalScreen(
+                    listOf(event(27235, listOf("u", "https://ok.example/a"), listOf("method", "GET")), relayAuthRequest("wss://relay.example.com"), long),
+                    "com.example.client", true, onApprove = { }, onReject = { }
+                )
+            }
+        }
+        shows("https://ok.example/a")
+        shows("GET")
+        shows("1. [\"u\",\"https://ok.example/a\"]\n2. [\"method\",\"GET\"]")
+        shows("relay.example.com")
+        compose.onNodeWithText(text(R.string.connections_nip55_show_more)).performScrollTo().performClick()
+        shows(text(R.string.connections_nip55_show_less))
     }
 
     private companion object {

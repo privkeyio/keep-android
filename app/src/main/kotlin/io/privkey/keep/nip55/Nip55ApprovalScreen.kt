@@ -19,6 +19,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import android.graphics.drawable.Drawable
@@ -38,6 +39,7 @@ import io.privkey.keep.uniffi.nip55ExtractRelayHost
 import io.privkey.keep.uniffi.nip55ParsePermissions
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 
 internal fun Nip55RequestType.displayName(context: android.content.Context): String = context.getString(
     when (this) {
@@ -94,20 +96,37 @@ internal data class EventPreview(
     val pTags: List<String>,
     val eTags: List<Pair<String, String?>>,
     val tTags: List<String>,
-    val recipientPubkey: String?
+    val recipientPubkey: String?,
+    /** How many tags the event has, of which [shownTags] are written out. */
+    val tagCount: Int,
+    /** Tags as signed, numbered and in JSON, so nothing in one can pass for another. */
+    val shownTags: List<String>,
+    /** What an HTTP login is for. A verifier may read any one of a repeated tag, so all are kept. */
+    val httpUrls: List<String>,
+    val httpMethods: List<String>
 )
 
-private const val MAX_TAG_COUNT = 500
+private const val KIND_HTTP_AUTH = 27235
 private const val MAX_TAG_VALUE_LENGTH = 1024
+
+// The core signs no event with more tags, or of more than 128 KB. Written out that is at most 6/5
+// as long, from isolating one-letter Hebrew values, and the numbering. So every tag of an event
+// that can be signed is shown.
+private const val MAX_TAGS = 1000
+private const val MAX_SHOWN_TAGS = 170_000
 private const val MAX_SHOWN_CONTENT = 10_000
 private const val COLLAPSED_LINES = 5
+private const val COLLAPSED_LENGTH = 2_000
+
+// Longer than any host name with a port.
+private const val MAX_RELAY_HOST = 260
 private const val BATCH_LINES = 2
 
 // Never half of a character that takes two.
-private fun shownLength(content: String): Int = when {
-    content.length <= MAX_SHOWN_CONTENT -> content.length
-    content[MAX_SHOWN_CONTENT - 1].isHighSurrogate() -> MAX_SHOWN_CONTENT - 1
-    else -> MAX_SHOWN_CONTENT
+private fun shownLength(content: String, limit: Int = MAX_SHOWN_CONTENT): Int = when {
+    content.length <= limit -> content.length
+    content[limit - 1].isHighSurrogate() -> limit - 1
+    else -> limit
 }
 
 private fun sanitizeTTag(value: String): String =
@@ -123,9 +142,9 @@ private val JOINERS = setOf(ZERO_WIDTH_NON_JOINER, ZERO_WIDTH_JOINER, 0xFE0E, EM
  * The start of [content] with every character that is invisible or reorders the text replaced
  * by a visible mark, so nothing being signed is left out unseen.
  */
-internal fun shownContent(content: String): String = buildString {
+internal fun shownContent(content: String, limit: Int = MAX_SHOWN_CONTENT): String = buildString {
     var previous = 0
-    content.take(shownLength(content)).codePoints().forEach { cp ->
+    content.take(shownLength(content, limit)).codePoints().forEach { cp ->
         val hidden = when (cp) {
             '\n'.code, '\t'.code -> false
             in JOINERS -> previous in JOINERS && !(previous == EMOJI_STYLE && cp == ZERO_WIDTH_JOINER)
@@ -141,6 +160,42 @@ internal fun shownContent(content: String): String = buildString {
 // A NIP-44 v3 kind can be larger than an Int, which turns it negative.
 private fun kindName(context: android.content.Context, kind: Int): String =
     if (kind < 0) context.getString(R.string.event_kind_unknown, kind.toUInt().toLong()) else EventKind.displayName(context, kind)
+
+/** [value] in JSON, which escapes line breaks and quotes, with whatever is still hidden marked. */
+private fun shownJson(value: Any?): String {
+    // It also escapes every slash, needlessly.
+    val json = JSONArray().put(value).toString().removeSurrounding("[", "]").replace("\\/", "/")
+    val shown = shownContent(json, MAX_SHOWN_TAGS)
+    // Kept apart from its neighbors, which it would otherwise be drawn in reverse order with.
+    val rightToLeft = shown.codePoints().anyMatch { Character.getDirectionality(it) in RIGHT_TO_LEFT }
+    return if (rightToLeft) "\u2068$shown\u2069" else shown
+}
+
+private val RIGHT_TO_LEFT = setOf(
+    Character.DIRECTIONALITY_RIGHT_TO_LEFT,
+    Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC,
+    Character.DIRECTIONALITY_ARABIC_NUMBER
+)
+
+/** Tag [number], or null when it is longer than [room]. */
+private fun shownTag(number: Int, tag: Any?, room: Int): String? {
+    if (tag !is JSONArray) return "$number. ${shownJson(tag)}".takeIf { it.length <= room }
+    val line = StringBuilder("$number. [")
+    for (i in 0 until tag.length()) {
+        if (i > 0) line.append(',')
+        line.append(shownJson(tag.opt(i)))
+        if (line.length > room) return null
+    }
+    return line.append(']').toString()
+}
+
+/** An address or method as it is. A valid one is plain ASCII, so anything else is written as a code. */
+private fun shownHttp(value: String): String = buildString {
+    value.take(shownLength(value)).forEach { if (it in ' '..'~' && it != '\\') append(it) else append("\\u%04x".format(Locale.ROOT, it.code)) }
+}
+
+private fun relayHost(request: Nip55Request, kind: Int?): String? =
+    if (isRelayAuth(request.requestType, kind)) nip55ExtractRelayHost(request.content)?.takeIf { it.length <= MAX_RELAY_HOST } else null
 
 /** The other side of an encryption, or null for a request that does not use one. */
 @Composable
@@ -159,6 +214,9 @@ private fun Nip55Request.otherParty(): Pair<String, String>? {
     return stringResource(label) to value
 }
 
+/** The core throws on text that is not valid, which would lose the whole preview. */
+private fun isKey(value: String): Boolean = value.length == 64 && value.isValidUnicode() && isHex64(value)
+
 internal fun parseEventPreview(eventJson: String): EventPreview? = runCatching {
     val json = JSONObject(eventJson)
     val kind = json.optInt("kind", -1).takeIf { it in 0..65535 } ?: return@runCatching null
@@ -168,18 +226,29 @@ internal fun parseEventPreview(eventJson: String): EventPreview? = runCatching {
     val eTags = mutableListOf<Pair<String, String?>>()
     val tTags = mutableListOf<String>()
 
-    val tagCount = minOf(tagsArray.length(), MAX_TAG_COUNT)
-    for (i in 0 until tagCount) {
+    val shownTags = mutableListOf<String>()
+    var room = MAX_SHOWN_TAGS
+    val httpUrls = mutableListOf<String>()
+    val httpMethods = mutableListOf<String>()
+
+    for (i in 0 until minOf(tagsArray.length(), MAX_TAGS)) {
+        val line = shownTag(i + 1, tagsArray.opt(i), room) ?: break
+        shownTags.add(line)
+        room -= line.length
         val tag = tagsArray.optJSONArray(i) ?: continue
+        if (kind == KIND_HTTP_AUTH) when (tag.optString(0).lowercase(Locale.ROOT)) {
+            "u" -> httpUrls.add(tag.optString(1))
+            "method" -> httpMethods.add(tag.optString(1))
+        }
         if (tag.length() < 2) continue
-        val tagValue = tag.optString(1).take(MAX_TAG_VALUE_LENGTH)
+        val tagValue = tag.optString(1)
         when (tag.optString(0)) {
-            "p" -> if (isHex64(tagValue)) pTags.add(tagValue)
-            "e" -> if (isHex64(tagValue)) {
-                val relay = tag.optString(2).takeIf { it.isNotEmpty() }
+            "p" -> if (isKey(tagValue)) pTags.add(tagValue)
+            "e" -> if (isKey(tagValue)) {
+                val relay = tag.optString(2).take(MAX_TAG_VALUE_LENGTH).takeIf { it.isNotEmpty() && it.isValidUnicode() }
                 eTags.add(tagValue to relay)
             }
-            "t" -> sanitizeTTag(tagValue).takeIf { it.isNotEmpty() }?.let { tTags.add(it) }
+            "t" -> sanitizeTTag(tagValue.take(MAX_TAG_VALUE_LENGTH)).takeIf { it.isNotEmpty() }?.let { tTags.add(it) }
         }
     }
 
@@ -189,7 +258,11 @@ internal fun parseEventPreview(eventJson: String): EventPreview? = runCatching {
         pTags = pTags,
         eTags = eTags,
         tTags = tTags,
-        recipientPubkey = pTags.firstOrNull()
+        recipientPubkey = pTags.firstOrNull(),
+        tagCount = tagsArray.length(),
+        shownTags = shownTags,
+        httpUrls = httpUrls,
+        httpMethods = httpMethods
     )
 }.getOrNull()
 
@@ -217,7 +290,7 @@ fun ApprovalScreen(
         val shownKind = eventPreview?.kind ?: eventKind
         // Kind-22242 (NIP-42) relay auth: let the user scope the grant to this relay or all.
         val relayAuthHost = remember(request) {
-            if (isRelayAuth(request.requestType, eventKind)) nip55ExtractRelayHost(request.content) else null
+            relayHost(request, eventKind)
         }
         // A relay auth whose relay cannot be read has nothing to scope a remembered
         // choice to, so it is only ever answered once.
@@ -493,7 +566,7 @@ fun BatchApprovalScreen(
     // Afresh for each batch, as for a single request.
     key(requests, callerPackage) {
         var isLoading by remember { mutableStateOf(false) }
-        // A batch row does not show a relay auth's relay, so no choice about one is
+        // A batch offers no relay scope to pick, so no choice about a relay auth is
         // remembered from here.
         val anyAnsweredOnce = remember(requests) {
             requests.any { isRelayAuth(it.requestType, it.eventKind()) || isUnreadableEvent(it.requestType, it.eventKind()) }
@@ -585,11 +658,7 @@ private fun BatchRequestRow(index: Int, request: Nip55Request) {
             DetailRow(label, value, MaterialTheme.typography.bodySmall)
         }
 
-        val content = eventPreview?.content ?: request.content
-        if (content.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(4.dp))
-            AppContentBox(remember(content) { shownContent(content) }, MaterialTheme.typography.bodySmall, BATCH_LINES)
-        }
+        DecidingDetails(request, eventPreview, BATCH_LINES)
     }
 }
 
@@ -776,12 +845,7 @@ private fun RequestDetailsCard(request: Nip55Request, eventPreview: EventPreview
 
             eventPreview?.let { EventTagsSection(it) }
 
-            // Last and in a box of its own, so what the app wrote cannot pass for the rows above.
-            val content = eventPreview?.content ?: request.content
-            if (content.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(12.dp))
-                ExpandableContentSection(content)
-            }
+            DecidingDetails(request, eventPreview, COLLAPSED_LINES)
         }
     }
 }
@@ -828,32 +892,118 @@ private fun EventTagsSection(preview: EventPreview) {
     }
 }
 
+/**
+ * What else the answer covers. Last and in boxes of their own, so what the app wrote cannot
+ * pass for the rows above.
+ */
 @Composable
-private fun ExpandableContentSection(content: String) {
-    var expanded by remember(content) { mutableStateOf(false) }
-    var isCut by remember(content) { mutableStateOf(false) }
-    val shown = remember(content) { shownContent(content) }
-    val leftOut = content.length - shownLength(content)
+private fun DecidingDetails(request: Nip55Request, eventPreview: EventPreview?, collapsedLines: Int) {
+    val gap = if (collapsedLines == BATCH_LINES) 4.dp else 12.dp
+
+    val eventKind = remember(request) { request.eventKind() }
+    if (isRelayAuth(request.requestType, eventKind)) {
+        val host = remember(request) { relayHost(request, eventKind) }
+        Spacer(modifier = Modifier.height(gap))
+        DetailRow(
+            stringResource(R.string.connections_nip55_relay_label),
+            host ?: stringResource(R.string.connections_nip55_relay_unreadable),
+            MaterialTheme.typography.bodyMedium
+        )
+    }
+    if (eventPreview?.kind == KIND_HTTP_AUTH) {
+        Spacer(modifier = Modifier.height(gap))
+        HttpTarget(stringResource(R.string.connections_nip46_http_url), eventPreview.httpUrls, collapsedLines)
+        Spacer(modifier = Modifier.height(gap))
+        HttpTarget(stringResource(R.string.connections_nip46_http_method), eventPreview.httpMethods, collapsedLines)
+    }
+    if (request.requestType.isNip44V3()) {
+        val scope = request.scope.orEmpty()
+        Spacer(modifier = Modifier.height(gap))
+        // Quoted, as a scope of only spaces is not the same as none.
+        if (scope.isEmpty()) {
+            DetailRow(stringResource(R.string.connections_nip55_scope_label), stringResource(R.string.connections_nip55_scope_none), MaterialTheme.typography.bodyMedium)
+        } else {
+            ExpandableText(stringResource(R.string.connections_nip55_scope_label), remember(scope) { shownJson(scope) }, collapsedLines)
+        }
+    }
+    if (eventPreview != null && eventPreview.tagCount > 0) {
+        val leftOut = eventPreview.tagCount - eventPreview.shownTags.size
+        Spacer(modifier = Modifier.height(gap))
+        ExpandableText(
+            stringResource(R.string.connections_nip55_tags_label, eventPreview.tagCount),
+            remember(eventPreview) { eventPreview.shownTags.joinToString("\n") },
+            collapsedLines,
+            if (leftOut > 0) pluralStringResource(R.plurals.connections_nip55_tags_left_out, leftOut, leftOut) else null
+        )
+    }
+    val content = eventPreview?.content ?: request.content
+    if (content.isNotEmpty()) {
+        val leftOut = content.length - shownLength(content)
+        Spacer(modifier = Modifier.height(gap))
+        ExpandableText(
+            stringResource(R.string.connections_nip55_content_label),
+            remember(content) { shownContent(content) },
+            collapsedLines,
+            if (leftOut > 0) pluralStringResource(R.plurals.connections_nip55_content_left_out, leftOut, leftOut) else null,
+            leftToRight = false
+        )
+    }
+}
+
+/** One box however many there are, so an app cannot fill the screen with them. */
+@Composable
+private fun HttpTarget(label: String, values: List<String>, collapsedLines: Int) {
+    val shown = remember(values) {
+        if (values.size == 1) shownHttp(values[0]) else values.withIndex().joinToString("\n") { (i, value) -> "${i + 1}. ${shownHttp(value)}" }
+    }
+    if (values.all { it.isBlank() }) {
+        DetailRow(label, stringResource(R.string.connections_nip46_http_unspecified), MaterialTheme.typography.bodyMedium)
+    } else {
+        val leftOut = values.sumOf { it.length - shownLength(it) }
+        ExpandableText(
+            label,
+            shown,
+            collapsedLines,
+            listOfNotNull(
+                if (values.size > 1) stringResource(R.string.connections_nip55_http_repeated, values.size) else null,
+                if (leftOut > 0) pluralStringResource(R.plurals.connections_nip55_content_left_out, leftOut, leftOut) else null
+            ).joinToString("\n").ifEmpty { null }
+        )
+    }
+}
+
+/** What the app wrote, cut to [collapsedLines] until opened. [warning] shows either way. */
+@Composable
+private fun ExpandableText(label: String, shown: String, collapsedLines: Int, warning: String? = null, leftToRight: Boolean = true) {
+    var expanded by remember(shown) { mutableStateOf(false) }
+    var overflows by remember(shown) { mutableStateOf(false) }
+    // A long text is only laid out in full when asked for.
+    val start = remember(shown) { shown.take(shownLength(shown, COLLAPSED_LENGTH)) }
+    val style = MaterialTheme.typography.bodyMedium
 
     Text(
-        text = stringResource(R.string.connections_nip55_content_label),
+        text = label,
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
     Spacer(modifier = Modifier.height(4.dp))
-    AppContentBox(shown, MaterialTheme.typography.bodyMedium, if (expanded) Int.MAX_VALUE else COLLAPSED_LINES) {
+    AppContentBox(
+        if (expanded) shown else start,
+        if (leftToRight) style.copy(textDirection = TextDirection.Ltr) else style,
+        if (expanded) Int.MAX_VALUE else collapsedLines
+    ) {
         // Measured, as line breaks can hide the end of a text of any length.
-        if (!expanded) isCut = it.hasVisualOverflow
+        if (!expanded) overflows = it.hasVisualOverflow
     }
-    if (leftOut > 0) {
+    if (warning != null) {
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = pluralStringResource(R.plurals.connections_nip55_content_left_out, leftOut, leftOut),
+            text = warning,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error
         )
     }
-    if (isCut) {
+    if (overflows || start.length < shown.length) {
         TextButton(
             onClick = { expanded = !expanded },
             contentPadding = PaddingValues(0.dp),

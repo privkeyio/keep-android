@@ -198,7 +198,7 @@ class Nip55Activity : FragmentActivity() {
         }
 
         val rawId = intent.getStringExtra("id")
-        if (rawId != null && rawId.length > MAX_EXTRA_LENGTH) return finishWithError("Invalid request")
+        if (rawId != null && (rawId.length > MAX_EXTRA_LENGTH || !rawId.isValidUnicode())) return finishWithError("Invalid request")
         val uriStr = intent.data?.let { uri ->
             if (uri.scheme != "nostrsigner") return finishWithError("Invalid URI scheme")
             uri.toString()
@@ -420,10 +420,14 @@ class Nip55Activity : FragmentActivity() {
         } else {
             runCatching { h.parseIntentUri(uri) }.getOrNull()
         } ?: return null
+        if (!parsed.isValidUnicode() || parsed.scope.orEmpty().length > MAX_EXTRA_LENGTH) return null
 
         if (BuildConfig.DEBUG) Log.d(TAG, "Parsed request: type=${parsed.requestType.name}, contentLen=${parsed.content.length}, pubkey=${parsed.pubkey?.take(8)}")
         return parsed
     }
+
+    private fun Nip55Request.isValidUnicode(): Boolean =
+        listOfNotNull(content, pubkey, returnType, compressionType, callbackUrl, id, currentUser, permissions, scope).all { it.isValidUnicode() }
 
     private fun parseRequestFromExtras(intent: Intent, uri: String): Nip55Request? {
         val extras = intent.extras ?: return null
