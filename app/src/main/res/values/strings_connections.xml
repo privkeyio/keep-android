@@ -349,8 +349,14 @@
     <string name="connections_nip55_batch_auth_subtitle">%1$d signing requests</string>
     <string name="connections_nip55_type_label">Type</string>
     <string name="connections_nip55_recipient_label">Recipient</string>
+    <string name="connections_nip55_conversation_label">Conversation with</string>
+    <string name="connections_nip55_invalid_key">Not a valid key</string>
     <string name="connections_nip55_event_kind_label">Event Kind</string>
     <string name="connections_nip55_content_label">Content</string>
+    <plurals name="connections_nip55_content_left_out">
+        <item quantity="one">%1$d more character is not shown here.</item>
+        <item quantity="other">%1$d more characters are not shown here.</item>
+    </plurals>
     <string name="connections_nip55_show_less">Show less</string>
     <string name="connections_nip55_show_more">Show more</string>
     <string name="connections_nip55_references">References</string>

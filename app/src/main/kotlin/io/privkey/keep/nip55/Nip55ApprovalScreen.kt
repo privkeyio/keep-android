@@ -1,5 +1,6 @@
 package io.privkey.keep.nip55
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -10,7 +11,9 @@ import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
@@ -92,10 +95,42 @@ internal data class EventPreview(
 
 private const val MAX_TAG_COUNT = 500
 private const val MAX_TAG_VALUE_LENGTH = 1024
-private const val MAX_CONTENT_LENGTH = 10_000
+private const val MAX_SHOWN_CONTENT = 10_000
+private const val COLLAPSED_LINES = 5
+private const val BATCH_LINES = 2
 
 private fun sanitizeTTag(value: String): String =
-    value.filterNot { it.isISOControl() || it in '\u2000'..'\u200F' || it in '\u2028'..'\u202F' || it in '\uFFF0'..'\uFFFF' }
+    value.filterNot { it.isISOControl() || it.category == CharCategory.FORMAT || it in '\u2000'..'\u200F' || it in '\u2028'..'\u202F' || it in '\uFFF0'..'\uFFFF' }
+
+/**
+ * The start of [content] with every character that is invisible or reorders the text replaced
+ * by a visible mark, so nothing being signed is left out unseen. The joiners stay: emoji and
+ * several scripts need them.
+ */
+internal fun shownContent(content: String): String = buildString {
+    content.take(MAX_SHOWN_CONTENT).codePoints().forEach { cp ->
+        val hidden = cp != '\n'.code && cp != '\t'.code && cp != 0x200C && cp != 0x200D &&
+            (Character.isISOControl(cp) || Character.getType(cp) == Character.FORMAT.toInt())
+        if (hidden) append('\uFFFD') else appendCodePoint(cp)
+    }
+}
+
+/** The other side of an encryption, or null for a request that does not use one. */
+@Composable
+private fun Nip55Request.otherParty(): Pair<String, String>? {
+    val label = when (requestType) {
+        Nip55RequestType.NIP04_ENCRYPT, Nip55RequestType.NIP44_ENCRYPT, Nip55RequestType.NIP44_V3_ENCRYPT ->
+            R.string.connections_nip55_recipient_label
+        Nip55RequestType.NIP04_DECRYPT, Nip55RequestType.NIP44_DECRYPT, Nip55RequestType.NIP44_V3_DECRYPT ->
+            R.string.connections_nip55_conversation_label
+        Nip55RequestType.GET_PUBLIC_KEY, Nip55RequestType.SIGN_EVENT, Nip55RequestType.DECRYPT_ZAP_EVENT -> return null
+    }
+    val key = pubkey ?: return null
+    // The core also takes a compressed key, which has its parity in front.
+    val xOnly = if (key.length == 66 && (key.startsWith("02") || key.startsWith("03"))) key.drop(2) else key
+    val value = if (isHex64(xOnly)) formatPubkeyDisplay(xOnly) else stringResource(R.string.connections_nip55_invalid_key)
+    return stringResource(label) to value
+}
 
 internal fun parseEventPreview(eventJson: String): EventPreview? = runCatching {
     val json = JSONObject(eventJson)
@@ -123,7 +158,7 @@ internal fun parseEventPreview(eventJson: String): EventPreview? = runCatching {
 
     EventPreview(
         kind = kind,
-        content = json.optString("content", "").take(MAX_CONTENT_LENGTH),
+        content = json.optString("content", ""),
         pTags = pTags,
         eTags = eTags,
         tTags = tTags,
@@ -148,13 +183,15 @@ fun ApprovalScreen(
     val eventPreview = remember(request) {
         if (request.requestType == Nip55RequestType.SIGN_EVENT) parseEventPreview(request.content) else null
     }
+    val eventKind = remember(request) { request.eventKind() }
+    val shownKind = eventPreview?.kind ?: eventKind
     // Kind-22242 (NIP-42) relay auth: let the user scope the grant to this relay or all.
     val relayAuthHost = remember(request) {
-        if (isRelayAuth(request.requestType, request.eventKind())) nip55ExtractRelayHost(request.content) else null
+        if (isRelayAuth(request.requestType, eventKind)) nip55ExtractRelayHost(request.content) else null
     }
     // A relay auth whose relay cannot be read has nothing to scope a remembered
     // choice to, so it is only ever answered once.
-    val unreadableRelayAuth = isRelayAuth(request.requestType, request.eventKind()) && relayAuthHost == null
+    val unreadableRelayAuth = isRelayAuth(request.requestType, eventKind) && relayAuthHost == null
     val canRememberChoice = (callerVerified || showFirstUseWarning) && callerPackage != null && !unreadableRelayAuth
     var relayScope by remember { mutableStateOf(RelayAuthScope.SPECIFIC) }
     // A client MAY pre-declare a permission bundle alongside get_public_key; the
@@ -178,6 +215,7 @@ fun ApprovalScreen(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
+            .navigationBarsPadding()
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -221,7 +259,7 @@ fun ApprovalScreen(
                 .weight(1f, fill = false)
                 .verticalScroll(contentScrollState)
         ) {
-            RequestDetailsCard(request, eventPreview)
+            RequestDetailsCard(request, eventPreview, shownKind)
 
             if (relayAuthHost != null && canRememberChoice) {
                 Spacer(modifier = Modifier.height(16.dp))
@@ -240,7 +278,7 @@ fun ApprovalScreen(
             DurationSelector(
                 selectedDuration = selectedDuration,
                 onDurationSelected = { selectedDuration = it },
-                isSensitiveKind = (eventPreview != null && isSensitiveKind(eventPreview.kind)) || bundleHasSensitiveKind
+                isSensitiveKind = shownKind?.let { isSensitiveKind(it) } == true || bundleHasSensitiveKind
             )
         }
 
@@ -374,6 +412,7 @@ fun BatchApprovalScreen(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
+            .navigationBarsPadding()
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -474,10 +513,10 @@ private fun BatchRequestRow(index: Int, request: Nip55Request) {
         Spacer(modifier = Modifier.height(2.dp))
         Text(text = request.requestType.displayName(context), style = MaterialTheme.typography.bodyLarge)
 
-        if (eventPreview != null) {
+        (eventPreview?.kind ?: request.eventKind())?.let { kind ->
             Spacer(modifier = Modifier.height(4.dp))
-            DetailRow(stringResource(R.string.connections_nip55_event_kind_label), EventKind.displayName(context, eventPreview.kind))
-            sensitiveKindWarning(eventPreview.kind)?.let { warning ->
+            DetailRow(stringResource(R.string.connections_nip55_event_kind_label), EventKind.displayName(context, kind))
+            sensitiveKindWarning(kind)?.let { warning ->
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = warning,
@@ -485,28 +524,22 @@ private fun BatchRequestRow(index: Int, request: Nip55Request) {
                     color = MaterialTheme.colorScheme.error
                 )
             }
-            if (eventPreview.content.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = eventPreview.content,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        } else if (request.content.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = request.content,
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
         }
 
-        request.pubkey?.let { pk ->
+        request.otherParty()?.let { (label, value) ->
             Spacer(modifier = Modifier.height(4.dp))
-            DetailRow(stringResource(R.string.connections_nip55_recipient_label), formatPubkeyDisplay(pk), MaterialTheme.typography.bodySmall)
+            DetailRow(label, value, MaterialTheme.typography.bodySmall)
+        }
+
+        val content = eventPreview?.content ?: request.content
+        if (content.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = remember(content) { shownContent(content) },
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = BATCH_LINES,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -678,35 +711,39 @@ private fun WarningCard(
 }
 
 @Composable
-private fun RequestDetailsCard(request: Nip55Request, eventPreview: EventPreview?) {
+private fun RequestDetailsCard(request: Nip55Request, eventPreview: EventPreview?, kind: Int?) {
     val context = LocalContext.current
 
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp)) {
             DetailRow(stringResource(R.string.connections_nip55_type_label), request.requestType.displayName(context))
 
-            if (eventPreview != null) {
-                EventPreviewSection(eventPreview)
-            } else if (request.content.isNotEmpty()) {
+            kind?.let { KindSection(it) }
+
+            request.otherParty()?.let { (label, value) ->
                 Spacer(modifier = Modifier.height(12.dp))
-                ExpandableContentSection(request.content)
+                DetailRow(label, value, MaterialTheme.typography.bodyMedium)
             }
 
-            request.pubkey?.let { pk ->
+            eventPreview?.let { EventTagsSection(it) }
+
+            // Last and in a box of its own, so what the app wrote cannot pass for the rows above.
+            val content = eventPreview?.content ?: request.content
+            if (content.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(12.dp))
-                DetailRow(stringResource(R.string.connections_nip55_recipient_label), formatPubkeyDisplay(pk), MaterialTheme.typography.bodyMedium)
+                ExpandableContentSection(content)
             }
         }
     }
 }
 
 @Composable
-private fun EventPreviewSection(preview: EventPreview) {
+private fun KindSection(kind: Int) {
     val context = LocalContext.current
     Spacer(modifier = Modifier.height(12.dp))
-    DetailRow(stringResource(R.string.connections_nip55_event_kind_label), EventKind.displayName(context, preview.kind))
+    DetailRow(stringResource(R.string.connections_nip55_event_kind_label), EventKind.displayName(context, kind))
 
-    sensitiveKindWarning(preview.kind)?.let { warning ->
+    sensitiveKindWarning(kind)?.let { warning ->
         Spacer(modifier = Modifier.height(8.dp))
         Card(
             colors = CardDefaults.cardColors(
@@ -722,11 +759,10 @@ private fun EventPreviewSection(preview: EventPreview) {
         }
     }
 
-    if (preview.content.isNotEmpty()) {
-        Spacer(modifier = Modifier.height(12.dp))
-        ExpandableContentSection(preview.content)
-    }
+}
 
+@Composable
+private fun EventTagsSection(preview: EventPreview) {
     if (preview.recipientPubkey != null) {
         Spacer(modifier = Modifier.height(12.dp))
         DetailRow(stringResource(R.string.connections_nip55_recipient_label), formatPubkeyDisplay(preview.recipientPubkey), MaterialTheme.typography.bodyMedium)
@@ -744,10 +780,11 @@ private fun EventPreviewSection(preview: EventPreview) {
 }
 
 @Composable
-private fun ExpandableContentSection(content: String, maxLength: Int = 200) {
-    var expanded by remember { mutableStateOf(false) }
-    val needsTruncation = content.length > maxLength
-    val displayText = if (expanded || !needsTruncation) content else "${content.take(maxLength)}..."
+private fun ExpandableContentSection(content: String) {
+    var expanded by remember(content) { mutableStateOf(false) }
+    var isCut by remember(content) { mutableStateOf(false) }
+    val shown = remember(content) { shownContent(content) }
+    val leftOut = (content.length - MAX_SHOWN_CONTENT).coerceAtLeast(0)
 
     Text(
         text = stringResource(R.string.connections_nip55_content_label),
@@ -755,13 +792,31 @@ private fun ExpandableContentSection(content: String, maxLength: Int = 200) {
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
     Spacer(modifier = Modifier.height(4.dp))
-    Text(
-        text = displayText,
-        style = MaterialTheme.typography.bodyMedium,
-        maxLines = if (expanded) Int.MAX_VALUE else 5,
-        overflow = TextOverflow.Ellipsis
-    )
-    if (needsTruncation) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Text(
+            text = shown,
+            modifier = Modifier.clipToBounds().padding(8.dp),
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = if (expanded) Int.MAX_VALUE else COLLAPSED_LINES,
+            overflow = TextOverflow.Ellipsis,
+            // Measured, as line breaks can hide the end of a text of any length.
+            onTextLayout = { if (!expanded) isCut = it.hasVisualOverflow }
+        )
+    }
+    if (leftOut > 0) {
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = pluralStringResource(R.plurals.connections_nip55_content_left_out, leftOut, leftOut),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error
+        )
+    }
+    if (isCut) {
         TextButton(
             onClick = { expanded = !expanded },
             contentPadding = PaddingValues(0.dp),
