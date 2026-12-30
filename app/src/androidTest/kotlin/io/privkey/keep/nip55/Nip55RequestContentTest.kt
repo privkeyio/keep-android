@@ -118,6 +118,9 @@ class Nip55RequestContentTest {
             app.unansweredRequests.reset()
             scenario.moveToState(Lifecycle.State.RESUMED)
             notifications.cancel(caller, UnansweredRequestNotifier.NOTIFICATION_ID)
+            // A canceled notification stays listed for a moment.
+            val deadline = System.currentTimeMillis() + 5_000
+            while (showing() && System.currentTimeMillis() < deadline) Thread.sleep(50)
             app.unansweredRequests.needsApproval(caller, Nip55RequestType.NIP04_DECRYPT, "c")
             assertFalse("the screen is up again", notified(UnansweredRequestNotifier.GRACE_MS + 3_000))
         }

@@ -51,12 +51,17 @@ const val KIND_NIP42_AUTH = 22242
 // A relay auth stored with no relay would answer every relay auth whose relay cannot
 // be read, so a choice about one is never remembered.
 internal fun rememberedDuration(requestType: Nip55RequestType, eventKind: Int?, relay: String, duration: PermissionDuration): PermissionDuration =
-    if (isRelayAuth(requestType, eventKind) && relay == RELAY_NONE) PermissionDuration.JUST_THIS_TIME else duration
+    if (isRelayAuth(requestType, eventKind) && relay == RELAY_NONE || isUnreadableEvent(requestType, eventKind)) PermissionDuration.JUST_THIS_TIME else duration
 
 // A batch row does not show a relay auth's relay, so a batch choice about one is
 // never remembered either.
 internal fun batchDuration(requestType: Nip55RequestType, eventKind: Int?, duration: PermissionDuration): PermissionDuration =
-    if (isRelayAuth(requestType, eventKind)) PermissionDuration.JUST_THIS_TIME else duration
+    if (isRelayAuth(requestType, eventKind) || isUnreadableEvent(requestType, eventKind)) PermissionDuration.JUST_THIS_TIME else duration
+
+// A choice about an event whose kind cannot be read would be stored for every kind, so
+// it is only ever answered once.
+internal fun isUnreadableEvent(requestType: Nip55RequestType, eventKind: Int?): Boolean =
+    requestType == Nip55RequestType.SIGN_EVENT && eventKind == null
 
 // Only a sign_event carries a relay auth. A NIP-44 v3 request names a kind too, but
 // it is an encryption, not an event to sign.

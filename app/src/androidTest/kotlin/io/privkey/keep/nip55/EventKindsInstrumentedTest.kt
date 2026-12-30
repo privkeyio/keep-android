@@ -153,8 +153,8 @@ class EventKindsInstrumentedTest {
     }
 
     @Test
-    fun sensitiveKindWarningReturnsWarningForNegativeKinds() {
-        assertEquals("Invalid event kind", sensitiveKindWarning(-1))
-        assertEquals("Invalid event kind", sensitiveKindWarning(Int.MIN_VALUE))
+    fun sensitiveKindWarning_doesNotCallAKindLargerThanAnIntInvalid() {
+        assertNull(sensitiveKindWarning(-1))
+        assertNull(sensitiveKindWarning(Int.MIN_VALUE))
     }
 }

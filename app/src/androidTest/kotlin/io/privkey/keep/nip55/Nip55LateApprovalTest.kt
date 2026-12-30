@@ -124,6 +124,37 @@ class Nip55LateApprovalTest {
         }
     }
 
+    @Test
+    fun rejectingAnEventWhoseKindCannotBeReadSavesNothing() {
+        assumeTrue("the test caller is already trusted", isFirstUse())
+        rejectForever("""{"kind":1,"content":"how are you""")
+        assertTrue(runBlocking { permissions.getPermissionsForCaller(caller) }.isEmpty())
+
+        rejectForever("""{"kind":1,"content":"gm","tags":[]}""")
+        assertEquals(
+            listOf(Nip55RequestType.SIGN_EVENT.name to 1),
+            runBlocking { permissions.getPermissionsForCaller(caller) }.map { it.requestType to it.eventKind }
+        )
+    }
+
+    private fun rejectForever(event: String) {
+        val intent = connectIntent("reject").apply {
+            data = Uri.parse("nostrsigner:" + Uri.encode(event))
+            putExtra("type", "sign_event")
+        }
+        ActivityScenario.launchActivityForResult<Nip55Activity>(intent).use { scenario ->
+            val reject = context.getString(R.string.connections_nip55_reject)
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText(reject)).fetchSemanticsNodes().isNotEmpty() }
+            scenario.onActivity { activity ->
+                Nip55Activity::class.java
+                    .getDeclaredMethod("handleReject", PermissionDuration::class.java, RelayAuthScope::class.java)
+                    .apply { isAccessible = true }
+                    .invoke(activity, PermissionDuration.FOREVER, null)
+            }
+            compose.waitUntil(10_000) { scenario.state == Lifecycle.State.DESTROYED }
+        }
+    }
+
     private fun isFirstUse() =
         callers.verifyOrTrust(caller) is CallerVerificationStore.VerificationResult.FirstUseRequiresApproval
 
@@ -142,6 +173,7 @@ class Nip55LateApprovalTest {
             scenario.onActivity { activity ->
                 set(activity, "handler", AnsweringHandler())
                 set(activity, "storage", AndroidKeystoreStorage(context, requireUserAuth = false, prefsSuffix = SUFFIX))
+                clearRisk(activity)
                 // The answer is delivered on this thread, so it waits for this block to end.
                 Nip55Activity::class.java
                     .getDeclaredMethod("handleApprove", PermissionDuration::class.java, List::class.java, RelayAuthScope::class.java)
@@ -152,6 +184,14 @@ class Nip55LateApprovalTest {
             assertEquals(GROUP_HEX, scenario.result.resultData.getStringExtra("result"))
             // Closing a scenario whose activity is still finishing itself stalls for 45 seconds.
             compose.waitUntil(10_000) { scenario.state == Lifecycle.State.DESTROYED }
+        }
+    }
+
+    // Many requests within a minute, as other tests here send, ask for a fingerprint.
+    private fun clearRisk(activity: Nip55Activity) {
+        val gate = Nip55Activity::class.java.getDeclaredField("gate\$delegate").apply { isAccessible = true }.get(activity) as Lazy<*>
+        (gate.value as BatchConsentGate<*, *>).pending.forEach { item ->
+            checkNotNull(item).javaClass.getDeclaredField("risk").apply { isAccessible = true }.set(item, null)
         }
     }
 

@@ -920,7 +920,8 @@ class Nip55Activity : FragmentActivity() {
                 // Persist the deny at the same relay scope a grant would use (host or "*"
                 // for kind-22242), so a remembered reject is consulted by the same lookup
                 // and replaces any matching ALLOW row.
-                store.denyPermission(callerId, req.requestType, eventKind, duration, relayScopeForGrant(req, relayScope))
+                val relay = relayScopeForGrant(req, relayScope)
+                store.denyPermission(callerId, req.requestType, eventKind, rememberedDuration(req.requestType, eventKind, relay, duration), relay)
                 store.logOperation(callerId, req.requestType, eventKind, "deny", wasAutomatic = false)
             }
             finishWithRejection()

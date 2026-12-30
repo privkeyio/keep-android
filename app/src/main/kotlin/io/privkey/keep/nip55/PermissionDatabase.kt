@@ -423,6 +423,23 @@ abstract class Nip55Database : RoomDatabase() {
         fun resetAuditAnchor() =
             updateAuditAnchorState { AuditAnchorState(AuditAnchor("", 0L), flagged = false, clearPending = false, unreadable = false) }
 
+        // Up to 1.5.1, remembering an approval for one kind also saved this row, which
+        // approves every kind that is not sensitive and which no screen ever explained. A
+        // deny or ask on the same row can be the user's own choice, so those stay. Done on
+        // open and not in a migration, so it runs before the first lookup on any version.
+        private val dropUnnamedKindApprovals = object : RoomDatabase.Callback() {
+            override fun onOpen(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("DELETE FROM nip55_permissions WHERE requestType = 'SIGN_EVENT' AND eventKind = $EVENT_KIND_GENERIC AND LOWER(decision) = 'allow'")
+            }
+        }
+
+        @androidx.annotation.VisibleForTesting
+        internal fun builder(context: Context, name: String, factory: SupportOpenHelperFactory) =
+            Room.databaseBuilder(context, Nip55Database::class.java, name)
+                .openHelperFactory(factory)
+                .addMigrations(*MIGRATIONS)
+                .addCallback(dropUnnamedKindApprovals)
+
         fun getInstance(context: Context): Nip55Database {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: run {
@@ -432,13 +449,7 @@ abstract class Nip55Database : RoomDatabase() {
                     // context for an instance that was never built.
                     appContext = context.applicationContext
                     val factory = SupportOpenHelperFactory(passphrase)
-                    Room.databaseBuilder(
-                        context.applicationContext,
-                        Nip55Database::class.java,
-                        DB_NAME
-                    )
-                        .openHelperFactory(factory)
-                        .addMigrations(*MIGRATIONS)
+                    builder(context.applicationContext, DB_NAME, factory)
                         .build()
                         .also { INSTANCE = it }
                 }

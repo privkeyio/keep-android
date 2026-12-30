@@ -103,6 +103,13 @@ private const val MAX_SHOWN_CONTENT = 10_000
 private const val COLLAPSED_LINES = 5
 private const val BATCH_LINES = 2
 
+// Never half of a character that takes two.
+private fun shownLength(content: String): Int = when {
+    content.length <= MAX_SHOWN_CONTENT -> content.length
+    content[MAX_SHOWN_CONTENT - 1].isHighSurrogate() -> MAX_SHOWN_CONTENT - 1
+    else -> MAX_SHOWN_CONTENT
+}
+
 private fun sanitizeTTag(value: String): String =
     value.filterNot { it.isISOControl() || it.category == CharCategory.FORMAT || it in '\u2000'..'\u200F' || it in '\u2028'..'\u202F' || it in '\uFFF0'..'\uFFFF' }
 
@@ -118,7 +125,7 @@ private val JOINERS = setOf(ZERO_WIDTH_NON_JOINER, ZERO_WIDTH_JOINER, 0xFE0E, EM
  */
 internal fun shownContent(content: String): String = buildString {
     var previous = 0
-    content.take(MAX_SHOWN_CONTENT).codePoints().forEach { cp ->
+    content.take(shownLength(content)).codePoints().forEach { cp ->
         val hidden = when (cp) {
             '\n'.code, '\t'.code -> false
             in JOINERS -> previous in JOINERS && !(previous == EMOJI_STYLE && cp == ZERO_WIDTH_JOINER)
@@ -215,7 +222,7 @@ fun ApprovalScreen(
         // A relay auth whose relay cannot be read has nothing to scope a remembered
         // choice to, so it is only ever answered once.
         val unreadableRelayAuth = isRelayAuth(request.requestType, eventKind) && relayAuthHost == null
-        val canRememberChoice = (callerVerified || showFirstUseWarning) && callerPackage != null && !unreadableRelayAuth
+        val canRememberChoice = (callerVerified || showFirstUseWarning) && callerPackage != null && !unreadableRelayAuth && !isUnreadableEvent(request.requestType, eventKind)
         var relayScope by remember { mutableStateOf(RelayAuthScope.SPECIFIC) }
         // A client MAY pre-declare a permission bundle alongside get_public_key; the
         // user picks which to grant. Parsing/validation happens in Rust.
@@ -488,8 +495,10 @@ fun BatchApprovalScreen(
         var isLoading by remember { mutableStateOf(false) }
         // A batch row does not show a relay auth's relay, so no choice about one is
         // remembered from here.
-        val anyRelayAuth = remember(requests) { requests.any { isRelayAuth(it.requestType, it.eventKind()) } }
-        val canRememberChoice = (callerVerified || showFirstUseWarning) && callerPackage != null && !anyRelayAuth
+        val anyAnsweredOnce = remember(requests) {
+            requests.any { isRelayAuth(it.requestType, it.eventKind()) || isUnreadableEvent(it.requestType, it.eventKind()) }
+        }
+        val canRememberChoice = (callerVerified || showFirstUseWarning) && callerPackage != null && !anyAnsweredOnce
         var selectedDuration by remember { mutableStateOf(PermissionDuration.JUST_THIS_TIME) }
         val anySensitive = remember(requests) {
             requests.any { req -> req.eventKind()?.let { isSensitiveKind(it) } == true }
@@ -824,7 +833,7 @@ private fun ExpandableContentSection(content: String) {
     var expanded by remember(content) { mutableStateOf(false) }
     var isCut by remember(content) { mutableStateOf(false) }
     val shown = remember(content) { shownContent(content) }
-    val leftOut = (content.length - MAX_SHOWN_CONTENT).coerceAtLeast(0)
+    val leftOut = content.length - shownLength(content)
 
     Text(
         text = stringResource(R.string.connections_nip55_content_label),
