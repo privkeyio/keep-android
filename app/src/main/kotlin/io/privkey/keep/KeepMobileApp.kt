@@ -657,6 +657,7 @@ class KeepMobileApp : Application() {
                 unansweredRequests.reset()
                 unansweredRequestNotifier.cancelAll()
             }
+            runAccountSwitchCleanup("clear approval notifications") { signingNotificationManager?.cancelAll() }
             runAccountSwitchCleanup("clear velocity") { permissionStore?.clearAllVelocity() }
             runAccountSwitchCleanup("clear auto-signing state") {
                 check(autoSigningSafeguards?.clearAll() != false) { "not saved" }

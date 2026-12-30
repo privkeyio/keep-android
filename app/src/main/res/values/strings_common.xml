@@ -10,7 +10,6 @@
     <string name="biometric_not_ready_error">Biometric authentication is currently unavailable</string>
     <string name="kill_switch_active_toast">Signing is disabled (kill switch is active)</string>
     <string name="failed_to_access_stored_keys_toast">Failed to access stored keys</string>
-    <string name="unknown_app">Unknown app</string>
     <string name="keep_mobile_init_failed_error">Failed to initialize application</string>
     <string name="keep_mobile_audit_log_unavailable_error">Signing audit log unavailable</string>
     <string name="keep_mobile_permission_store_unavailable_error">Permission database unavailable</string>

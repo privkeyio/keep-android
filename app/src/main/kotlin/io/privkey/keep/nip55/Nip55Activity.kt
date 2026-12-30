@@ -1,9 +1,11 @@
 package io.privkey.keep.nip55
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
 import android.os.Bundle
-import android.os.PowerManager
 import android.util.Log
 import android.view.WindowManager
 import androidx.annotation.VisibleForTesting
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import io.privkey.keep.BiometricHelper
@@ -56,6 +59,14 @@ class Nip55Activity : FragmentActivity() {
     private var callerPendingFirstUse: Boolean = false
     private var notificationManager: SigningNotificationManager? = null
     private var reminder: Job? = null
+    private var leftByUser = false
+
+    // Android sends this for Home and Recents. Not exported, so no other app can fake it.
+    private val leaving = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.getStringExtra("reason") in LEAVING_REASONS) leftByUser = true
+        }
+    }
     private var isNotificationOriginated: Boolean = false
     private var riskAssessment: RiskAssessment? = null
 
@@ -106,6 +117,7 @@ class Nip55Activity : FragmentActivity() {
         private const val TAG = "Nip55Activity"
         private val signingDispatcher = Dispatchers.Default.limitedParallelism(1)
         private const val REMINDER_DELAY_MS = 1_500L
+        private val LEAVING_REASONS = setOf("homekey", "recentapps")
         private const val MAX_CONTENT_LENGTH = 1024 * 1024
         private const val MAX_PUBKEY_LENGTH = 128
         private const val MAX_EXTRA_LENGTH = 2048
@@ -134,6 +146,9 @@ class Nip55Activity : FragmentActivity() {
         pinStore = app?.getPinStore()
         notificationManager = app?.getSigningNotificationManager()
         callerVerificationStore = app?.getCallerVerificationStore()
+        @Suppress("DEPRECATION")
+        val closing = IntentFilter(Intent.ACTION_CLOSE_SYSTEM_DIALOGS)
+        val _ = ContextCompat.registerReceiver(this, leaving, closing, ContextCompat.RECEIVER_NOT_EXPORTED)
         handleIntent(intent)
     }
 
@@ -159,22 +174,22 @@ class Nip55Activity : FragmentActivity() {
     }
 
     // Android keeps the approval in the asking app's task, where nothing else in Keep leads back to it.
+    // That app can also cover it with a screen of its own, which a notification must not lead to.
     private fun remindIfLeftUnanswered() {
         val left = gate.pending.lastOrNull() ?: return
         val caller = callerPackage ?: return
         if (isFinishing || !gate.admitsAction) return
         reminder = lifecycleScope.launch {
             delay(REMINDER_DELAY_MS)
-            // With the screen off, the approval is still what unlocking returns to.
-            if (getSystemService(PowerManager::class.java).isInteractive) {
-                notificationManager?.show(left.request.requestType, caller, taskId)
-            }
+            // Turning the screen off is not leaving. Unlocking returns to the approval.
+            if (leftByUser) notificationManager?.show(left.request.requestType, caller, taskId)
         }
     }
 
     // A screen that finishes while it is being created never stops.
     override fun onDestroy() {
         keepApp?.unansweredRequests?.screenClosed(this)
+        unregisterReceiver(leaving)
         // Android may also destroy a waiting approval to save memory, and then brings it back.
         if (isFinishing) notificationManager?.cancel(taskId)
         super.onDestroy()
@@ -182,6 +197,7 @@ class Nip55Activity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        leftByUser = false
         if (keepApp?.isSigningKilled() == true) finishWithError("signing_disabled")
     }
 

@@ -12,6 +12,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import io.privkey.keep.R
+import io.privkey.keep.nip46.nostrconnectDisplayName
 import io.privkey.keep.nip55.headerTitle
 import io.privkey.keep.uniffi.Nip55RequestType
 
@@ -43,7 +44,7 @@ class SigningNotificationManager(private val context: Context) {
             ReopenApprovalActivity.intent(context, taskId, callerPackage),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val label = getAppLabel(callerPackage) ?: callerPackage
+        val label = nostrconnectDisplayName(getAppLabel(callerPackage)) ?: callerPackage
         val public = builder(context.getString(R.string.app_name), context.getString(R.string.notification_signing_request_pending), open)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .build()
@@ -55,6 +56,8 @@ class SigningNotificationManager(private val context: Context) {
     }
 
     fun cancel(taskId: Int) = manager.cancel(TAG, taskId)
+
+    fun cancelAll() = manager.activeNotifications.filter { it.tag == TAG }.forEach { manager.cancel(it.tag, it.id) }
 
     private fun getAppLabel(packageName: String): String? = runCatching {
         val appInfo = context.packageManager.getApplicationInfo(packageName, 0)

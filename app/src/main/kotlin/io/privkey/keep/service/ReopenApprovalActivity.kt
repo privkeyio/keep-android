@@ -30,8 +30,13 @@ class ReopenApprovalActivity : Activity() {
         handler.postDelayed(::openAppPage, TASK_WAIT_MS)
     }
 
-    override fun onStop() {
+    // Pausing is what shows the task came forward. Stopping can follow much later.
+    override fun onPause() {
         handler.removeCallbacksAndMessages(null)
+        super.onPause()
+    }
+
+    override fun onStop() {
         super.onStop()
         finish()
     }
