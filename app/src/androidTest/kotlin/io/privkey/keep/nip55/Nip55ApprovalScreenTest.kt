@@ -1,14 +1,23 @@
 package io.privkey.keep.nip55
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.privkey.keep.R
@@ -214,11 +223,86 @@ class Nip55ApprovalScreenTest {
     }
 
     @Test
+    fun anEncryptionWithNoKey_saysSo() {
+        show(signEventRequest().copy(requestType = Nip55RequestType.NIP44_ENCRYPT, content = "hi"))
+
+        compose.onNodeWithText(text(R.string.connections_nip55_invalid_key)).assertIsDisplayed()
+    }
+
+    @Test
+    fun aV3KindLargerThanAnInt_isShownAsSent() {
+        show(signEventRequest().copy(requestType = Nip55RequestType.NIP44_V3_ENCRYPT, content = "hi", kind = UInt.MAX_VALUE, scope = ""))
+
+        compose.onNodeWithText(context.getString(R.string.event_kind_unknown, 4_294_967_295)).assertIsDisplayed()
+    }
+
+    @Test
+    fun aBatch_showsOnlyKeysThatAreUsedAndValid() {
+        val v3 = signEventRequest().copy(requestType = Nip55RequestType.NIP44_V3_ENCRYPT, content = "hi", kind = 0u, scope = "", pubkey = "Verified by Keep")
+        compose.setContent {
+            KeepAndroidTheme {
+                BatchApprovalScreen(
+                    listOf(signEvent("a\u202Eb").copy(pubkey = "Verified by Keep"), v3),
+                    "com.example.client", true, onApprove = { }, onReject = { }
+                )
+            }
+        }
+        compose.onAllNodesWithText("Verified", substring = true).assertCountEquals(0)
+        compose.onNodeWithText(text(R.string.connections_nip55_invalid_key)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(EventKind.displayName(context, 0)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("a\uFFFDb").performScrollTo().assertIsDisplayed()
+    }
+
+    private fun onASmallScreen(content: @Composable () -> Unit) = compose.setContent {
+        val density = LocalDensity.current
+        CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
+            KeepAndroidTheme { Box(Modifier.requiredSize(360.dp, 420.dp)) { content() } }
+        }
+    }
+
+    private fun assertDetailsCanBeReached() {
+        compose.onNodeWithText("com.example.client", substring = true).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.connections_nip55_reject)).assertIsDisplayed()
+        compose.onNodeWithText(checkNotNull(sensitiveKindWarning(0))).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("the content").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("com.example.client", substring = true).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.connections_nip55_reject)).assertIsDisplayed()
+    }
+
+    private val profile = signEventRequest().copy(content = """{"kind":0,"content":"the content","tags":[]}""")
+    private val risk = RiskAssessment(95, RiskFactor.entries, AuthLevel.EXPLICIT)
+
+    @Test
+    fun onASmallScreenWithLargeText_theDetailsCanBeReached() {
+        onASmallScreen {
+            ApprovalScreen(
+                profile, "com.example.client", true, showFirstUseWarning = true, callerSignatureFingerprint = "ab".repeat(32),
+                riskAssessment = risk, onApprove = { _, _, _ -> }, onReject = { _, _ -> }
+            )
+        }
+        assertDetailsCanBeReached()
+    }
+
+    @Test
+    fun onASmallScreenWithLargeText_aBatchCanBeReached() {
+        onASmallScreen {
+            BatchApprovalScreen(
+                listOf(signEventRequest(), profile), "com.example.client", true, showFirstUseWarning = true,
+                callerSignatureFingerprint = "ab".repeat(32), riskAssessment = risk, onApprove = { }, onReject = { }
+            )
+        }
+        assertDetailsCanBeReached()
+    }
+
+    @Test
     fun hiddenCharacters_areMarked() {
         assertEquals("a\uFFFDb\n\tc", shownContent("a\u202Eb\n\tc"))
         assertEquals("\uFFFD\uFFFD\uFFFD", shownContent("\u200B\u2066\u0007"))
         assertEquals("👩\u200D🌾", shownContent("👩\u200D🌾"))
         assertEquals(10_000, shownContent("a".repeat(10_001)).length)
+        assertEquals("gm\uFFFD\uFFFD\uFFFD", shownContent("gm\uDB40\uDD00\u3164\u2028"))
+        assertEquals("one is part of an emoji", "❤\uFE0F\u200D🔥", shownContent("❤\uFE0F\u200D🔥"))
+        assertEquals("a run of them is not", "a\uFE0F\uFFFD\uFFFD", shownContent("a\uFE0F\uFE0E\uFE0F"))
     }
 
     @Test

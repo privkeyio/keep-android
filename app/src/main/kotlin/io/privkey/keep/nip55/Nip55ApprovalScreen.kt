@@ -13,13 +13,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import android.graphics.drawable.Drawable
+import android.icu.lang.UCharacter
+import android.icu.lang.UProperty
 import io.privkey.keep.R
 import io.privkey.keep.ui.components.AppAvatar
 import kotlinx.coroutines.Dispatchers
@@ -102,18 +106,34 @@ private const val BATCH_LINES = 2
 private fun sanitizeTTag(value: String): String =
     value.filterNot { it.isISOControl() || it.category == CharCategory.FORMAT || it in '\u2000'..'\u200F' || it in '\u2028'..'\u202F' || it in '\uFFF0'..'\uFFFF' }
 
+// Emoji and several scripts need these, so one is marked only when it follows another.
+private const val ZERO_WIDTH_NON_JOINER = 0x200C
+private const val ZERO_WIDTH_JOINER = 0x200D
+private const val EMOJI_STYLE = 0xFE0F
+private val JOINERS = setOf(ZERO_WIDTH_NON_JOINER, ZERO_WIDTH_JOINER, 0xFE0E, EMOJI_STYLE)
+
 /**
  * The start of [content] with every character that is invisible or reorders the text replaced
- * by a visible mark, so nothing being signed is left out unseen. The joiners stay: emoji and
- * several scripts need them.
+ * by a visible mark, so nothing being signed is left out unseen.
  */
 internal fun shownContent(content: String): String = buildString {
+    var previous = 0
     content.take(MAX_SHOWN_CONTENT).codePoints().forEach { cp ->
-        val hidden = cp != '\n'.code && cp != '\t'.code && cp != 0x200C && cp != 0x200D &&
-            (Character.isISOControl(cp) || Character.getType(cp) == Character.FORMAT.toInt())
+        val hidden = when (cp) {
+            '\n'.code, '\t'.code -> false
+            in JOINERS -> previous in JOINERS && !(previous == EMOJI_STYLE && cp == ZERO_WIDTH_JOINER)
+            else -> Character.isISOControl(cp) ||
+                Character.getType(cp).toByte() in setOf(Character.FORMAT, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR) ||
+                UCharacter.hasBinaryProperty(cp, UProperty.DEFAULT_IGNORABLE_CODE_POINT)
+        }
         if (hidden) append('\uFFFD') else appendCodePoint(cp)
+        previous = cp
     }
 }
+
+// A NIP-44 v3 kind can be larger than an Int, which turns it negative.
+private fun kindName(context: android.content.Context, kind: Int): String =
+    if (kind < 0) context.getString(R.string.event_kind_unknown, kind.toUInt().toLong()) else EventKind.displayName(context, kind)
 
 /** The other side of an encryption, or null for a request that does not use one. */
 @Composable
@@ -125,7 +145,7 @@ private fun Nip55Request.otherParty(): Pair<String, String>? {
             R.string.connections_nip55_conversation_label
         Nip55RequestType.GET_PUBLIC_KEY, Nip55RequestType.SIGN_EVENT, Nip55RequestType.DECRYPT_ZAP_EVENT -> return null
     }
-    val key = pubkey ?: return null
+    val key = pubkey.orEmpty()
     // The core also takes a compressed key, which has its parity in front.
     val xOnly = if (key.length == 66 && (key.startsWith("02") || key.startsWith("03"))) key.drop(2) else key
     val value = if (isHex64(xOnly)) formatPubkeyDisplay(xOnly) else stringResource(R.string.connections_nip55_invalid_key)
@@ -209,104 +229,162 @@ fun ApprovalScreen(
     val bundleHasSensitiveKind = remember(declaredPermissions) {
         declaredPermissions.any { it.kind?.let { k -> isSensitiveKind(k) } == true }
     }
-    val callerInfo = rememberCallerInfo(callerPackage)
+    ApprovalLayout(
+        title = request.requestType.headerTitle(context),
+        callerPackage = callerPackage,
+        callerVerified = callerVerified,
+        showFirstUseWarning = showFirstUseWarning,
+        callerSignatureFingerprint = callerSignatureFingerprint,
+        riskAssessment = riskAssessment,
+        footer = {
+            val effectiveDuration = if (canRememberChoice) selectedDuration else PermissionDuration.JUST_THIS_TIME
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            ApprovalFooter(
+                approveLabel = stringResource(R.string.connections_nip55_approve),
+                isLoading = isLoading,
+                onReject = {
+                    // Idempotency guard: a same-frame second tap (or an approve-then-reject)
+                    // landing before the footer recomposes to a spinner must not commit a
+                    // second decision. Protects the consent-integrity boundary independent of
+                    // recomposition timing.
+                    if (!isLoading) {
+                        isLoading = true
+                        onReject(effectiveDuration, if (relayAuthHost != null) relayScope else null)
+                    }
+                },
+                onApprove = {
+                    if (!isLoading) {
+                        isLoading = true
+                        val granted = declaredPermissions.filterIndexed { i, _ -> permissionChecked.getOrElse(i) { false } }
+                        onApprove(effectiveDuration, granted, if (relayAuthHost != null) relayScope else null)
+                    }
+                }
+            )
+        }
     ) {
-        AppAvatar(
-            key = callerPackage ?: "unknown",
-            name = callerInfo.label,
-            drawable = callerInfo.icon,
-            size = 56.dp
-        )
+        RequestDetailsCard(request, eventPreview, shownKind)
 
-        Spacer(modifier = Modifier.height(12.dp))
-
-        Text(
-            text = request.requestType.headerTitle(context),
-            style = MaterialTheme.typography.headlineMedium
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        CallerLabel(callerPackage, callerVerified)
-
-        if (showFirstUseWarning) {
-            Spacer(modifier = Modifier.height(8.dp))
-            FirstUseWarning(signatureFingerprint = callerSignatureFingerprint)
-        } else if (!callerVerified) {
-            Spacer(modifier = Modifier.height(8.dp))
-            UnverifiedCallerWarning()
+        if (relayAuthHost != null && canRememberChoice) {
+            Spacer(modifier = Modifier.height(16.dp))
+            RelayAuthScopeCard(relayAuthHost, relayScope) { relayScope = it }
         }
 
-        if (riskAssessment != null && riskAssessment.factors.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(8.dp))
-            RiskIndicator(riskAssessment)
+        if (declaredPermissions.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(16.dp))
+            PermissionsBundleCard(declaredPermissions, permissionChecked)
         }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        val contentScrollState = rememberScrollState()
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f, fill = false)
-                .verticalScroll(contentScrollState)
-        ) {
-            RequestDetailsCard(request, eventPreview, shownKind)
-
-            if (relayAuthHost != null && canRememberChoice) {
-                Spacer(modifier = Modifier.height(16.dp))
-                RelayAuthScopeCard(relayAuthHost, relayScope) { relayScope = it }
-            }
-
-            if (declaredPermissions.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(16.dp))
-                PermissionsBundleCard(declaredPermissions, permissionChecked)
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
 
         if (canRememberChoice) {
+            Spacer(modifier = Modifier.height(16.dp))
             DurationSelector(
                 selectedDuration = selectedDuration,
                 onDurationSelected = { selectedDuration = it },
                 isSensitiveKind = shownKind?.let { isSensitiveKind(it) } == true || bundleHasSensitiveKind
             )
         }
+    }
+}
 
-        Spacer(modifier = Modifier.height(24.dp))
-
-        val effectiveDuration = if (canRememberChoice) selectedDuration else PermissionDuration.JUST_THIS_TIME
-
-        ApprovalFooter(
-            approveLabel = stringResource(R.string.connections_nip55_approve),
-            isLoading = isLoading,
-            onReject = {
-                // Idempotency guard: a same-frame second tap (or an approve-then-reject)
-                // landing before the footer recomposes to a spinner must not commit a
-                // second decision. Protects the consent-integrity boundary independent of
-                // recomposition timing.
-                if (!isLoading) {
-                    isLoading = true
-                    onReject(effectiveDuration, if (relayAuthHost != null) relayScope else null)
-                }
-            },
-            onApprove = {
-                if (!isLoading) {
-                    isLoading = true
-                    val granted = declaredPermissions.filterIndexed { i, _ -> permissionChecked.getOrElse(i) { false } }
-                    onApprove(effectiveDuration, granted, if (relayAuthHost != null) relayScope else null)
-                }
-            }
+/** Text the app wrote, in a box so it cannot pass for what Keep says around it. */
+@Composable
+private fun AppContentBox(text: String, style: TextStyle, maxLines: Int, onTextLayout: (TextLayoutResult) -> Unit = {}) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Text(
+            text = text,
+            modifier = Modifier.clipToBounds().padding(8.dp),
+            style = style,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = onTextLayout
         )
+    }
+}
+
+private val ROOMY_HEIGHT = 480.dp
+
+/**
+ * The app asking and the buttons stay on screen, and all between them scrolls. With little
+ * height for the text size the icon goes and the title shrinks, so [details] keep some of it.
+ */
+@Composable
+private fun ApprovalLayout(
+    title: String,
+    callerPackage: String?,
+    callerVerified: Boolean,
+    showFirstUseWarning: Boolean,
+    callerSignatureFingerprint: String?,
+    riskAssessment: RiskAssessment?,
+    footer: @Composable () -> Unit,
+    details: @Composable ColumnScope.() -> Unit
+) {
+    val callerInfo = rememberCallerInfo(callerPackage)
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        val roomy = maxHeight >= ROOMY_HEIGHT * LocalDensity.current.fontScale
+        val gap = if (roomy) 24.dp else 8.dp
+        Column(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = gap),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            if (roomy) {
+                AppAvatar(
+                    key = callerPackage ?: "unknown",
+                    name = callerInfo.label,
+                    drawable = callerInfo.icon,
+                    size = 56.dp
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+
+            Text(
+                text = title,
+                style = if (roomy) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleMedium
+            )
+
+            Spacer(modifier = Modifier.height(if (roomy) 8.dp else 0.dp))
+
+            CallerLabel(callerPackage, callerVerified)
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            val scrollState = rememberScrollState()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(scrollState)
+            ) {
+                if (showFirstUseWarning) {
+                    FirstUseWarning(signatureFingerprint = callerSignatureFingerprint)
+                    Spacer(modifier = Modifier.height(8.dp))
+                } else if (!callerVerified) {
+                    UnverifiedCallerWarning()
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+
+                if (riskAssessment != null && riskAssessment.factors.isNotEmpty()) {
+                    RiskIndicator(riskAssessment)
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                details()
+            }
+
+            // Shows that there is more below.
+            if (scrollState.canScrollForward) HorizontalDivider()
+            Spacer(modifier = Modifier.height(gap))
+            footer()
+        }
     }
 }
 
@@ -406,59 +484,33 @@ fun BatchApprovalScreen(
     val anySensitive = remember(requests) {
         requests.any { req -> req.eventKind()?.let { isSensitiveKind(it) } == true }
     }
-    val callerInfo = rememberCallerInfo(callerPackage)
+    ApprovalLayout(
+        title = stringResource(R.string.connections_nip55_batch_header, requests.size),
+        callerPackage = callerPackage,
+        callerVerified = callerVerified,
+        showFirstUseWarning = showFirstUseWarning,
+        callerSignatureFingerprint = callerSignatureFingerprint,
+        riskAssessment = riskAssessment,
+        footer = {
+            val effectiveDuration = if (canRememberChoice) selectedDuration else PermissionDuration.JUST_THIS_TIME
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            ApprovalFooter(
+                approveLabel = stringResource(R.string.connections_nip55_batch_approve_all, requests.size),
+                isLoading = isLoading,
+                onReject = {
+                    isLoading = true
+                    onReject(effectiveDuration)
+                },
+                onApprove = {
+                    isLoading = true
+                    onApprove(effectiveDuration)
+                }
+            )
+        }
     ) {
-        AppAvatar(
-            key = callerPackage ?: "unknown",
-            name = callerInfo.label,
-            drawable = callerInfo.icon,
-            size = 56.dp
-        )
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        Text(
-            text = stringResource(R.string.connections_nip55_batch_header, requests.size),
-            style = MaterialTheme.typography.headlineMedium
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        CallerLabel(callerPackage, callerVerified)
-
-        if (showFirstUseWarning) {
-            Spacer(modifier = Modifier.height(8.dp))
-            FirstUseWarning(signatureFingerprint = callerSignatureFingerprint)
-        } else if (!callerVerified) {
-            Spacer(modifier = Modifier.height(8.dp))
-            UnverifiedCallerWarning()
-        }
-
-        if (riskAssessment != null && riskAssessment.factors.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(8.dp))
-            RiskIndicator(riskAssessment)
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        val scrollState = rememberScrollState()
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f, fill = false)
-        ) {
+        Card(modifier = Modifier.fillMaxWidth()) {
             Column(
-                modifier = Modifier
-                    .padding(16.dp)
-                    .verticalScroll(scrollState),
+                modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 requests.forEachIndexed { index, req ->
@@ -468,32 +520,14 @@ fun BatchApprovalScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
-
         if (canRememberChoice) {
+            Spacer(modifier = Modifier.height(16.dp))
             DurationSelector(
                 selectedDuration = selectedDuration,
                 onDurationSelected = { selectedDuration = it },
                 isSensitiveKind = anySensitive
             )
         }
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        val effectiveDuration = if (canRememberChoice) selectedDuration else PermissionDuration.JUST_THIS_TIME
-
-        ApprovalFooter(
-            approveLabel = stringResource(R.string.connections_nip55_batch_approve_all, requests.size),
-            isLoading = isLoading,
-            onReject = {
-                isLoading = true
-                onReject(effectiveDuration)
-            },
-            onApprove = {
-                isLoading = true
-                onApprove(effectiveDuration)
-            }
-        )
     }
 }
 
@@ -515,7 +549,7 @@ private fun BatchRequestRow(index: Int, request: Nip55Request) {
 
         (eventPreview?.kind ?: request.eventKind())?.let { kind ->
             Spacer(modifier = Modifier.height(4.dp))
-            DetailRow(stringResource(R.string.connections_nip55_event_kind_label), EventKind.displayName(context, kind))
+            DetailRow(stringResource(R.string.connections_nip55_event_kind_label), kindName(context, kind))
             sensitiveKindWarning(kind)?.let { warning ->
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
@@ -534,12 +568,7 @@ private fun BatchRequestRow(index: Int, request: Nip55Request) {
         val content = eventPreview?.content ?: request.content
         if (content.isNotEmpty()) {
             Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = remember(content) { shownContent(content) },
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = BATCH_LINES,
-                overflow = TextOverflow.Ellipsis
-            )
+            AppContentBox(remember(content) { shownContent(content) }, MaterialTheme.typography.bodySmall, BATCH_LINES)
         }
     }
 }
@@ -741,7 +770,7 @@ private fun RequestDetailsCard(request: Nip55Request, eventPreview: EventPreview
 private fun KindSection(kind: Int) {
     val context = LocalContext.current
     Spacer(modifier = Modifier.height(12.dp))
-    DetailRow(stringResource(R.string.connections_nip55_event_kind_label), EventKind.displayName(context, kind))
+    DetailRow(stringResource(R.string.connections_nip55_event_kind_label), kindName(context, kind))
 
     sensitiveKindWarning(kind)?.let { warning ->
         Spacer(modifier = Modifier.height(8.dp))
@@ -792,21 +821,9 @@ private fun ExpandableContentSection(content: String) {
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
     Spacer(modifier = Modifier.height(4.dp))
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-    ) {
-        Text(
-            text = shown,
-            modifier = Modifier.clipToBounds().padding(8.dp),
-            style = MaterialTheme.typography.bodyMedium,
-            maxLines = if (expanded) Int.MAX_VALUE else COLLAPSED_LINES,
-            overflow = TextOverflow.Ellipsis,
-            // Measured, as line breaks can hide the end of a text of any length.
-            onTextLayout = { if (!expanded) isCut = it.hasVisualOverflow }
-        )
+    AppContentBox(shown, MaterialTheme.typography.bodyMedium, if (expanded) Int.MAX_VALUE else COLLAPSED_LINES) {
+        // Measured, as line breaks can hide the end of a text of any length.
+        if (!expanded) isCut = it.hasVisualOverflow
     }
     if (leftOut > 0) {
         Spacer(modifier = Modifier.height(4.dp))
@@ -820,7 +837,7 @@ private fun ExpandableContentSection(content: String) {
         TextButton(
             onClick = { expanded = !expanded },
             contentPadding = PaddingValues(0.dp),
-            modifier = Modifier.height(32.dp)
+            modifier = Modifier.heightIn(min = 32.dp)
         ) {
             Text(
                 text = if (expanded) stringResource(R.string.connections_nip55_show_less) else stringResource(R.string.connections_nip55_show_more),
