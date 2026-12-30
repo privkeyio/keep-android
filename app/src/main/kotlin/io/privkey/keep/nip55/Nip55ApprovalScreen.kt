@@ -198,89 +198,93 @@ fun ApprovalScreen(
     onReject: (PermissionDuration, RelayAuthScope?) -> Unit
 ) {
     val context = LocalContext.current
-    var isLoading by remember { mutableStateOf(false) }
-    var selectedDuration by remember { mutableStateOf(PermissionDuration.JUST_THIS_TIME) }
-    val eventPreview = remember(request) {
-        if (request.requestType == Nip55RequestType.SIGN_EVENT) parseEventPreview(request.content) else null
-    }
-    val eventKind = remember(request) { request.eventKind() }
-    val shownKind = eventPreview?.kind ?: eventKind
-    // Kind-22242 (NIP-42) relay auth: let the user scope the grant to this relay or all.
-    val relayAuthHost = remember(request) {
-        if (isRelayAuth(request.requestType, eventKind)) nip55ExtractRelayHost(request.content) else null
-    }
-    // A relay auth whose relay cannot be read has nothing to scope a remembered
-    // choice to, so it is only ever answered once.
-    val unreadableRelayAuth = isRelayAuth(request.requestType, eventKind) && relayAuthHost == null
-    val canRememberChoice = (callerVerified || showFirstUseWarning) && callerPackage != null && !unreadableRelayAuth
-    var relayScope by remember { mutableStateOf(RelayAuthScope.SPECIFIC) }
-    // A client MAY pre-declare a permission bundle alongside get_public_key; the
-    // user picks which to grant. Parsing/validation happens in Rust.
-    val declaredPermissions = remember(request) {
-        if (request.requestType == Nip55RequestType.GET_PUBLIC_KEY) {
-            nip55ParsePermissions(request.permissions)
-        } else {
-            emptyList()
+    // A request can replace another while the screen is open. It starts afresh, so a duration
+    // picked for the last one, or its scroll position, does not carry over out of sight.
+    key(request, callerPackage) {
+        var isLoading by remember { mutableStateOf(false) }
+        var selectedDuration by remember { mutableStateOf(PermissionDuration.JUST_THIS_TIME) }
+        val eventPreview = remember(request) {
+            if (request.requestType == Nip55RequestType.SIGN_EVENT) parseEventPreview(request.content) else null
         }
-    }
-    val permissionChecked = remember(declaredPermissions) {
-        mutableStateListOf<Boolean>().apply { repeat(declaredPermissions.size) { add(true) } }
-    }
-    val bundleHasSensitiveKind = remember(declaredPermissions) {
-        declaredPermissions.any { it.kind?.let { k -> isSensitiveKind(k) } == true }
-    }
-    ApprovalLayout(
-        title = request.requestType.headerTitle(context),
-        callerPackage = callerPackage,
-        callerVerified = callerVerified,
-        showFirstUseWarning = showFirstUseWarning,
-        callerSignatureFingerprint = callerSignatureFingerprint,
-        riskAssessment = riskAssessment,
-        footer = {
-            val effectiveDuration = if (canRememberChoice) selectedDuration else PermissionDuration.JUST_THIS_TIME
+        val eventKind = remember(request) { request.eventKind() }
+        val shownKind = eventPreview?.kind ?: eventKind
+        // Kind-22242 (NIP-42) relay auth: let the user scope the grant to this relay or all.
+        val relayAuthHost = remember(request) {
+            if (isRelayAuth(request.requestType, eventKind)) nip55ExtractRelayHost(request.content) else null
+        }
+        // A relay auth whose relay cannot be read has nothing to scope a remembered
+        // choice to, so it is only ever answered once.
+        val unreadableRelayAuth = isRelayAuth(request.requestType, eventKind) && relayAuthHost == null
+        val canRememberChoice = (callerVerified || showFirstUseWarning) && callerPackage != null && !unreadableRelayAuth
+        var relayScope by remember { mutableStateOf(RelayAuthScope.SPECIFIC) }
+        // A client MAY pre-declare a permission bundle alongside get_public_key; the
+        // user picks which to grant. Parsing/validation happens in Rust.
+        val declaredPermissions = remember(request) {
+            if (request.requestType == Nip55RequestType.GET_PUBLIC_KEY) {
+                nip55ParsePermissions(request.permissions)
+            } else {
+                emptyList()
+            }
+        }
+        val permissionChecked = remember(declaredPermissions) {
+            mutableStateListOf<Boolean>().apply { repeat(declaredPermissions.size) { add(true) } }
+        }
+        val bundleHasSensitiveKind = remember(declaredPermissions) {
+            declaredPermissions.any { it.kind?.let { k -> isSensitiveKind(k) } == true }
+        }
+        ApprovalLayout(
+            title = request.requestType.headerTitle(context),
+            callerPackage = callerPackage,
+            callerVerified = callerVerified,
+            showFirstUseWarning = showFirstUseWarning,
+            callerSignatureFingerprint = callerSignatureFingerprint,
+            riskAssessment = riskAssessment,
+            footer = {
+                val effectiveDuration = if (canRememberChoice) selectedDuration else PermissionDuration.JUST_THIS_TIME
 
-            ApprovalFooter(
-                approveLabel = stringResource(R.string.connections_nip55_approve),
-                isLoading = isLoading,
-                onReject = {
-                    // Idempotency guard: a same-frame second tap (or an approve-then-reject)
-                    // landing before the footer recomposes to a spinner must not commit a
-                    // second decision. Protects the consent-integrity boundary independent of
-                    // recomposition timing.
-                    if (!isLoading) {
-                        isLoading = true
-                        onReject(effectiveDuration, if (relayAuthHost != null) relayScope else null)
+                ApprovalFooter(
+                    approveLabel = stringResource(R.string.connections_nip55_approve),
+                    isLoading = isLoading,
+                    onReject = {
+                        // Idempotency guard: a same-frame second tap (or an approve-then-reject)
+                        // landing before the footer recomposes to a spinner must not commit a
+                        // second decision. Protects the consent-integrity boundary independent of
+                        // recomposition timing.
+                        if (!isLoading) {
+                            isLoading = true
+                            onReject(effectiveDuration, if (relayAuthHost != null) relayScope else null)
+                        }
+                    },
+                    onApprove = {
+                        if (!isLoading) {
+                            isLoading = true
+                            val granted = declaredPermissions.filterIndexed { i, _ -> permissionChecked.getOrElse(i) { false } }
+                            onApprove(effectiveDuration, granted, if (relayAuthHost != null) relayScope else null)
+                        }
                     }
-                },
-                onApprove = {
-                    if (!isLoading) {
-                        isLoading = true
-                        val granted = declaredPermissions.filterIndexed { i, _ -> permissionChecked.getOrElse(i) { false } }
-                        onApprove(effectiveDuration, granted, if (relayAuthHost != null) relayScope else null)
-                    }
-                }
-            )
-        }
-    ) {
-        RequestDetailsCard(request, eventPreview, shownKind)
+                )
+            }
+        ) {
+            RequestDetailsCard(request, eventPreview, shownKind)
 
-        if (relayAuthHost != null && canRememberChoice) {
-            Spacer(modifier = Modifier.height(16.dp))
-            RelayAuthScopeCard(relayAuthHost, relayScope) { relayScope = it }
-        }
+            if (relayAuthHost != null && canRememberChoice) {
+                Spacer(modifier = Modifier.height(16.dp))
+                RelayAuthScopeCard(relayAuthHost, relayScope) { relayScope = it }
+            }
 
-        if (declaredPermissions.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(16.dp))
-            PermissionsBundleCard(declaredPermissions, permissionChecked)
-        }
+            if (declaredPermissions.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(16.dp))
+                PermissionsBundleCard(declaredPermissions, permissionChecked)
+            }
 
-        if (canRememberChoice) {
-            Spacer(modifier = Modifier.height(16.dp))
-            DurationSelector(
-                selectedDuration = selectedDuration,
-                onDurationSelected = { selectedDuration = it },
-                isSensitiveKind = shownKind?.let { isSensitiveKind(it) } == true || bundleHasSensitiveKind
-            )
+            if (canRememberChoice) {
+                Spacer(modifier = Modifier.height(16.dp))
+                DurationSelector(
+                    selectedDuration = selectedDuration,
+                    onDurationSelected = { selectedDuration = it },
+                    isSensitiveKind = shownKind?.let { isSensitiveKind(it) } == true || bundleHasSensitiveKind
+                )
+            }
         }
     }
 }
@@ -331,6 +335,7 @@ private fun ApprovalLayout(
     ) {
         val roomy = maxHeight >= ROOMY_HEIGHT * LocalDensity.current.fontScale
         val gap = if (roomy) 24.dp else 8.dp
+        val maxHeight = maxHeight
         Column(
             modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = gap),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -352,7 +357,10 @@ private fun ApprovalLayout(
 
             Spacer(modifier = Modifier.height(if (roomy) 8.dp else 0.dp))
 
-            CallerLabel(callerPackage, callerVerified)
+            // Whole, but a long name scrolls instead of taking the room of the details.
+            Box(Modifier.heightIn(max = maxHeight / 4).verticalScroll(rememberScrollState())) {
+                CallerLabel(callerPackage, callerVerified)
+            }
 
             Spacer(modifier = Modifier.height(8.dp))
 
@@ -475,58 +483,61 @@ fun BatchApprovalScreen(
     onApprove: (PermissionDuration) -> Unit,
     onReject: (PermissionDuration) -> Unit
 ) {
-    var isLoading by remember { mutableStateOf(false) }
-    // A batch row does not show a relay auth's relay, so no choice about one is
-    // remembered from here.
-    val anyRelayAuth = remember(requests) { requests.any { isRelayAuth(it.requestType, it.eventKind()) } }
-    val canRememberChoice = (callerVerified || showFirstUseWarning) && callerPackage != null && !anyRelayAuth
-    var selectedDuration by remember { mutableStateOf(PermissionDuration.JUST_THIS_TIME) }
-    val anySensitive = remember(requests) {
-        requests.any { req -> req.eventKind()?.let { isSensitiveKind(it) } == true }
-    }
-    ApprovalLayout(
-        title = stringResource(R.string.connections_nip55_batch_header, requests.size),
-        callerPackage = callerPackage,
-        callerVerified = callerVerified,
-        showFirstUseWarning = showFirstUseWarning,
-        callerSignatureFingerprint = callerSignatureFingerprint,
-        riskAssessment = riskAssessment,
-        footer = {
-            val effectiveDuration = if (canRememberChoice) selectedDuration else PermissionDuration.JUST_THIS_TIME
-
-            ApprovalFooter(
-                approveLabel = stringResource(R.string.connections_nip55_batch_approve_all, requests.size),
-                isLoading = isLoading,
-                onReject = {
-                    isLoading = true
-                    onReject(effectiveDuration)
-                },
-                onApprove = {
-                    isLoading = true
-                    onApprove(effectiveDuration)
-                }
-            )
+    // Afresh for each batch, as for a single request.
+    key(requests, callerPackage) {
+        var isLoading by remember { mutableStateOf(false) }
+        // A batch row does not show a relay auth's relay, so no choice about one is
+        // remembered from here.
+        val anyRelayAuth = remember(requests) { requests.any { isRelayAuth(it.requestType, it.eventKind()) } }
+        val canRememberChoice = (callerVerified || showFirstUseWarning) && callerPackage != null && !anyRelayAuth
+        var selectedDuration by remember { mutableStateOf(PermissionDuration.JUST_THIS_TIME) }
+        val anySensitive = remember(requests) {
+            requests.any { req -> req.eventKind()?.let { isSensitiveKind(it) } == true }
         }
-    ) {
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                requests.forEachIndexed { index, req ->
-                    BatchRequestRow(index + 1, req)
-                    if (index < requests.size - 1) HorizontalDivider()
+        ApprovalLayout(
+            title = stringResource(R.string.connections_nip55_batch_header, requests.size),
+            callerPackage = callerPackage,
+            callerVerified = callerVerified,
+            showFirstUseWarning = showFirstUseWarning,
+            callerSignatureFingerprint = callerSignatureFingerprint,
+            riskAssessment = riskAssessment,
+            footer = {
+                val effectiveDuration = if (canRememberChoice) selectedDuration else PermissionDuration.JUST_THIS_TIME
+
+                ApprovalFooter(
+                    approveLabel = stringResource(R.string.connections_nip55_batch_approve_all, requests.size),
+                    isLoading = isLoading,
+                    onReject = {
+                        isLoading = true
+                        onReject(effectiveDuration)
+                    },
+                    onApprove = {
+                        isLoading = true
+                        onApprove(effectiveDuration)
+                    }
+                )
+            }
+        ) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    requests.forEachIndexed { index, req ->
+                        BatchRequestRow(index + 1, req)
+                        if (index < requests.size - 1) HorizontalDivider()
+                    }
                 }
             }
-        }
 
-        if (canRememberChoice) {
-            Spacer(modifier = Modifier.height(16.dp))
-            DurationSelector(
-                selectedDuration = selectedDuration,
-                onDurationSelected = { selectedDuration = it },
-                isSensitiveKind = anySensitive
-            )
+            if (canRememberChoice) {
+                Spacer(modifier = Modifier.height(16.dp))
+                DurationSelector(
+                    selectedDuration = selectedDuration,
+                    onDurationSelected = { selectedDuration = it },
+                    isSensitiveKind = anySensitive
+                )
+            }
         }
     }
 }
