@@ -17,6 +17,7 @@ import io.privkey.keep.uniffi.Nip55RequestType
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -93,6 +94,20 @@ class Nip55RequestContentTest {
         assertNull("no account to match yet", request.currentUser)
         assertNull("too long to use", shown("get_public_key", "", mapOf("permissions" to permissions(400))).permissions)
         assertEquals("ab", shown("nip44_encrypt", "hi", mapOf("current_user" to "ab")).currentUser)
+    }
+
+    // The core throws on half of a character, which on the screen would end the app and its services.
+    @Test
+    fun aRequestWithABrokenCharacter_isRefused() {
+        val half = "\uD800"
+        val extras = mapOf("pubkey" to half, "id" to half, "permissions" to half, "current_user" to half, "data" to half)
+        for ((name, value) in extras) {
+            val type = if (name == "permissions") "get_public_key" else "nip44_encrypt"
+            val body = if (name == "data") "" else "hi"
+            ActivityScenario.launchActivityForResult<Nip55Activity>(intent(type, body, mapOf(name to value))).use {
+                assertNotNull(name, it.result.resultData?.getStringExtra("error"))
+            }
+        }
     }
 
     @Test
