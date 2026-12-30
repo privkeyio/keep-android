@@ -678,20 +678,11 @@ private fun WarningCard(
 }
 
 @Composable
-private fun ColumnScope.RequestDetailsCard(request: Nip55Request, eventPreview: EventPreview?) {
-    val scrollState = rememberScrollState()
+private fun RequestDetailsCard(request: Nip55Request, eventPreview: EventPreview?) {
     val context = LocalContext.current
 
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .weight(1f, fill = false)
-    ) {
-        Column(
-            modifier = Modifier
-                .padding(16.dp)
-                .verticalScroll(scrollState)
-        ) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp)) {
             DetailRow(stringResource(R.string.connections_nip55_type_label), request.requestType.displayName(context))
 
             if (eventPreview != null) {
