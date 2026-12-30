@@ -5,6 +5,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.privkey.keep.R
@@ -79,6 +80,53 @@ class Nip55ApprovalScreenTest {
             duration
         )
         assertTrue("No declared permissions to grant for a bare sign_event", bundle!!.isEmpty())
+    }
+
+    private fun show(request: Nip55Request) = compose.setContent {
+        KeepAndroidTheme {
+            ApprovalScreen(
+                request = request,
+                callerPackage = "com.example.client",
+                callerVerified = true,
+                onApprove = { _, _, _ -> },
+                onReject = { _, _ -> }
+            )
+        }
+    }
+
+    @Test
+    fun signEvent_showsWhatIsBeingSigned() {
+        show(signEventRequest())
+
+        compose.onNodeWithText(Nip55RequestType.SIGN_EVENT.displayName(context)).assertIsDisplayed()
+        compose.onNodeWithText(EventKind.displayName(context, 1)).assertIsDisplayed()
+        compose.onNodeWithText("gm").assertIsDisplayed()
+    }
+
+    @Test
+    fun signEvent_ofASensitiveKind_showsTheWarning() {
+        show(signEventRequest().copy(content = """{"kind":0,"content":"{}","tags":[]}"""))
+
+        compose.onNodeWithText(checkNotNull(sensitiveKindWarning(0))).assertIsDisplayed()
+    }
+
+    @Test
+    fun decrypt_showsItsContent() {
+        show(signEventRequest().copy(requestType = Nip55RequestType.NIP44_DECRYPT, content = "ciphertext"))
+
+        compose.onNodeWithText(Nip55RequestType.NIP44_DECRYPT.displayName(context)).assertIsDisplayed()
+        compose.onNodeWithText("ciphertext").assertIsDisplayed()
+    }
+
+    @Test
+    fun aLongEvent_scrollsAndLeavesTheButtonsOnScreen() {
+        val lines = (1..60).joinToString("\\n") { "line $it" }
+        show(signEventRequest().copy(content = """{"kind":1,"content":"$lines","tags":[["p","${"ab".repeat(32)}"]]}"""))
+
+        compose.onNodeWithText(context.getString(R.string.connections_nip55_show_more)).performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.connections_nip55_show_less)).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.connections_nip55_approve)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.connections_nip55_reject)).assertIsDisplayed()
     }
 
     @Test
