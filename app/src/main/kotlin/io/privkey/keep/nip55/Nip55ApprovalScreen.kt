@@ -3,18 +3,14 @@ package io.privkey.keep.nip55
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -27,10 +23,15 @@ import android.graphics.drawable.Drawable
 import android.icu.lang.UCharacter
 import android.icu.lang.UProperty
 import io.privkey.keep.R
-import io.privkey.keep.ui.components.AppAvatar
+import io.privkey.keep.nip46.nostrconnectDisplayName
+import io.privkey.keep.ui.components.ApprovalButtons
+import io.privkey.keep.ui.components.ApprovalCaller
+import io.privkey.keep.ui.components.ApprovalDurationPicker
+import io.privkey.keep.ui.components.ApprovalLayout
+import io.privkey.keep.ui.components.ApprovalNotice
+import io.privkey.keep.ui.components.KeepCard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import io.privkey.keep.ui.components.KeepOutlinedButton
 import io.privkey.keep.uniffi.formatEventIdDisplay
 import io.privkey.keep.uniffi.formatPubkeyDisplay
 import io.privkey.keep.uniffi.isHex64
@@ -66,6 +67,16 @@ internal fun Nip55RequestType.headerTitle(context: android.content.Context): Str
         Nip55RequestType.DECRYPT_ZAP_EVENT -> R.string.connections_nip55_header_zap_decryption
     }
 )
+
+/** What approving does, asked as a question. */
+@StringRes
+internal fun Nip55RequestType.question(): Int = when (this) {
+    Nip55RequestType.GET_PUBLIC_KEY -> R.string.approval_question_public_key
+    Nip55RequestType.SIGN_EVENT -> R.string.approval_question_sign
+    Nip55RequestType.NIP44_ENCRYPT, Nip55RequestType.NIP04_ENCRYPT, Nip55RequestType.NIP44_V3_ENCRYPT -> R.string.approval_question_encrypt
+    Nip55RequestType.NIP44_DECRYPT, Nip55RequestType.NIP04_DECRYPT, Nip55RequestType.NIP44_V3_DECRYPT -> R.string.approval_question_decrypt
+    Nip55RequestType.DECRYPT_ZAP_EVENT -> R.string.approval_question_decrypt_zap
+}
 
 internal fun parseEventKind(content: String): Int? = runCatching {
     val json = JSONObject(content)
@@ -108,7 +119,7 @@ internal data class EventPreview(
     val httpMethods: List<String>
 )
 
-private const val KIND_HTTP_AUTH = 27235
+internal const val KIND_HTTP_AUTH = 27235
 private const val MAX_TAG_VALUE_LENGTH = 1024
 
 // The core signs no event with more tags, or of more than 128 KB. Written out that is at most 6/5
@@ -117,7 +128,7 @@ private const val MAX_TAG_VALUE_LENGTH = 1024
 private const val MAX_TAGS = 1000
 private const val MAX_SHOWN_TAGS = 170_000
 private const val MAX_SHOWN_CONTENT = 10_000
-private const val COLLAPSED_LINES = 5
+internal const val COLLAPSED_LINES = 5
 private const val COLLAPSED_LENGTH = 2_000
 
 // Longer than any host name with a port.
@@ -192,7 +203,7 @@ private fun shownTag(number: Int, tag: Any?, room: Int): String? {
 }
 
 /** An address or method as it is. A valid one is plain ASCII, so anything else is written as a code. */
-private fun shownHttp(value: String): String = buildString {
+internal fun shownHttp(value: String): String = buildString {
     value.take(shownLength(value)).forEach { if (it in ' '..'~' && it != '\\') append(it) else append("\\u%04x".format(Locale.ROOT, it.code)) }
 }
 
@@ -273,6 +284,7 @@ fun ApprovalScreen(
     request: Nip55Request,
     callerPackage: String?,
     callerVerified: Boolean,
+    account: String?,
     showFirstUseWarning: Boolean = false,
     callerSignatureFingerprint: String? = null,
     riskAssessment: RiskAssessment? = null,
@@ -280,7 +292,6 @@ fun ApprovalScreen(
     onApprove: (PermissionDuration, List<Nip55DeclaredPermission>, RelayAuthScope?) -> Unit,
     onReject: (PermissionDuration, RelayAuthScope?) -> Unit
 ) {
-    val context = LocalContext.current
     // A request can replace another while the screen is open. It starts afresh, so a duration
     // picked for the last one, or its scroll position, does not carry over out of sight.
     key(request, callerPackage) {
@@ -318,16 +329,14 @@ fun ApprovalScreen(
         // Manual still honors a saved allow for the public key, and only for that.
         val approvesOnce = alwaysAsks && request.requestType != Nip55RequestType.GET_PUBLIC_KEY
         ApprovalLayout(
-            title = request.requestType.headerTitle(context),
-            callerPackage = callerPackage,
-            callerVerified = callerVerified,
-            showFirstUseWarning = showFirstUseWarning,
-            callerSignatureFingerprint = callerSignatureFingerprint,
-            riskAssessment = riskAssessment,
+            title = stringResource(request.requestType.question()),
+            caller = rememberCaller(callerPackage, callerVerified),
+            account = account,
             footer = {
                 val effectiveDuration = if (canRememberChoice) selectedDuration else PermissionDuration.JUST_THIS_TIME
 
-                ApprovalFooter(
+                ApprovalButtons(
+                    rejectLabel = stringResource(R.string.connections_nip55_reject),
                     approveLabel = stringResource(R.string.connections_nip55_approve),
                     isLoading = isLoading,
                     onReject = {
@@ -350,15 +359,14 @@ fun ApprovalScreen(
                 )
             }
         ) {
+            CallerWarnings(callerVerified, showFirstUseWarning, callerSignatureFingerprint, riskAssessment)
             RequestDetailsCard(request, eventPreview, shownKind)
 
             if (relayAuthHost != null && canRememberChoice) {
-                Spacer(modifier = Modifier.height(16.dp))
                 RelayAuthScopeCard(relayAuthHost, relayScope) { relayScope = it }
             }
 
             if (declaredPermissions.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(16.dp))
                 if (alwaysAsks) {
                     PolicyNote(R.string.connections_nip55_manual_declared)
                 } else {
@@ -367,7 +375,6 @@ fun ApprovalScreen(
             }
 
             if (canRememberChoice) {
-                Spacer(modifier = Modifier.height(16.dp))
                 DurationSelector(
                     selectedDuration = selectedDuration,
                     onDurationSelected = { selectedDuration = it },
@@ -399,91 +406,14 @@ private fun AppContentBox(text: String, style: TextStyle, maxLines: Int, onTextL
     }
 }
 
-private val ROOMY_HEIGHT = 480.dp
-
-/**
- * The app asking and the buttons stay on screen, and all between them scrolls. With little
- * height for the text size the icon goes and the title shrinks, so [details] keep some of it.
- */
 @Composable
-private fun ApprovalLayout(
-    title: String,
-    callerPackage: String?,
-    callerVerified: Boolean,
-    showFirstUseWarning: Boolean,
-    callerSignatureFingerprint: String?,
-    riskAssessment: RiskAssessment?,
-    footer: @Composable () -> Unit,
-    details: @Composable ColumnScope.() -> Unit
-) {
-    val callerInfo = rememberCallerInfo(callerPackage)
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-    ) {
-        val roomy = maxHeight >= ROOMY_HEIGHT * LocalDensity.current.fontScale
-        val gap = if (roomy) 24.dp else 8.dp
-        val maxHeight = maxHeight
-        Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = gap),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            if (roomy) {
-                AppAvatar(
-                    key = callerPackage ?: "unknown",
-                    name = callerInfo.label,
-                    drawable = callerInfo.icon,
-                    size = 56.dp
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-            }
-
-            Text(
-                text = title,
-                style = if (roomy) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleMedium
-            )
-
-            Spacer(modifier = Modifier.height(if (roomy) 8.dp else 0.dp))
-
-            // Whole, but a long name scrolls instead of taking the room of the details.
-            Box(Modifier.heightIn(max = maxHeight / 4).verticalScroll(rememberScrollState())) {
-                CallerLabel(callerPackage, callerVerified)
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            val scrollState = rememberScrollState()
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .verticalScroll(scrollState)
-            ) {
-                if (showFirstUseWarning) {
-                    FirstUseWarning(signatureFingerprint = callerSignatureFingerprint)
-                    Spacer(modifier = Modifier.height(8.dp))
-                } else if (!callerVerified) {
-                    UnverifiedCallerWarning()
-                    Spacer(modifier = Modifier.height(8.dp))
-                }
-
-                if (riskAssessment != null && riskAssessment.factors.isNotEmpty()) {
-                    RiskIndicator(riskAssessment)
-                    Spacer(modifier = Modifier.height(8.dp))
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-                details()
-            }
-
-            // Shows that there is more below.
-            if (scrollState.canScrollForward) HorizontalDivider()
-            Spacer(modifier = Modifier.height(gap))
-            footer()
-        }
+private fun CallerWarnings(verified: Boolean, firstUse: Boolean, signatureFingerprint: String?, risk: RiskAssessment?) {
+    if (firstUse) {
+        FirstUseWarning(signatureFingerprint)
+    } else if (!verified) {
+        UnverifiedCallerWarning()
     }
+    if (risk != null && risk.factors.isNotEmpty()) RiskIndicator(risk)
 }
 
 @Composable
@@ -492,21 +422,19 @@ private fun RelayAuthScopeCard(
     selected: RelayAuthScope,
     onSelected: (RelayAuthScope) -> Unit
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            DetailRow(stringResource(R.string.connections_nip55_relay_auth_label), relayHost)
-            Spacer(modifier = Modifier.height(8.dp))
-            RelayScopeOption(
-                label = stringResource(R.string.connections_nip55_relay_scope_this, relayHost),
-                selected = selected == RelayAuthScope.SPECIFIC,
-                onClick = { onSelected(RelayAuthScope.SPECIFIC) }
-            )
-            RelayScopeOption(
-                label = stringResource(R.string.connections_nip55_relay_scope_all),
-                selected = selected == RelayAuthScope.ALL,
-                onClick = { onSelected(RelayAuthScope.ALL) }
-            )
-        }
+    KeepCard {
+        DetailRow(stringResource(R.string.connections_nip55_relay_auth_label), relayHost)
+        Spacer(modifier = Modifier.height(8.dp))
+        RelayScopeOption(
+            label = stringResource(R.string.connections_nip55_relay_scope_this, relayHost),
+            selected = selected == RelayAuthScope.SPECIFIC,
+            onClick = { onSelected(RelayAuthScope.SPECIFIC) }
+        )
+        RelayScopeOption(
+            label = stringResource(R.string.connections_nip55_relay_scope_all),
+            selected = selected == RelayAuthScope.ALL,
+            onClick = { onSelected(RelayAuthScope.ALL) }
+        )
     }
 }
 
@@ -530,33 +458,31 @@ private fun PermissionsBundleCard(
     checked: MutableList<Boolean>
 ) {
     val context = LocalContext.current
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = stringResource(R.string.connections_nip55_requested_permissions),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            declared.forEachIndexed { index, perm ->
-                val label = perm.requestType.displayName(context) +
-                    (perm.kind?.let { " · ${EventKind.displayName(context, it)}" } ?: "")
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .toggleable(
-                            value = checked.getOrElse(index) { false },
-                            role = Role.Checkbox,
-                            onValueChange = { if (index < checked.size) checked[index] = it }
-                        ),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Checkbox(
-                        checked = checked.getOrElse(index) { false },
-                        onCheckedChange = null
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(text = label, style = MaterialTheme.typography.bodyMedium)
-                }
+    KeepCard {
+        Text(
+            text = stringResource(R.string.connections_nip55_requested_permissions),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        declared.forEachIndexed { index, perm ->
+            val label = perm.requestType.displayName(context) +
+                (perm.kind?.let { " · ${EventKind.displayName(context, it)}" } ?: "")
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .toggleable(
+                        value = checked.getOrElse(index) { false },
+                        role = Role.Checkbox,
+                        onValueChange = { if (index < checked.size) checked[index] = it }
+                    ),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Checkbox(
+                    checked = checked.getOrElse(index) { false },
+                    onCheckedChange = null
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(text = label, style = MaterialTheme.typography.bodyMedium)
             }
         }
     }
@@ -567,6 +493,7 @@ fun BatchApprovalScreen(
     requests: List<Nip55Request>,
     callerPackage: String?,
     callerVerified: Boolean,
+    account: String?,
     showFirstUseWarning: Boolean = false,
     callerSignatureFingerprint: String? = null,
     riskAssessment: RiskAssessment? = null,
@@ -589,15 +516,13 @@ fun BatchApprovalScreen(
         }
         ApprovalLayout(
             title = stringResource(R.string.connections_nip55_batch_header, requests.size),
-            callerPackage = callerPackage,
-            callerVerified = callerVerified,
-            showFirstUseWarning = showFirstUseWarning,
-            callerSignatureFingerprint = callerSignatureFingerprint,
-            riskAssessment = riskAssessment,
+            caller = rememberCaller(callerPackage, callerVerified),
+            account = account,
             footer = {
                 val effectiveDuration = if (canRememberChoice) selectedDuration else PermissionDuration.JUST_THIS_TIME
 
-                ApprovalFooter(
+                ApprovalButtons(
+                    rejectLabel = stringResource(R.string.connections_nip55_reject),
                     approveLabel = stringResource(R.string.connections_nip55_batch_approve_all, requests.size),
                     isLoading = isLoading,
                     onReject = {
@@ -611,20 +536,17 @@ fun BatchApprovalScreen(
                 )
             }
         ) {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
+            CallerWarnings(callerVerified, showFirstUseWarning, callerSignatureFingerprint, riskAssessment)
+            KeepCard {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     requests.forEachIndexed { index, req ->
                         BatchRequestRow(index + 1, req)
-                        if (index < requests.size - 1) HorizontalDivider()
+                        if (index < requests.size - 1) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     }
                 }
             }
 
             if (canRememberChoice) {
-                Spacer(modifier = Modifier.height(16.dp))
                 DurationSelector(
                     selectedDuration = selectedDuration,
                     onDurationSelected = { selectedDuration = it },
@@ -674,10 +596,14 @@ private fun BatchRequestRow(index: Int, request: Nip55Request) {
     }
 }
 
-private data class CallerInfo(val label: String?, val icon: Drawable?)
+// Shown where the package goes when there is no name, so it would pass for the real one.
+private val LIKE_A_PACKAGE = Regex("\\S+\\.\\S+")
+
+/** The name an app gave itself, or null when there is nothing to show or it looks like a package. */
+internal fun appName(label: String?): String? = nostrconnectDisplayName(label)?.takeUnless { LIKE_A_PACKAGE.matches(it) }
 
 @Composable
-private fun rememberCallerInfo(callerPackage: String?): CallerInfo {
+private fun rememberCaller(callerPackage: String?, verified: Boolean): ApprovalCaller {
     val context = LocalContext.current
     var label by remember(callerPackage) { mutableStateOf<String?>(null) }
     var icon by remember(callerPackage) { mutableStateOf<Drawable?>(null) }
@@ -690,44 +616,19 @@ private fun rememberCallerInfo(callerPackage: String?): CallerInfo {
                     pm.getApplicationLabel(info).toString() to pm.getApplicationIcon(info)
                 }.getOrNull()
             }
-            label = resolved?.first
+            label = appName(resolved?.first)
             icon = resolved?.second
         }
     }
-    return CallerInfo(label, icon)
+    return ApprovalCaller(
+        avatarKey = callerPackage ?: "unknown",
+        name = label,
+        id = callerPackage,
+        trusted = callerPackage != null && verified,
+        icon = icon
+    )
 }
 
-@Composable
-private fun ApprovalFooter(
-    approveLabel: String,
-    isLoading: Boolean,
-    onReject: () -> Unit,
-    onApprove: () -> Unit
-) {
-    if (isLoading) {
-        CircularProgressIndicator()
-    } else {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            KeepOutlinedButton(
-                onClick = onReject,
-                modifier = Modifier.weight(1f)
-            ) {
-                Text(stringResource(R.string.connections_nip55_reject))
-            }
-            Button(
-                onClick = onApprove,
-                modifier = Modifier.weight(1f)
-            ) {
-                Text(approveLabel)
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DurationSelector(
     selectedDuration: PermissionDuration,
@@ -735,50 +636,13 @@ private fun DurationSelector(
     isSensitiveKind: Boolean = false,
     approvesOnce: Boolean = false
 ) {
-    var expanded by remember { mutableStateOf(false) }
-    val availableDurations = if (isSensitiveKind) {
-        PermissionDuration.entries.filter { it != PermissionDuration.FOREVER }
-    } else {
-        PermissionDuration.entries
-    }
-
     Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = stringResource(
-                if (approvesOnce) R.string.connections_nip55_remember_denial else R.string.connections_nip55_remember_choice
-            ),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+        ApprovalDurationPicker(
+            label = if (approvesOnce) R.string.connections_nip55_remember_denial else R.string.connections_nip55_remember_choice,
+            selected = selectedDuration,
+            options = PermissionDuration.entries.filter { !isSensitiveKind || it != PermissionDuration.FOREVER },
+            onSelected = onDurationSelected
         )
-        Spacer(modifier = Modifier.height(4.dp))
-        ExposedDropdownMenuBox(
-            expanded = expanded,
-            onExpandedChange = { expanded = it }
-        ) {
-            OutlinedTextField(
-                value = stringResource(selectedDuration.displayNameRes),
-                onValueChange = {},
-                readOnly = true,
-                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
-            )
-            ExposedDropdownMenu(
-                expanded = expanded,
-                onDismissRequest = { expanded = false }
-            ) {
-                availableDurations.forEach { duration ->
-                    DropdownMenuItem(
-                        text = { Text(stringResource(duration.displayNameRes)) },
-                        onClick = {
-                            onDurationSelected(duration)
-                            expanded = false
-                        }
-                    )
-                }
-            }
-        }
         if (approvesOnce) {
             Spacer(modifier = Modifier.height(4.dp))
             PolicyNote(R.string.connections_nip55_manual_once)
@@ -796,21 +660,8 @@ private fun PolicyNote(@StringRes text: Int) {
 }
 
 @Composable
-private fun CallerLabel(callerPackage: String?, callerVerified: Boolean) {
-    val displayText = if (callerPackage != null) stringResource(R.string.connections_nip55_from_app, callerPackage) else stringResource(R.string.connections_nip55_from_unknown)
-    val isTrusted = callerPackage != null && callerVerified
-    val textColor = if (isTrusted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error
-
-    Text(
-        text = displayText,
-        style = MaterialTheme.typography.bodySmall,
-        color = textColor
-    )
-}
-
-@Composable
 private fun UnverifiedCallerWarning() {
-    WarningCard(
+    ApprovalNotice(
         text = stringResource(R.string.nip55_unverified_caller_warning),
         containerColor = MaterialTheme.colorScheme.errorContainer,
         contentColor = MaterialTheme.colorScheme.onErrorContainer
@@ -826,7 +677,7 @@ private fun FirstUseWarning(signatureFingerprint: String? = null) {
     } else {
         baseText
     }
-    WarningCard(
+    ApprovalNotice(
         text = displayText,
         containerColor = MaterialTheme.colorScheme.tertiaryContainer,
         contentColor = MaterialTheme.colorScheme.onTertiaryContainer
@@ -838,43 +689,22 @@ private fun formatFingerprint(hash: String): String {
 }
 
 @Composable
-private fun WarningCard(
-    text: String,
-    containerColor: androidx.compose.ui.graphics.Color,
-    contentColor: androidx.compose.ui.graphics.Color
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = containerColor)
-    ) {
-        Text(
-            text = text,
-            modifier = Modifier.padding(12.dp),
-            style = MaterialTheme.typography.bodySmall,
-            color = contentColor
-        )
-    }
-}
-
-@Composable
 private fun RequestDetailsCard(request: Nip55Request, eventPreview: EventPreview?, kind: Int?) {
     val context = LocalContext.current
 
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            DetailRow(stringResource(R.string.connections_nip55_type_label), request.requestType.displayName(context))
+    KeepCard {
+        DetailRow(stringResource(R.string.connections_nip55_type_label), request.requestType.displayName(context))
 
-            kind?.let { KindSection(it) }
+        kind?.let { KindSection(it) }
 
-            request.otherParty()?.let { (label, value) ->
-                Spacer(modifier = Modifier.height(12.dp))
-                DetailRow(label, value, MaterialTheme.typography.bodyMedium)
-            }
-
-            eventPreview?.let { EventTagsSection(it) }
-
-            DecidingDetails(request, eventPreview, COLLAPSED_LINES)
+        request.otherParty()?.let { (label, value) ->
+            Spacer(modifier = Modifier.height(12.dp))
+            DetailRow(label, value, MaterialTheme.typography.bodyMedium)
         }
+
+        eventPreview?.let { EventTagsSection(it) }
+
+        DecidingDetails(request, eventPreview, COLLAPSED_LINES)
     }
 }
 
@@ -954,16 +784,6 @@ private fun DecidingDetails(request: Nip55Request, eventPreview: EventPreview?, 
             ExpandableText(stringResource(R.string.connections_nip55_scope_label), remember(scope) { shownJson(scope) }, collapsedLines)
         }
     }
-    if (eventPreview != null && eventPreview.tagCount > 0) {
-        val leftOut = eventPreview.tagCount - eventPreview.shownTags.size
-        Spacer(modifier = Modifier.height(gap))
-        ExpandableText(
-            stringResource(R.string.connections_nip55_tags_label, eventPreview.tagCount),
-            remember(eventPreview) { eventPreview.shownTags.joinToString("\n") },
-            collapsedLines,
-            if (leftOut > 0) pluralStringResource(R.plurals.connections_nip55_tags_left_out, leftOut, leftOut) else null
-        )
-    }
     val content = eventPreview?.content ?: request.content
     if (content.isNotEmpty()) {
         val leftOut = content.length - shownLength(content)
@@ -974,6 +794,16 @@ private fun DecidingDetails(request: Nip55Request, eventPreview: EventPreview?, 
             collapsedLines,
             if (leftOut > 0) pluralStringResource(R.plurals.connections_nip55_content_left_out, leftOut, leftOut) else null,
             leftToRight = false
+        )
+    }
+    if (eventPreview != null && eventPreview.tagCount > 0) {
+        val leftOut = eventPreview.tagCount - eventPreview.shownTags.size
+        Spacer(modifier = Modifier.height(gap))
+        ExpandableText(
+            stringResource(R.string.connections_nip55_tags_label, eventPreview.tagCount),
+            remember(eventPreview) { eventPreview.shownTags.joinToString("\n") },
+            collapsedLines,
+            if (leftOut > 0) pluralStringResource(R.plurals.connections_nip55_tags_left_out, leftOut, leftOut) else null
         )
     }
 }
@@ -1002,7 +832,7 @@ private fun HttpTarget(label: String, values: List<String>, collapsedLines: Int)
 
 /** What the app wrote, cut to [collapsedLines] until opened. [warning] shows either way. */
 @Composable
-private fun ExpandableText(label: String, shown: String, collapsedLines: Int, warning: String? = null, leftToRight: Boolean = true) {
+internal fun ExpandableText(label: String, shown: String, collapsedLines: Int, warning: String? = null, leftToRight: Boolean = true) {
     var expanded by remember(shown) { mutableStateOf(false) }
     var overflows by remember(shown) { mutableStateOf(false) }
     // A long text is only laid out in full when asked for.
@@ -1100,7 +930,7 @@ private fun TagSummaryRow(label: String, value: String) {
 }
 
 @Composable
-private fun DetailRow(
+internal fun DetailRow(
     label: String,
     value: String,
     valueStyle: TextStyle = MaterialTheme.typography.bodyLarge

@@ -1,90 +1,9 @@
 package io.privkey.keep.nip46
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import io.privkey.keep.R
-import io.privkey.keep.nip55.PermissionDuration
 import io.privkey.keep.uniffi.Nip55RequestType
-
-@Composable
-internal fun Nip46DetailRow(
-    label: String,
-    value: String,
-    valueMaxLines: Int = Int.MAX_VALUE
-) {
-    Text(
-        text = label,
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
-    Text(
-        text = value,
-        style = MaterialTheme.typography.bodyLarge,
-        maxLines = valueMaxLines,
-        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-    )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun PermissionDurationSelector(
-    label: String,
-    selectedDuration: PermissionDuration,
-    expanded: Boolean,
-    onExpandedChange: (Boolean) -> Unit,
-    onDurationSelected: (PermissionDuration) -> Unit
-) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        ExposedDropdownMenuBox(
-            expanded = expanded,
-            onExpandedChange = onExpandedChange
-        ) {
-            OutlinedTextField(
-                value = stringResource(selectedDuration.displayNameRes),
-                onValueChange = {},
-                readOnly = true,
-                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
-            )
-            ExposedDropdownMenu(
-                expanded = expanded,
-                onDismissRequest = { onExpandedChange(false) }
-            ) {
-                PermissionDuration.entries.forEach { duration ->
-                    DropdownMenuItem(
-                        text = { Text(stringResource(duration.displayNameRes)) },
-                        onClick = {
-                            onDurationSelected(duration)
-                            onExpandedChange(false)
-                        }
-                    )
-                }
-            }
-        }
-    }
-}
 
 @Composable
 internal fun formatNip46Method(method: String): String = when (method) {

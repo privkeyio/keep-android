@@ -15,6 +15,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -30,6 +33,8 @@ import io.privkey.keep.uniffi.Nip55DeclaredPermission
 import io.privkey.keep.uniffi.Nip55Request
 import io.privkey.keep.uniffi.Nip55RequestType
 import io.privkey.keep.uniffi.formatPubkeyDisplay
+import io.privkey.keep.uniffi.hexToNpub
+import io.privkey.keep.uniffi.truncateStr
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -80,15 +85,15 @@ class Nip55ApprovalScreenTest {
                     request = signEventRequest(),
                     callerPackage = "com.example.client",
                     callerVerified = false,
+                    account = null,
                     onApprove = { d, b, _ -> approved = true; duration = d; bundle = b },
                     onReject = { _, _ -> }
                 )
             }
         }
 
-        compose.onNodeWithText(context.getString(R.string.connections_nip55_approve))
-            .assertIsDisplayed()
-            .performClick()
+        compose.onNodeWithText(context.getString(R.string.connections_nip55_approve)).assertIsDisplayed()
+        compose.tapOnceArmed(context.getString(R.string.connections_nip55_approve))
         compose.waitForIdle()
 
         assertTrue("onApprove should fire when Approve is tapped", approved)
@@ -107,6 +112,7 @@ class Nip55ApprovalScreenTest {
                 request = request,
                 callerPackage = "com.example.client",
                 callerVerified = true,
+                account = null,
                 onApprove = { _, _, _ -> },
                 onReject = { _, _ -> }
             )
@@ -120,6 +126,68 @@ class Nip55ApprovalScreenTest {
         compose.onNodeWithText(Nip55RequestType.SIGN_EVENT.displayName(context)).assertIsDisplayed()
         compose.onNodeWithText(EventKind.displayName(context, 1)).assertIsDisplayed()
         compose.onNodeWithText("gm").assertIsDisplayed()
+    }
+
+    @Test
+    fun anInstalledApp_isShownByNameWithItsPackageUnderIt() {
+        val label = context.packageManager.getApplicationLabel(context.applicationInfo).toString()
+        compose.setContent {
+            KeepAndroidTheme {
+                ApprovalScreen(signEventRequest(), context.packageName, true, null, onApprove = { _, _, _ -> }, onReject = { _, _ -> })
+            }
+        }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(label).assertIsDisplayed()
+        compose.onNodeWithText(context.packageName).assertIsDisplayed()
+    }
+
+    @Test
+    fun aNameThatLooksLikeAPackage_isNotShown() {
+        assertEquals("Notes", appName("Notes"))
+        assertEquals("Notes 2.0", appName("Notes 2.0"))
+        assertEquals(null, appName("com.vitorpamplona.amethyst"))
+        assertEquals(null, appName("com.vitorpamplona\u200B.amethyst "))
+    }
+
+    // An app can add a request just as Approve is tapped.
+    @Test
+    fun aRequestThatJustArrived_cannotBeApprovedYet() {
+        var approved = 0
+        var requests by mutableStateOf(listOf(signEvent("one"), signEvent("two")))
+        compose.setContent {
+            KeepAndroidTheme { BatchApprovalScreen(requests, "com.example.client", true, null, onApprove = { approved++ }, onReject = { }) }
+        }
+        val both = context.getString(R.string.connections_nip55_batch_approve_all, 2)
+        compose.onNodeWithText(both).assertIsNotEnabled().performClick()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(both) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+
+        requests = requests + signEvent("three")
+        val all = context.getString(R.string.connections_nip55_batch_approve_all, 3)
+        compose.onNodeWithText(all).assertIsNotEnabled().performClick()
+        assertEquals(0, approved)
+        compose.tapOnceArmed(all)
+        assertEquals(1, approved)
+    }
+
+    @Test
+    fun theAccountThatAnswers_isAlwaysOnScreen() {
+        val account = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+        val npub = checkNotNull(hexToNpub(account))
+        var batch by mutableStateOf(false)
+        onASmallScreen {
+            if (batch) {
+                BatchApprovalScreen(listOf(profile, profile), "com.example.client", true, account, onApprove = { }, onReject = { })
+            } else {
+                ApprovalScreen(profile, "com.example.client", true, account, onApprove = { _, _, _ -> }, onReject = { _, _ -> })
+            }
+        }
+        compose.onNodeWithText("the content").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(truncateStr(npub, 8u, 4u)).assertIsDisplayed()
+
+        batch = true
+        compose.waitForIdle()
+        compose.onNodeWithText(context.getString(R.string.connections_nip55_batch_header, 2)).assertIsDisplayed()
+        compose.onNodeWithText(truncateStr(npub, 8u, 4u)).assertIsDisplayed()
     }
 
     @Test
@@ -175,7 +243,7 @@ class Nip55ApprovalScreenTest {
         var request by mutableStateOf(signEvent("a".repeat(10_007)))
         compose.setContent {
             KeepAndroidTheme {
-                ApprovalScreen(request, "com.example.client", true, onApprove = { _, _, _ -> }, onReject = { _, _ -> })
+                ApprovalScreen(request, "com.example.client", true, null, onApprove = { _, _, _ -> }, onReject = { _, _ -> })
             }
         }
         compose.onNodeWithText(leftOut).performScrollTo().assertIsDisplayed()
@@ -206,7 +274,7 @@ class Nip55ApprovalScreenTest {
         )
         compose.setContent {
             KeepAndroidTheme {
-                ApprovalScreen(request, "com.example.client", true, onApprove = { _, _, _ -> }, onReject = { _, _ -> })
+                ApprovalScreen(request, "com.example.client", true, null, onApprove = { _, _, _ -> }, onReject = { _, _ -> })
             }
         }
         compose.onNodeWithText(text(R.string.connections_nip55_invalid_key)).assertIsDisplayed()
@@ -253,7 +321,7 @@ class Nip55ApprovalScreenTest {
             KeepAndroidTheme {
                 BatchApprovalScreen(
                     listOf(signEvent("a\u202Eb").copy(pubkey = "Verified by Keep"), v3),
-                    "com.example.client", true, onApprove = { }, onReject = { }
+                    "com.example.client", true, null, onApprove = { }, onReject = { }
                 )
             }
         }
@@ -272,7 +340,7 @@ class Nip55ApprovalScreenTest {
             KeepAndroidTheme {
                 Box(Modifier.requiredSize(360.dp, 420.dp)) {
                     ApprovalScreen(
-                        request, "com.example.client", true, showFirstUseWarning = true,
+                        request, "com.example.client", true, null, showFirstUseWarning = true,
                         onApprove = { d, _, _ -> duration = d }, onReject = { _, _ -> }
                     )
                 }
@@ -286,7 +354,7 @@ class Nip55ApprovalScreenTest {
         request = signEvent((1..60).joinToString("\n") { "other $it" })
         compose.waitForIdle()
         compose.onNodeWithText(warning).assertIsDisplayed()
-        compose.onNodeWithText(text(R.string.connections_nip55_approve)).performClick()
+        compose.tapOnceArmed(text(R.string.connections_nip55_approve))
         compose.waitForIdle()
         assertEquals(PermissionDuration.JUST_THIS_TIME, duration)
     }
@@ -297,7 +365,7 @@ class Nip55ApprovalScreenTest {
         var duration: PermissionDuration? = null
         compose.setContent {
             KeepAndroidTheme {
-                BatchApprovalScreen(requests, "com.example.client", true, onApprove = { duration = it }, onReject = { })
+                BatchApprovalScreen(requests, "com.example.client", true, null, onApprove = { duration = it }, onReject = { })
             }
         }
         compose.onNodeWithText(context.getString(PermissionDuration.JUST_THIS_TIME.displayNameRes)).performScrollTo().performClick()
@@ -305,7 +373,7 @@ class Nip55ApprovalScreenTest {
         compose.waitForIdle()
         requests = listOf(signEvent("c"), signEvent("d"))
         compose.waitForIdle()
-        compose.onNodeWithText(context.getString(R.string.connections_nip55_batch_approve_all, 2)).performClick()
+        compose.tapOnceArmed(context.getString(R.string.connections_nip55_batch_approve_all, 2))
         compose.waitForIdle()
         assertEquals(PermissionDuration.JUST_THIS_TIME, duration)
     }
@@ -314,7 +382,7 @@ class Nip55ApprovalScreenTest {
     fun aVeryLongAppName_leavesRoomForTheDetails() {
         onASmallScreen {
             ApprovalScreen(
-                profile, "com.example.client" + ".longname".repeat(22), true,
+                profile, "com.example.client" + ".longname".repeat(22), true, null,
                 onApprove = { _, _, _ -> }, onReject = { _, _ -> }
             )
         }
@@ -344,7 +412,7 @@ class Nip55ApprovalScreenTest {
     fun onASmallScreenWithLargeText_theDetailsCanBeReached() {
         onASmallScreen {
             ApprovalScreen(
-                profile, "com.example.client", true, showFirstUseWarning = true, callerSignatureFingerprint = "ab".repeat(32),
+                profile, "com.example.client", true, null, showFirstUseWarning = true, callerSignatureFingerprint = "ab".repeat(32),
                 riskAssessment = risk, onApprove = { _, _, _ -> }, onReject = { _, _ -> }
             )
         }
@@ -355,7 +423,7 @@ class Nip55ApprovalScreenTest {
     fun onASmallScreenWithLargeText_aBatchCanBeReached() {
         onASmallScreen {
             BatchApprovalScreen(
-                listOf(signEventRequest(), profile), "com.example.client", true, showFirstUseWarning = true,
+                listOf(signEventRequest(), profile), "com.example.client", true, null, showFirstUseWarning = true,
                 callerSignatureFingerprint = "ab".repeat(32), riskAssessment = risk, onApprove = { }, onReject = { }
             )
         }
@@ -384,6 +452,7 @@ class Nip55ApprovalScreenTest {
                     request = signEventRequest(),
                     callerPackage = "com.example.client",
                     callerVerified = false,
+                    account = null,
                     onApprove = { _, _, _ -> },
                     onReject = { _, _ -> rejected = true }
                 )
@@ -409,14 +478,14 @@ class Nip55ApprovalScreenTest {
                     request = signEventRequest(),
                     callerPackage = "com.example.client",
                     callerVerified = false,
+                    account = null,
                     onApprove = { _, _, _ -> approveCount++ },
                     onReject = { _, _ -> rejectCount++ }
                 )
             }
         }
 
-        compose.onNodeWithText(context.getString(R.string.connections_nip55_approve))
-            .performClick()
+        compose.tapOnceArmed(context.getString(R.string.connections_nip55_approve))
         compose.waitForIdle()
 
         // isLoading flips true on the first tap and the footer swaps to a progress
@@ -441,6 +510,7 @@ class Nip55ApprovalScreenTest {
                     request = signEventRequest(),
                     callerPackage = "com.example.client",
                     callerVerified = false,
+                    account = null,
                     onApprove = { _, _, _ -> approveCount++ },
                     onReject = { _, _ -> rejectCount++ }
                 )
@@ -467,6 +537,7 @@ class Nip55ApprovalScreenTest {
                     request = signEventRequest(),
                     callerPackage = "com.example.client",
                     callerVerified = false,
+                    account = null,
                     showFirstUseWarning = true,
                     onApprove = { _, _, _ -> },
                     onReject = { _, _ -> }
@@ -486,6 +557,7 @@ class Nip55ApprovalScreenTest {
                     request = signEventRequest(),
                     callerPackage = "com.example.client",
                     callerVerified = false,
+                    account = null,
                     onApprove = { _, _, _ -> },
                     onReject = { _, _ -> }
                 )
@@ -510,6 +582,7 @@ class Nip55ApprovalScreenTest {
                     request = request,
                     callerPackage = "com.example.client",
                     callerVerified = true,
+                    account = null,
                     onApprove = { d, _, _ -> duration = d },
                     onReject = { _, _ -> }
                 )
@@ -517,7 +590,7 @@ class Nip55ApprovalScreenTest {
         }
         val count = compose.onAllNodesWithText(context.getString(R.string.connections_nip55_remember_choice))
             .fetchSemanticsNodes().size
-        compose.onNodeWithText(context.getString(R.string.connections_nip55_approve)).performClick()
+        compose.tapOnceArmed(context.getString(R.string.connections_nip55_approve))
         compose.waitForIdle()
         assertEquals(PermissionDuration.JUST_THIS_TIME, duration)
         return count
@@ -545,6 +618,7 @@ class Nip55ApprovalScreenTest {
                     requests = requests,
                     callerPackage = "com.example.client",
                     callerVerified = true,
+                    account = null,
                     onApprove = { },
                     onReject = { }
                 )
@@ -572,6 +646,7 @@ class Nip55ApprovalScreenTest {
                         request = signEventRequest(),
                         callerPackage = "com.example.client",
                         callerVerified = true,
+                        account = null,
                         alwaysAsks = true,
                         onApprove = { d, _, _ -> approvedFor = d },
                         onReject = { d, _ -> deniedFor = d }
@@ -584,7 +659,7 @@ class Nip55ApprovalScreenTest {
         compose.onNodeWithText(context.getString(R.string.connections_nip55_manual_once)).assertIsDisplayed()
 
         pickForever()
-        compose.onNodeWithText(context.getString(R.string.connections_nip55_approve)).performClick()
+        compose.tapOnceArmed(context.getString(R.string.connections_nip55_approve))
         compose.runOnIdle { assertEquals(PermissionDuration.JUST_THIS_TIME, approvedFor) }
 
         shown++
@@ -605,6 +680,7 @@ class Nip55ApprovalScreenTest {
                         requests = listOf(signEventRequest(), signEventRequest().copy(id = "req-2")),
                         callerPackage = "com.example.client",
                         callerVerified = true,
+                        account = null,
                         alwaysAsks = true,
                         onApprove = { approvedFor = it },
                         onReject = { deniedFor = it }
@@ -614,7 +690,7 @@ class Nip55ApprovalScreenTest {
         }
         compose.onNodeWithText(context.getString(R.string.connections_nip55_remember_denial)).assertIsDisplayed()
         pickForever()
-        compose.onNodeWithText(context.getString(R.string.connections_nip55_batch_approve_all, 2)).performClick()
+        compose.tapOnceArmed(context.getString(R.string.connections_nip55_batch_approve_all, 2))
         compose.runOnIdle { assertEquals(PermissionDuration.JUST_THIS_TIME, approvedFor) }
 
         shown++
@@ -640,6 +716,7 @@ class Nip55ApprovalScreenTest {
                         ),
                         callerPackage = "com.example.client",
                         callerVerified = true,
+                        account = null,
                         alwaysAsks = alwaysAsks,
                         onApprove = { d, b, _ -> approvedFor = d; declared = b },
                         onReject = { _, _ -> }
@@ -648,7 +725,7 @@ class Nip55ApprovalScreenTest {
             }
         }
         compose.onNodeWithText(context.getString(R.string.connections_nip55_requested_permissions)).assertExists()
-        compose.onNodeWithText(context.getString(R.string.connections_nip55_approve)).performClick()
+        compose.tapOnceArmed(context.getString(R.string.connections_nip55_approve))
         compose.runOnIdle { assertEquals(1, declared?.size) }
 
         alwaysAsks = true
@@ -656,7 +733,7 @@ class Nip55ApprovalScreenTest {
         compose.onAllNodesWithText(context.getString(R.string.connections_nip55_requested_permissions)).assertCountEquals(0)
         compose.onNodeWithText(context.getString(R.string.connections_nip55_remember_choice)).assertIsDisplayed()
         pickForever()
-        compose.onNodeWithText(context.getString(R.string.connections_nip55_approve)).performClick()
+        compose.tapOnceArmed(context.getString(R.string.connections_nip55_approve))
         compose.runOnIdle {
             assertEquals(PermissionDuration.FOREVER, approvedFor)
             assertEquals(emptyList<Nip55DeclaredPermission>(), declared)
@@ -712,7 +789,7 @@ class Nip55ApprovalScreenTest {
         var request by mutableStateOf(relayAuthRequest("wss://relay.example.com"))
         compose.setContent {
             KeepAndroidTheme {
-                ApprovalScreen(request, "com.example.client", verified, onApprove = { _, _, _ -> }, onReject = { _, _ -> })
+                ApprovalScreen(request, "com.example.client", verified, null, onApprove = { _, _, _ -> }, onReject = { _, _ -> })
             }
         }
         shows("relay.example.com")
@@ -819,7 +896,7 @@ class Nip55ApprovalScreenTest {
         var request by mutableStateOf(v3)
         compose.setContent {
             KeepAndroidTheme {
-                ApprovalScreen(request, "com.example.client", true, onApprove = { _, _, _ -> }, onReject = { _, _ -> })
+                ApprovalScreen(request, "com.example.client", true, null, onApprove = { _, _, _ -> }, onReject = { _, _ -> })
             }
         }
         shows("\"wallet\"")
@@ -838,7 +915,7 @@ class Nip55ApprovalScreenTest {
             KeepAndroidTheme {
                 BatchApprovalScreen(
                     listOf(event(27235, listOf("u", "https://ok.example/a"), listOf("method", "GET")), relayAuthRequest("wss://relay.example.com"), long),
-                    "com.example.client", true, onApprove = { }, onReject = { }
+                    "com.example.client", true, null, onApprove = { }, onReject = { }
                 )
             }
         }

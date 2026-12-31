@@ -1385,7 +1385,8 @@ class BunkerService : Service() {
 
         val pendingApproval = PendingApproval(
             request,
-            isConnectRequest = isConnectRequest
+            isConnectRequest = isConnectRequest,
+            account = servingAccount
         ) { result ->
             resultRef.set(result)
             latch.countDown()
@@ -1564,6 +1565,8 @@ class BunkerService : Service() {
 class PendingApproval(
     val request: BunkerApprovalRequest,
     val isConnectRequest: Boolean = false,
+    /** The account the bunker answers for. */
+    val account: String?,
     private val onResponse: (BunkerApprovalResult) -> Unit
 ) {
     fun respond(result: BunkerApprovalResult) = onResponse(result)

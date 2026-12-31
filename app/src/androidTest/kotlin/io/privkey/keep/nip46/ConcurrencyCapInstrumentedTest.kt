@@ -66,6 +66,7 @@ class ConcurrencyCapInstrumentedTest {
         val requestId = UUID.randomUUID().toString()
         val approval = PendingApproval(
             request = approvalRequest(pubkey),
+            account = null,
             onResponse = {},
         )
         val accepted = BunkerService.addPendingApproval(requestId, approval)

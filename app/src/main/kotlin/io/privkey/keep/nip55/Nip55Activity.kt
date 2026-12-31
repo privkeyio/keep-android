@@ -404,6 +404,7 @@ class Nip55Activity : FragmentActivity() {
         val currentCallerVerified = callerVerified
         val currentPendingFirstUse = callerPendingFirstUse
         val currentSignatureHash = callerSignatureHash
+        val currentAccount = account
         val currentRisk = current.risk
         val currentAlwaysAsks = current.alwaysAsks
 
@@ -417,6 +418,7 @@ class Nip55Activity : FragmentActivity() {
                         request = currentRequest,
                         callerPackage = currentCallerPackage,
                         callerVerified = currentCallerVerified,
+                        account = currentAccount,
                         showFirstUseWarning = currentPendingFirstUse,
                         callerSignatureFingerprint = if (currentPendingFirstUse) currentSignatureHash else null,
                         riskAssessment = currentRisk,
@@ -434,6 +436,7 @@ class Nip55Activity : FragmentActivity() {
         val currentCallerVerified = callerVerified
         val currentPendingFirstUse = callerPendingFirstUse
         val currentSignatureHash = callerSignatureHash
+        val currentAccount = account
         val highestRisk = items.mapNotNull { it.risk }.maxByOrNull { it.score }
         val anyAlwaysAsks = items.any { it.alwaysAsks }
 
@@ -447,6 +450,7 @@ class Nip55Activity : FragmentActivity() {
                         requests = items.map { it.request },
                         callerPackage = currentCallerPackage,
                         callerVerified = currentCallerVerified,
+                        account = currentAccount,
                         showFirstUseWarning = currentPendingFirstUse,
                         callerSignatureFingerprint = if (currentPendingFirstUse) currentSignatureHash else null,
                         riskAssessment = highestRisk,

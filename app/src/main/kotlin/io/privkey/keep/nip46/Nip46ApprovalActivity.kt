@@ -64,6 +64,7 @@ class Nip46ApprovalActivity : FragmentActivity() {
         val pendingApproval = BunkerService.getPendingApproval(reqId)
         if (pendingApproval == null) {
             if (BuildConfig.DEBUG) Log.e(TAG, "No pending approval found for $reqId")
+            sayExpired()
             finish()
             return
         }
@@ -95,6 +96,8 @@ class Nip46ApprovalActivity : FragmentActivity() {
                         eventKind = request.eventKind?.toInt(),
                         eventContent = request.eventContent,
                         isConnectRequest = isConnect,
+                        account = pendingApproval.account,
+                        requestedPermissions = request.requestedPermissions,
                         hasHttpAuth = request.httpAuth != null,
                         httpAuthUrl = request.httpAuth?.url,
                         httpAuthMethod = request.httpAuth?.method,
@@ -105,6 +108,19 @@ class Nip46ApprovalActivity : FragmentActivity() {
             }
         }
     }
+
+    override fun onResume() {
+        super.onResume()
+        val id = requestId ?: return
+        // It timed out, or the bunker restarted, while this was out of sight.
+        if (!isFinishing && BunkerService.getPendingApproval(id) == null) {
+            sayExpired()
+            respond(false, null)
+        }
+    }
+
+    private fun sayExpired() =
+        Toast.makeText(this, getString(io.privkey.keep.R.string.connections_nip46_expired), Toast.LENGTH_LONG).show()
 
     private fun handleApprove(duration: PermissionDuration, onComplete: (Boolean) -> Unit) {
         approveCompletionCallback = onComplete

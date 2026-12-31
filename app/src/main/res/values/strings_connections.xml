@@ -168,12 +168,10 @@
     <string name="connections_bunker_scan_connect_title">Scan nostrconnect QR Code</string>
 
     <!-- NostrConnectApprovalScreen -->
-    <string name="connections_nostrconnect_title">Connection Request</string>
-    <string name="connections_nostrconnect_from">from <xliff:g id="name" example="Damus">%1$s</xliff:g></string>
+    <string name="connections_nostrconnect_title">Connect this app?</string>
     <string name="connections_nostrconnect_unknown_app">Unknown app</string>
     <string name="connections_nostrconnect_description">This app asked Keep to be its remote signer. Once approved, it stays connected until you revoke it and can always read your public key.</string>
     <string name="connections_nostrconnect_unverified">Name and website are provided by the app and not verified</string>
-    <string name="connections_nostrconnect_client_pubkey">Client Pubkey</string>
     <string name="connections_nostrconnect_website_claimed">Website (claimed by the app)</string>
     <string name="connections_nostrconnect_relays">Relays</string>
     <string name="connections_nostrconnect_requested_permissions">Permissions to grant</string>
@@ -198,17 +196,27 @@
     <string name="connections_nostrconnect_already_connecting">This app is already being connected</string>
 
     <!-- Nip46ApprovalScreen -->
-    <string name="connections_nip46_title_connect">New Connection Request</string>
-    <string name="connections_nip46_title_request">NIP-46 Request</string>
-    <string name="connections_nip46_from">from <xliff:g id="name" example="Damus">%1$s</xliff:g></string>
-    <string name="connections_nip46_connect_description">This app is requesting to connect. Approving will authorize it for future signing requests.</string>
+    <string name="approval_account">Account</string>
+    <string name="approval_question_public_key">Share your public key?</string>
+    <string name="approval_question_sign">Sign this event?</string>
+    <string name="approval_question_encrypt">Encrypt this text?</string>
+    <string name="approval_question_decrypt">Decrypt this text?</string>
+    <string name="approval_question_decrypt_zap">Decrypt this zap?</string>
+    <string name="approval_question_other">Allow this request?</string>
+    <string name="connections_nip46_content_empty">Nothing to show</string>
+    <string name="connections_nip46_preview">This is a short preview. Hidden characters are removed, and the event\'s tags are not shown.</string>
+    <string name="connections_nip46_preview_http">This is a short preview. Hidden characters are removed, and the event\'s other tags are not shown.</string>
+    <string name="connections_nip46_not_shown">Keep cannot show the text or the other person for this request. Approve it only if you were expecting it.</string>
+    <string name="connections_nip46_asks_for">Permissions it asks for</string>
+    <string name="connections_nip46_rejection_limit">A rejection lasts one day at most.</string>
+    <string name="connections_nip46_expired">This request is no longer waiting for an answer. Ask again from the app.</string>
+    <string name="connections_nip46_connect_description">This app asks to connect to Keep. Once approved, it stays connected until you revoke it.</string>
     <string name="connections_nip46_method">Method</string>
     <string name="connections_nip46_event_kind">Event Kind</string>
     <string name="connections_nip46_content">Content</string>
     <string name="connections_nip46_http_url">HTTP URL</string>
     <string name="connections_nip46_http_method">HTTP Method</string>
     <string name="connections_nip46_http_unspecified">Unspecified</string>
-    <string name="connections_nip46_app_public_key">App Public Key</string>
     <string name="connections_nip46_remember_decision">Remember this decision</string>
     <string name="connections_nip46_reject">Reject</string>
     <string name="connections_nip46_authorize">Authorize</string>
@@ -327,11 +335,9 @@
     <string name="connections_permission_unused_manual">Not used while the sign policy for this app is Manual</string>
     <string name="connections_nip55_locked">Keep is locked, so this request was not answered. Open Keep and unlock it, then ask again from the app.</string>
     <string name="connections_nip55_account_changed">The active account in Keep changed, so this request was not answered. Ask again from the app.</string>
-    <string name="connections_nip55_from_app">from <xliff:g id="name" example="com.example">%1$s</xliff:g></string>
-    <string name="connections_nip55_from_unknown">from unknown app</string>
     <string name="connections_nip55_reject">Reject</string>
     <string name="connections_nip55_approve">Approve</string>
-    <string name="connections_nip55_batch_header">Sign %1$d requests</string>
+    <string name="connections_nip55_batch_header">Allow %1$d requests?</string>
     <string name="connections_nip55_batch_approve_all">Approve all (%1$d)</string>
     <string name="connections_nip55_batch_event_index">Request %1$d</string>
     <string name="connections_nip55_requested_permissions">App is requesting permission to:</string>
