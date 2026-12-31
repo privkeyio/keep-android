@@ -25,13 +25,14 @@ import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import io.privkey.keep.R
 import io.privkey.keep.ui.theme.Dimens
+import io.privkey.keep.ui.theme.KeepMint
 
-// Curated, on-brand avatar backgrounds (greens/teals/blues/neutrals that read on
-// the dark surface). Keys map deterministically into this palette.
+// Deep backgrounds that sit on the near-black page and carry mint text. Keys map
+// deterministically into this palette.
 private val AVATAR_PALETTE = listOf(
-    Color(0xFF2F8F5B), Color(0xFF3FB950), Color(0xFF2EA043),
-    Color(0xFF1F6FEB), Color(0xFF388BFD), Color(0xFF6E40C9),
-    Color(0xFFBF8700), Color(0xFF1B7C83), Color(0xFF57606A)
+    Color(0xFF0D3A22), Color(0xFF14523A), Color(0xFF12484A),
+    Color(0xFF1C3D5A), Color(0xFF33305E), Color(0xFF4A2A50),
+    Color(0xFF55301F), Color(0xFF4A3D12), Color(0xFF2B3B32)
 )
 
 // Avatar for a connected app or NIP-46 client: the installed app icon when
@@ -86,7 +87,7 @@ fun AppAvatar(
                 Text(
                     text = monogram(name, key),
                     style = MaterialTheme.typography.titleMedium,
-                    color = Color.White
+                    color = KeepMint
                 )
             }
         }

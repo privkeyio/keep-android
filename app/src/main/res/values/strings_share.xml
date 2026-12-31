@@ -103,17 +103,21 @@
         <item quantity="one"><xliff:g id="count" example="1">%1$d</xliff:g> account</item>
         <item quantity="other"><xliff:g id="count" example="3">%1$d</xliff:g> accounts</item>
     </plurals>
-    <string name="share_cards_switch">Switch</string>
-    <string name="share_cards_share_of">Share <xliff:g id="index" example="1">%1$d</xliff:g> of <xliff:g id="total" example="3">%2$d</xliff:g></string>
-    <string name="share_cards_threshold">Threshold: <xliff:g id="threshold" example="2">%1$d</xliff:g></string>
-    <string name="share_cards_group">Group: <xliff:g id="truncated" example="abcd&#x2026;wxyz">%1$s</xliff:g></string>
-    <string name="share_cards_tap_for_qr">Tap for QR code</string>
-    <string name="share_cards_no_key_stored">No key stored</string>
-    <string name="share_cards_create_account">Create Account</string>
-    <string name="share_cards_import_seed">Import from Seed Words</string>
-    <string name="share_cards_import_frost">Import FROST Share</string>
+    <string name="account_card_single_key">Single key on this device</string>
+    <string name="account_card_group_share">Share <xliff:g id="index" example="1">%1$d</xliff:g> of <xliff:g id="total" example="3">%2$d</xliff:g>, <xliff:g id="threshold" example="2">%3$d</xliff:g> needed to sign</string>
+    <string name="account_card_show_qr">Show QR code</string>
+    <string name="account_card_switch">Switch or add an account</string>
+    <string name="share_cards_no_key_stored">Add your first account</string>
+    <string name="share_cards_create_account">Create an account</string>
+    <string name="share_cards_create_account_hint">A new Nostr key with seed words to back it up</string>
+    <string name="share_cards_import_seed">Import from seed words</string>
+    <string name="share_cards_import_seed_hint">12 or 24 words from another app</string>
+    <string name="share_cards_import_frost">Import from another device</string>
+    <string name="share_cards_import_frost_hint">A key or group share exported by Keep</string>
     <string name="share_cards_import_nsec">Import nsec</string>
-    <string name="share_cards_create_group">Create or Join Signing Group</string>
+    <string name="share_cards_import_nsec_hint">A key you already use</string>
+    <string name="share_cards_create_group">Create or join a signing group</string>
+    <string name="share_cards_create_group_hint">One key split across several devices</string>
 
     <!-- CreateGroupScreen -->
     <string name="create_group_title">Create or Join Signing Group</string>
@@ -206,13 +210,11 @@
     <string name="create_group_success"><xliff:g id="name" example="Signing Group">%1$s</xliff:g> created (<xliff:g id="pubkey" example="abcd&#x2026;wxyz">%2$s</xliff:g>).</string>
 
     <!-- ShareDetailsScreen -->
-    <string name="share_details_share_of">Share <xliff:g id="index" example="1">%1$d</xliff:g> of <xliff:g id="total" example="3">%2$d</xliff:g></string>
-    <string name="share_details_threshold">Threshold: <xliff:g id="threshold" example="2">%1$d</xliff:g></string>
-    <string name="share_details_qr_label">Group Public Key (npub)</string>
+    <string name="share_details_qr_label">Public key (npub)</string>
     <string name="share_details_npub_copied_toast">npub copied</string>
     <string name="share_details_invalid_group_pubkey">Invalid group public key</string>
     <string name="share_details_npub_header">npub</string>
     <string name="share_details_npub_placeholder">---</string>
-    <string name="share_details_export_qr">Export Share as QR</string>
+    <string name="share_details_export_qr">Export to another device</string>
     <string name="share_details_copy_npub">Copy npub</string>
 </resources>

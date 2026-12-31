@@ -47,14 +47,21 @@
     <string name="connections_connect_relays_unreadable">Relay settings cannot be read. Reset them in Settings.</string>
     <string name="connections_connect_not_connected">Not connected</string>
     <string name="connections_connect_title">Connection</string>
-    <string name="connections_connect_button_connected">Connected</string>
     <string name="connections_connect_button_connect">Connect</string>
 
     <!-- ConnectionCards: Connected apps / Peers / Bunker / Wallet / NIP-55 settings -->
-    <string name="connections_connected_apps_title">Connected Apps</string>
-    <string name="connections_connected_apps_manage">Manage</string>
-    <string name="connections_peers_title">Peers (<xliff:g id="count" example="3">%1$d</xliff:g>)</string>
-    <string name="connections_peers_none">No peers connected</string>
+    <string name="connections_connected_apps_title">Connected apps</string>
+    <string name="apps_section_apps">Who can ask you to sign</string>
+    <string name="apps_section_rules">What gets signed</string>
+    <string name="apps_section_bitcoin">Bitcoin</string>
+    <string name="apps_connected_hint">Apps on this phone and paired clients</string>
+    <string name="apps_sign_policy_hint">What Keep signs without asking you</string>
+    <string name="apps_permissions_hint">What you have allowed or refused before</string>
+    <string name="apps_relay_auth_hint">Relays that may ask you to sign in</string>
+    <string name="apps_bunker_off">Off</string>
+    <string name="connections_peers_title">Other devices in this group</string>
+    <string name="connections_peers_none">None connected</string>
+    <string name="connections_peers_none_hint">They appear here once they are online</string>
     <string name="connections_peer_status_online">Online</string>
     <string name="connections_peer_status_offline">Offline</string>
     <string name="connections_peer_status_unknown">Unknown</string>
@@ -62,15 +69,12 @@
     <string name="connections_bunker_status_running">Running</string>
     <string name="connections_bunker_status_starting">Starting...</string>
     <string name="connections_bunker_status_error">Error</string>
-    <string name="connections_bunker_status_configure">Configure</string>
-    <string name="connections_bunker_title">NIP-46 Bunker</string>
+    <string name="connections_bunker_title">NIP-46 bunker</string>
     <string name="connections_bunker_subtitle">Remote signing for web/desktop clients</string>
-    <string name="connections_wallet_title">Wallet Descriptors</string>
+    <string name="connections_wallet_title">Wallet descriptors</string>
     <string name="connections_wallet_subtitle">Manage multisig wallet descriptors</string>
     <string name="connections_wallet_count"><xliff:g id="count" example="3">%1$d</xliff:g></string>
-    <string name="connections_wallet_manage">Manage</string>
-    <string name="connections_nip55_settings_title">NIP-55 Settings</string>
-    <string name="connections_nip55_sign_policy">Sign Policy</string>
+    <string name="connections_nip55_sign_policy">Sign policy</string>
     <string name="connections_nip55_permissions">Permissions</string>
     <string name="connections_nip55_history">History</string>
 
@@ -332,7 +336,7 @@
     <string name="connections_nip55_relay_auth_label">Relay authentication</string>
     <string name="connections_nip55_relay_scope_this">Only this relay (%1$s)</string>
     <string name="connections_nip55_relay_scope_all">All relays</string>
-    <string name="connections_nip55_relay_auth_whitelist">Relay Auth Whitelist</string>
+    <string name="connections_nip55_relay_auth_whitelist">Relay auth whitelist</string>
     <string name="connections_nip55_relay_auth_whitelist_title">Relay Auth Whitelist</string>
     <string name="connections_nip55_relay_auth_whitelist_description">When set, NIP-42 relay authentication (kind 22242) from relays not on the list is automatically rejected, both in the foreground and in background (Content Resolver) requests. Listing a relay does not approve it: a listed relay still needs the app\'s permission or your approval. Leave empty to decide per app.</string>
     <string name="connections_nip55_relay_auth_whitelist_add_label">Relay URL</string>

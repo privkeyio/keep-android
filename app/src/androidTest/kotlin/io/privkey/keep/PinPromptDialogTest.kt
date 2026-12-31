@@ -107,7 +107,7 @@ class PinPromptDialogTest {
     fun theSettingsDisablePinDialogDisablesOnceOnADoubleClick() {
         compose.setContent {
             KeepAndroidTheme {
-                PinSettingsCard(
+                PinSettingsRow(
                     enabled = true,
                     onSetupPin = {},
                     onDisablePin = {

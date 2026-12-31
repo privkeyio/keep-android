@@ -13,38 +13,35 @@ import androidx.compose.ui.unit.dp
 import io.privkey.keep.storage.BiometricTimeoutStore
 import io.privkey.keep.storage.PinStore
 import io.privkey.keep.ui.components.KeepCard
-import io.privkey.keep.ui.components.KeepListRow
+import io.privkey.keep.ui.components.KeepInfoRow
 import io.privkey.keep.ui.components.KeepOutlinedButton
-import io.privkey.keep.ui.components.KeepRowAction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun PinSettingsCard(
+fun PinSettingsRow(
     enabled: Boolean,
     onSetupPin: () -> Unit,
     onDisablePin: suspend (String) -> Boolean
 ) {
     var showDisableDialog by remember { mutableStateOf(false) }
 
-    KeepCard {
-        KeepListRow(
-            title = stringResource(R.string.settings_pin_title),
-            subtitle = if (enabled) stringResource(R.string.settings_pin_enabled) else stringResource(R.string.settings_pin_disabled_subtitle),
-            trailing = {
-                if (enabled) {
-                    TextButton(onClick = { showDisableDialog = true }) {
-                        Text(stringResource(R.string.settings_pin_disable), color = MaterialTheme.colorScheme.error)
-                    }
-                } else {
-                    TextButton(onClick = onSetupPin) {
-                        Text(stringResource(R.string.settings_pin_set_up))
-                    }
+    KeepInfoRow(
+        title = stringResource(R.string.settings_pin_title),
+        subtitle = if (enabled) stringResource(R.string.settings_pin_enabled) else stringResource(R.string.settings_pin_disabled_subtitle),
+        trailing = {
+            if (enabled) {
+                TextButton(onClick = { showDisableDialog = true }) {
+                    Text(stringResource(R.string.settings_pin_disable), color = MaterialTheme.colorScheme.error)
+                }
+            } else {
+                TextButton(onClick = onSetupPin) {
+                    Text(stringResource(R.string.settings_pin_set_up))
                 }
             }
-        )
-    }
+        }
+    )
 
     if (showDisableDialog) {
         PinPromptDialog(
@@ -57,74 +54,50 @@ fun PinSettingsCard(
     }
 }
 
-@Composable
-fun AutoStartCard(enabled: Boolean, onToggle: (Boolean) -> Unit) {
-    KeepCard {
-        KeepListRow(
-            title = stringResource(R.string.settings_auto_start_title),
-            subtitle = stringResource(R.string.settings_auto_start_subtitle),
-            trailing = { Switch(checked = enabled, onCheckedChange = onToggle) }
-        )
-    }
-}
-
-@Composable
-fun ForegroundServiceCard(enabled: Boolean, onToggle: (Boolean) -> Unit) {
-    KeepCard {
-        KeepListRow(
-            title = stringResource(R.string.settings_foreground_service_title),
-            subtitle = stringResource(R.string.settings_foreground_service_subtitle),
-            trailing = { Switch(checked = enabled, onCheckedChange = onToggle) }
-        )
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BiometricTimeoutCard(
+fun BiometricTimeoutRow(
     currentTimeout: Long,
     onTimeoutChanged: (Long) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
 
-    KeepCard {
-        KeepListRow(
-            title = stringResource(R.string.settings_biometric_reauth_title),
-            subtitle = stringResource(R.string.settings_biometric_reauth_subtitle),
-            trailing = {
-                ExposedDropdownMenuBox(
+    KeepInfoRow(
+        title = stringResource(R.string.settings_biometric_reauth_title),
+        subtitle = stringResource(R.string.settings_biometric_reauth_subtitle),
+        trailing = {
+            ExposedDropdownMenuBox(
+                expanded = expanded,
+                onExpandedChange = { expanded = it }
+            ) {
+                OutlinedTextField(
+                    value = BiometricTimeoutStore.formatTimeout(currentTimeout),
+                    onValueChange = {},
+                    readOnly = true,
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+                    modifier = Modifier
+                        .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                        .width(140.dp),
+                    textStyle = MaterialTheme.typography.bodySmall,
+                    singleLine = true
+                )
+                ExposedDropdownMenu(
                     expanded = expanded,
-                    onExpandedChange = { expanded = it }
+                    onDismissRequest = { expanded = false }
                 ) {
-                    OutlinedTextField(
-                        value = BiometricTimeoutStore.formatTimeout(currentTimeout),
-                        onValueChange = {},
-                        readOnly = true,
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-                        modifier = Modifier
-                            .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
-                            .width(140.dp),
-                        textStyle = MaterialTheme.typography.bodySmall,
-                        singleLine = true
-                    )
-                    ExposedDropdownMenu(
-                        expanded = expanded,
-                        onDismissRequest = { expanded = false }
-                    ) {
-                        BiometricTimeoutStore.TIMEOUT_OPTIONS.forEach { timeout ->
-                            DropdownMenuItem(
-                                text = { Text(BiometricTimeoutStore.formatTimeout(timeout)) },
-                                onClick = {
-                                    onTimeoutChanged(timeout)
-                                    expanded = false
-                                }
-                            )
-                        }
+                    BiometricTimeoutStore.TIMEOUT_OPTIONS.forEach { timeout ->
+                        DropdownMenuItem(
+                            text = { Text(BiometricTimeoutStore.formatTimeout(timeout)) },
+                            onClick = {
+                                onTimeoutChanged(timeout)
+                                expanded = false
+                            }
+                        )
                     }
                 }
             }
-        )
-    }
+        }
+    )
 }
 
 @Composable
@@ -220,54 +193,6 @@ fun TorOrbotCard(
                 }
             }
         }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ActivityLogCard(onClick: () -> Unit) {
-    KeepCard(onClick = onClick) {
-        KeepListRow(
-            title = stringResource(R.string.settings_activity_log_title),
-            subtitle = stringResource(R.string.settings_activity_log_subtitle),
-            trailing = { KeepRowAction(stringResource(R.string.settings_activity_log_action)) }
-        )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ExportLogsCard(onClick: () -> Unit) {
-    KeepCard(onClick = onClick) {
-        KeepListRow(
-            title = stringResource(R.string.settings_export_logs_title),
-            subtitle = stringResource(R.string.settings_export_logs_subtitle),
-            trailing = { KeepRowAction(stringResource(R.string.settings_export_logs_action)) }
-        )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ApproverSettingsCard(onClick: () -> Unit) {
-    KeepCard(onClick = onClick) {
-        KeepListRow(
-            title = stringResource(R.string.approver_title),
-            subtitle = stringResource(R.string.approver_settings_subtitle),
-            trailing = { KeepRowAction(stringResource(R.string.approver_settings_action)) }
-        )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun BackupSettingsCard(onClick: () -> Unit) {
-    KeepCard(onClick = onClick) {
-        KeepListRow(
-            title = stringResource(R.string.settings_backup_title),
-            subtitle = stringResource(R.string.settings_backup_subtitle),
-            trailing = { KeepRowAction(stringResource(R.string.settings_backup_action)) }
-        )
     }
 }
 

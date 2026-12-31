@@ -522,7 +522,7 @@ class Nip55CrossProcessRequestInstrumentedTest {
                 assertTrue("a forged request must open nothing", !screenShows("com.example.forged", 2_000))
 
                 // An account being created must survive the tap. Its words are already on paper.
-                press(R.string.main_create_account_button)
+                press(R.string.share_cards_create_account)
                 assertScreenShows("account creation must open", context.getString(R.string.create_account_generated_hint))
                 press(R.string.common_next)
                 assertScreenShows("the words must show", context.getString(R.string.create_account_seed_warning))
