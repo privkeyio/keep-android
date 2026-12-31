@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import io.privkey.keep.ui.components.KeepOutlinedButton
 import io.privkey.keep.ui.theme.Dimens
 import io.privkey.keep.ui.theme.KeepError
 import io.privkey.keep.ui.theme.KeepGreen
@@ -88,7 +89,7 @@ fun RelaysCard(
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))
-            OutlinedButton(
+            KeepOutlinedButton(
                 onClick = { showEditDialog = true },
                 enabled = relays != null,
                 modifier = Modifier.fillMaxWidth()
@@ -120,7 +121,7 @@ fun RelaysCard(
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))
-            OutlinedButton(
+            KeepOutlinedButton(
                 onClick = { showEditProfileDialog = true },
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -517,14 +518,14 @@ fun Nip55SettingsCard(
         Column(modifier = Modifier.padding(16.dp)) {
             Text(stringResource(R.string.connections_nip55_settings_title), style = MaterialTheme.typography.titleMedium)
             Spacer(modifier = Modifier.height(12.dp))
-            OutlinedButton(
+            KeepOutlinedButton(
                 onClick = onSignPolicyClick,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(stringResource(R.string.connections_nip55_sign_policy))
             }
             Spacer(modifier = Modifier.height(8.dp))
-            OutlinedButton(
+            KeepOutlinedButton(
                 onClick = onRelayAuthWhitelistClick,
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -535,14 +536,14 @@ fun Nip55SettingsCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedButton(
+                KeepOutlinedButton(
                     onClick = onPermissionsClick,
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                 ) {
                     Text(stringResource(R.string.connections_nip55_permissions), maxLines = 1)
                 }
-                OutlinedButton(
+                KeepOutlinedButton(
                     onClick = onHistoryClick,
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)

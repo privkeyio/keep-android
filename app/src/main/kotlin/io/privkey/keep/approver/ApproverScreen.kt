@@ -20,7 +20,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -41,9 +40,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.privkey.keep.QrScannerScreen
 import io.privkey.keep.R
 import io.privkey.keep.setSecureScreen
+import io.privkey.keep.ui.components.KeepOutlinedButton
 import io.privkey.keep.ui.components.KeepScreenScaffold
 import io.privkey.keep.uniffi.ApprovalField
 import io.privkey.keep.uniffi.ApproverStatus
@@ -236,7 +237,7 @@ fun ApproverScreen(
                     )
                 }
                 PairingInfo(status)
-                OutlinedButton(
+                KeepOutlinedButton(
                     onClick = { confirmForget = true },
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth()
@@ -300,7 +301,7 @@ private fun PairingConfirm(start: PairingStart, busy: Boolean, onConfirm: () -> 
     Button(onClick = onConfirm, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
         Text(stringResource(R.string.approver_pair_sign))
     }
-    OutlinedButton(onClick = onCancel, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+    KeepOutlinedButton(onClick = onCancel, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
         Text(stringResource(R.string.common_cancel))
     }
 }
@@ -309,7 +310,7 @@ private fun PairingConfirm(start: PairingStart, busy: Boolean, onConfirm: () -> 
 private fun PairingWaiting(status: ApproverStatus, busy: Boolean, onCancel: () -> Unit) {
     Text(stringResource(R.string.approver_pairing_waiting), style = MaterialTheme.typography.bodyMedium)
     status.fingerprint?.let { Fingerprint(it) }
-    OutlinedButton(onClick = onCancel, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+    KeepOutlinedButton(onClick = onCancel, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
         Text(stringResource(R.string.approver_pairing_cancel))
     }
 }
@@ -335,6 +336,7 @@ private fun Fingerprint(fingerprint: String) {
             fingerprint,
             style = MaterialTheme.typography.headlineSmall,
             fontFamily = FontFamily.Monospace,
+            letterSpacing = 0.sp,
             modifier = Modifier.padding(16.dp)
         )
     }
@@ -357,7 +359,7 @@ private fun FreezeControls(
     ) { Text(stringResource(R.string.approver_freeze_all)) }
     if (status.allFrozen) {
         Text(stringResource(R.string.approver_all_frozen), color = MaterialTheme.colorScheme.error)
-        OutlinedButton(onClick = { onUnfreeze(null) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+        KeepOutlinedButton(onClick = { onUnfreeze(null) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.approver_unfreeze_all))
         }
     }
@@ -449,7 +451,7 @@ private fun RequestCard(
             }
             Spacer(modifier = Modifier.height(4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(onClick = { onDecide(false) }, enabled = !busy && !expired, modifier = Modifier.weight(1f)) {
+                KeepOutlinedButton(onClick = { onDecide(false) }, enabled = !busy && !expired, modifier = Modifier.weight(1f)) {
                     Text(stringResource(R.string.approver_deny))
                 }
                 Button(onClick = { onDecide(true) }, enabled = !busy && !expired, modifier = Modifier.weight(1f)) {
@@ -457,7 +459,7 @@ private fun RequestCard(
                 }
             }
             request.credentialId?.let { id ->
-                OutlinedButton(
+                KeepOutlinedButton(
                     onClick = { onFreeze(id) },
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)

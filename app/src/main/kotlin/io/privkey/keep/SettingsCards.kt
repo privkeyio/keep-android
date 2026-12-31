@@ -14,6 +14,7 @@ import io.privkey.keep.storage.BiometricTimeoutStore
 import io.privkey.keep.storage.PinStore
 import io.privkey.keep.ui.components.KeepCard
 import io.privkey.keep.ui.components.KeepListRow
+import io.privkey.keep.ui.components.KeepOutlinedButton
 import io.privkey.keep.ui.components.KeepRowAction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -199,7 +200,7 @@ fun TorOrbotCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary
                     )
-                    OutlinedButton(onClick = onDeactivate) {
+                    KeepOutlinedButton(onClick = onDeactivate) {
                         Text(stringResource(R.string.settings_tor_deactivate))
                     }
                 }

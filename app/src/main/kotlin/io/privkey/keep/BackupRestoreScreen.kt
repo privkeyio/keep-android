@@ -21,6 +21,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.privkey.keep.storage.AndroidKeystoreStorage
+import io.privkey.keep.ui.components.KeepOutlinedButton
 import io.privkey.keep.uniffi.BackupInfo
 import io.privkey.keep.uniffi.KeepMobile
 import io.privkey.keep.uniffi.KeepMobileException
@@ -409,7 +410,7 @@ fun BackupRestoreScreen(
                                 restorePassphrase = it
                             }
                             Spacer(modifier = Modifier.height(12.dp))
-                            OutlinedButton(
+                            KeepOutlinedButton(
                                 onClick = {
                                     restoreState = RestoreState.Verifying
                                     val passphrase = restorePassphrase

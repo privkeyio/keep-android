@@ -38,6 +38,7 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import io.privkey.keep.BuildConfig
+import io.privkey.keep.ui.components.KeepOutlinedButton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -529,7 +530,7 @@ internal fun NpubDisplay(npub: String) {
         }
     }
     Spacer(modifier = Modifier.height(8.dp))
-    OutlinedButton(
+    KeepOutlinedButton(
         onClick = {
             copyPublicText(context, npub)
             Toast.makeText(context, copiedToastMessage, Toast.LENGTH_SHORT).show()

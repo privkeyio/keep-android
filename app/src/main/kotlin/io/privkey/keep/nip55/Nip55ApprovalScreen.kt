@@ -29,6 +29,7 @@ import io.privkey.keep.R
 import io.privkey.keep.ui.components.AppAvatar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import io.privkey.keep.ui.components.KeepOutlinedButton
 import io.privkey.keep.uniffi.formatEventIdDisplay
 import io.privkey.keep.uniffi.formatPubkeyDisplay
 import io.privkey.keep.uniffi.isHex64
@@ -376,7 +377,7 @@ private fun AppContentBox(text: String, style: TextStyle, maxLines: Int, onTextL
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.small,
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
         Text(
             text = text,
@@ -699,7 +700,7 @@ private fun ApprovalFooter(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            OutlinedButton(
+            KeepOutlinedButton(
                 onClick = onReject,
                 modifier = Modifier.weight(1f)
             ) {

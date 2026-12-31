@@ -64,6 +64,7 @@ import io.privkey.keep.nip55.ConnectedAppsScreen
 import io.privkey.keep.nip55.EventLogScreen
 import io.privkey.keep.ui.components.KeepCard
 import io.privkey.keep.ui.components.KeepListRow
+import io.privkey.keep.ui.components.KeepOutlinedButton
 import io.privkey.keep.ui.components.KeepRowAction
 import io.privkey.keep.nip55.PermissionStore
 import io.privkey.keep.nip55.PermissionsManagementScreen
@@ -2394,7 +2395,7 @@ private fun HomeTab(
                             Button(onClick = { onApproveRequest(req.id) }) {
                                 Text(stringResource(R.string.cosign_approve))
                             }
-                            OutlinedButton(onClick = { onRejectRequest(req.id) }) {
+                            KeepOutlinedButton(onClick = { onRejectRequest(req.id) }) {
                                 Text(stringResource(R.string.cosign_reject))
                             }
                         }
@@ -2755,14 +2756,14 @@ private fun AccountTab(
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(stringResource(R.string.main_key_management), style = MaterialTheme.typography.titleMedium)
                     Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedButton(
+                    KeepOutlinedButton(
                         onClick = onViewSeedWords,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(stringResource(R.string.main_view_seed_words))
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedButton(
+                    KeepOutlinedButton(
                         onClick = onExportClick,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -2770,7 +2771,7 @@ private fun AccountTab(
                     }
                     if (shareInfo.threshold == 1u.toUShort() && shareInfo.totalShares == 1u.toUShort()) {
                         Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedButton(
+                        KeepOutlinedButton(
                             onClick = onExportNcryptsecClick,
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -2782,13 +2783,13 @@ private fun AccountTab(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        OutlinedButton(
+                        KeepOutlinedButton(
                             onClick = onImport,
                             modifier = Modifier.weight(1f)
                         ) {
                             Text(stringResource(R.string.main_import_share_button))
                         }
-                        OutlinedButton(
+                        KeepOutlinedButton(
                             onClick = onImportNsec,
                             modifier = Modifier.weight(1f)
                         ) {
@@ -2797,7 +2798,7 @@ private fun AccountTab(
                     }
                     if (shareInfo.threshold >= 2u.toUShort()) {
                         Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedButton(
+                        KeepOutlinedButton(
                             onClick = onRecoverNsec,
                             modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.outlinedButtonColors(
@@ -2817,7 +2818,7 @@ private fun AccountTab(
                         Text(stringResource(R.string.main_create_account_button))
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedButton(
+                    KeepOutlinedButton(
                         onClick = onRecoverMnemonic,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -3082,7 +3083,7 @@ private fun DatabaseManagementSection(
     )
     Spacer(modifier = Modifier.height(8.dp))
 
-    OutlinedButton(
+    KeepOutlinedButton(
         onClick = onCleanup,
         modifier = Modifier.fillMaxWidth()
     ) {

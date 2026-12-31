@@ -1,76 +1,46 @@
 package io.privkey.keep.ui.theme
 
 import androidx.compose.material3.Typography
+import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import io.privkey.keep.R
 
 // Monospace family for keys, hashes, and other fixed-width identifiers.
 val KeepMono = FontFamily.Monospace
 
-// Branded type scale on the system font. Titles and labels carry more weight
-// (W600) for a crisp, technical console feel; body sizes are nudged up slightly
-// so they stay legible on the dark KeepBg surface.
+@OptIn(ExperimentalTextApi::class)
+private fun instrumentSans(weight: FontWeight) =
+    Font(R.font.instrument_sans, weight, variationSettings = FontVariation.Settings(FontVariation.weight(weight.weight)))
+
+// Characters it lacks, such as Japanese, come from the system font.
+val KeepSans = FontFamily(
+    listOf(FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold).map(::instrumentSans)
+)
+
+private fun style(weight: FontWeight, size: Int, line: Int, tracking: Double = 0.0) =
+    TextStyle(fontFamily = KeepSans, fontWeight = weight, fontSize = size.sp, lineHeight = line.sp, letterSpacing = tracking.em)
+
+// Large text is medium weight and set tight, as on privkey.io.
 val KeepTypography = Typography(
-    displayLarge = TextStyle(
-        fontFamily = FontFamily.Default, fontWeight = FontWeight.Normal,
-        fontSize = 57.sp, lineHeight = 64.sp, letterSpacing = (-0.25).sp
-    ),
-    displayMedium = TextStyle(
-        fontFamily = FontFamily.Default, fontWeight = FontWeight.Normal,
-        fontSize = 45.sp, lineHeight = 52.sp, letterSpacing = 0.sp
-    ),
-    displaySmall = TextStyle(
-        fontFamily = FontFamily.Default, fontWeight = FontWeight.Medium,
-        fontSize = 36.sp, lineHeight = 44.sp, letterSpacing = 0.sp
-    ),
-    headlineLarge = TextStyle(
-        fontFamily = FontFamily.Default, fontWeight = FontWeight.SemiBold,
-        fontSize = 30.sp, lineHeight = 36.sp, letterSpacing = (-0.25).sp
-    ),
-    headlineMedium = TextStyle(
-        fontFamily = FontFamily.Default, fontWeight = FontWeight.SemiBold,
-        fontSize = 26.sp, lineHeight = 32.sp, letterSpacing = (-0.25).sp
-    ),
-    headlineSmall = TextStyle(
-        fontFamily = FontFamily.Default, fontWeight = FontWeight.SemiBold,
-        fontSize = 22.sp, lineHeight = 28.sp, letterSpacing = 0.sp
-    ),
-    titleLarge = TextStyle(
-        fontFamily = FontFamily.Default, fontWeight = FontWeight.SemiBold,
-        fontSize = 20.sp, lineHeight = 26.sp, letterSpacing = 0.sp
-    ),
-    titleMedium = TextStyle(
-        fontFamily = FontFamily.Default, fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp, lineHeight = 22.sp, letterSpacing = 0.1.sp
-    ),
-    titleSmall = TextStyle(
-        fontFamily = FontFamily.Default, fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.1.sp
-    ),
-    bodyLarge = TextStyle(
-        fontFamily = FontFamily.Default, fontWeight = FontWeight.Normal,
-        fontSize = 16.sp, lineHeight = 24.sp, letterSpacing = 0.15.sp
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = FontFamily.Default, fontWeight = FontWeight.Normal,
-        fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.2.sp
-    ),
-    bodySmall = TextStyle(
-        fontFamily = FontFamily.Default, fontWeight = FontWeight.Normal,
-        fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.2.sp
-    ),
-    labelLarge = TextStyle(
-        fontFamily = FontFamily.Default, fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.1.sp
-    ),
-    labelMedium = TextStyle(
-        fontFamily = FontFamily.Default, fontWeight = FontWeight.SemiBold,
-        fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.5.sp
-    ),
-    labelSmall = TextStyle(
-        fontFamily = FontFamily.Default, fontWeight = FontWeight.SemiBold,
-        fontSize = 11.sp, lineHeight = 16.sp, letterSpacing = 0.5.sp
-    )
+    displayLarge = style(FontWeight.Medium, 56, 60, -0.045),
+    displayMedium = style(FontWeight.Medium, 44, 48, -0.04),
+    displaySmall = style(FontWeight.Medium, 36, 42, -0.035),
+    headlineLarge = style(FontWeight.Medium, 32, 38, -0.03),
+    headlineMedium = style(FontWeight.Medium, 28, 34, -0.025),
+    headlineSmall = style(FontWeight.Medium, 24, 30, -0.025),
+    titleLarge = style(FontWeight.Medium, 22, 28, -0.02),
+    titleMedium = style(FontWeight.SemiBold, 17, 24, -0.01),
+    titleSmall = style(FontWeight.SemiBold, 15, 20),
+    bodyLarge = style(FontWeight.Normal, 17, 26),
+    bodyMedium = style(FontWeight.Normal, 15, 22),
+    bodySmall = style(FontWeight.Normal, 13, 19),
+    labelLarge = style(FontWeight.SemiBold, 15, 20),
+    labelMedium = style(FontWeight.SemiBold, 13, 18),
+    labelSmall = style(FontWeight.SemiBold, 12, 16),
 )

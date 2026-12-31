@@ -13,6 +13,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.privkey.keep.R
+import io.privkey.keep.ui.components.KeepOutlinedButton
 import io.privkey.keep.uniffi.NostrConnectInfo
 import io.privkey.keep.uniffi.formatPubkeyDisplay
 import kotlinx.coroutines.delay
@@ -214,7 +215,7 @@ fun NostrConnectApprovalScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                OutlinedButton(onClick = onReject, modifier = Modifier.weight(1f)) {
+                KeepOutlinedButton(onClick = onReject, modifier = Modifier.weight(1f)) {
                     Text(stringResource(R.string.connections_nostrconnect_reject))
                 }
                 Button(

@@ -24,6 +24,7 @@ import androidx.core.content.FileProvider
 import io.privkey.keep.nip55.EventLogStore
 import io.privkey.keep.nip55.PermissionStore
 import io.privkey.keep.storage.AndroidKeystoreStorage
+import io.privkey.keep.ui.components.KeepOutlinedButton
 import io.privkey.keep.uniffi.KeepMobile
 import io.privkey.keep.uniffi.SigningAuditLog
 import kotlinx.coroutines.CancellationException
@@ -219,7 +220,7 @@ fun ExportLogsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        OutlinedButton(
+                        KeepOutlinedButton(
                             onClick = { runExport(ExportAction.Save) },
                             enabled = !isBusy,
                             modifier = Modifier.weight(1f)

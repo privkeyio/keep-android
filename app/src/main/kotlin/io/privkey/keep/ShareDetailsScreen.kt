@@ -2,6 +2,7 @@ package io.privkey.keep
 
 import androidx.activity.compose.BackHandler
 import io.privkey.keep.ui.components.KeepCard
+import io.privkey.keep.ui.components.KeepOutlinedButton
 import io.privkey.keep.uniffi.hexToNpub
 import android.widget.Toast
 import androidx.compose.foundation.layout.*
@@ -119,7 +120,7 @@ fun ShareDetailsScreen(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        OutlinedButton(
+        KeepOutlinedButton(
             onClick = {
                 if (isNpubValid) {
                     copySensitiveText(context, npub)

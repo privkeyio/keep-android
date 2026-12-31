@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import android.widget.Toast
+import io.privkey.keep.ui.components.KeepOutlinedButton
 import io.privkey.keep.uniffi.KeepMobile
 import io.privkey.keep.uniffi.hexToNpub
 import io.privkey.keep.uniffi.truncateStr
@@ -152,7 +153,7 @@ private fun SetupStep(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                OutlinedButton(
+                KeepOutlinedButton(
                     onClick = onDismiss,
                     modifier = Modifier.weight(1f)
                 ) {
@@ -193,7 +194,7 @@ private fun SetupStep(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                OutlinedButton(
+                KeepOutlinedButton(
                     onClick = onDismiss,
                     modifier = Modifier.weight(1f)
                 ) {
@@ -253,7 +254,7 @@ private fun SeedWordsStep(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        OutlinedButton(
+        KeepOutlinedButton(
             onClick = { showCopyWarning = true },
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -291,7 +292,7 @@ private fun SeedWordsStep(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            OutlinedButton(
+            KeepOutlinedButton(
                 onClick = onBack,
                 modifier = Modifier.weight(1f)
             ) {

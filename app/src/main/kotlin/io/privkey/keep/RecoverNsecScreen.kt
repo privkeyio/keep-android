@@ -20,6 +20,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.privkey.keep.storage.AndroidKeystoreStorage
+import io.privkey.keep.ui.components.KeepOutlinedButton
 import io.privkey.keep.uniffi.KeepMobile
 import io.privkey.keep.uniffi.ShareInfo
 import io.privkey.keep.uniffi.recoverNsec
@@ -201,17 +202,17 @@ fun RecoverNsecScreen(
         Spacer(modifier = Modifier.height(16.dp))
 
         if (shareInfo != null && !vaultSlotPopulated) {
-            OutlinedButton(
+            KeepOutlinedButton(
                 onClick = {
                     val cipher = try {
                         onGetCipher()
                     } catch (e: BiometricHelper.BiometricNotReadyException) {
                         recoveryState = RecoveryState.Error(e.message ?: biometricUnavailableMessage)
-                        return@OutlinedButton
+                        return@KeepOutlinedButton
                     }
                     if (cipher == null) {
                         recoveryState = RecoveryState.Error(noEncryptionKeyMessage)
-                        return@OutlinedButton
+                        return@KeepOutlinedButton
                     }
                     isPreFilling = true
                     onBiometricAuth(cipher) { authedCipher ->
@@ -300,7 +301,7 @@ fun RecoverNsecScreen(
                     Spacer(modifier = Modifier.height(8.dp))
 
                     if (!isVault) {
-                        OutlinedButton(
+                        KeepOutlinedButton(
                             onClick = { showScanner = index },
                             modifier = Modifier.fillMaxWidth(),
                             enabled = isInputEnabled
@@ -396,7 +397,7 @@ fun RecoverNsecScreen(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            OutlinedButton(
+            KeepOutlinedButton(
                 onClick = {
                     clearAll()
                     onDismiss()
@@ -501,13 +502,13 @@ private fun NsecResultCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedButton(onClick = onToggleVisibility) {
+                KeepOutlinedButton(onClick = onToggleVisibility) {
                     Text(if (visible) stringResource(R.string.recover_nsec_hide) else stringResource(R.string.recover_nsec_reveal))
                 }
-                OutlinedButton(onClick = onCopy) {
+                KeepOutlinedButton(onClick = onCopy) {
                     Text(stringResource(R.string.recover_nsec_copy))
                 }
-                OutlinedButton(onClick = onClear) {
+                KeepOutlinedButton(onClick = onClear) {
                     Text(stringResource(R.string.recover_nsec_clear))
                 }
             }

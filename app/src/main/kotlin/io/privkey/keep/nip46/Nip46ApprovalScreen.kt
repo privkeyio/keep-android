@@ -12,6 +12,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.privkey.keep.R
+import io.privkey.keep.ui.components.KeepOutlinedButton
 import io.privkey.keep.uniffi.formatPubkeyDisplay
 import io.privkey.keep.nip55.EventKind
 import io.privkey.keep.nip55.PermissionDuration
@@ -195,7 +196,7 @@ fun Nip46ApprovalScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                OutlinedButton(
+                KeepOutlinedButton(
                     // The selector above is labelled "Remember this decision",
                     // and a refusal is a decision. Passing it here is the code
                     // honouring what the label already promises; before this the
