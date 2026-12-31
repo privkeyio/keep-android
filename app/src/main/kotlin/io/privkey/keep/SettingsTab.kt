@@ -28,6 +28,8 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun SettingsTab(
     hasShare: Boolean,
+    // Null until the active account has been read.
+    accountKey: String?,
     // Null until the relays have been read.
     relays: List<String>?,
     profileRelays: List<String>,
@@ -58,15 +60,18 @@ internal fun SettingsTab(
     onSigningHistoryClick: () -> Unit,
     onClearLogsAndActivity: suspend () -> Unit
 ) {
-    var showNetwork by rememberSaveable { mutableStateOf(false) }
+    var networkFor by rememberSaveable { mutableStateOf<String?>(null) }
 
     // The network settings belong to an account, so they close with it and stay closed for the next.
-    LaunchedEffect(hasShare) { if (!hasShare) showNetwork = false }
-    if (showNetwork && hasShare) {
-        BackHandler { showNetwork = false }
+    // Saved by account, as a switch can happen while another tab is open.
+    LaunchedEffect(hasShare, accountKey) {
+        if (!hasShare || (accountKey != null && networkFor != accountKey)) networkFor = null
+    }
+    if (hasShare && accountKey != null && networkFor == accountKey) {
+        BackHandler { networkFor = null }
         KeepScreenScaffold(
             title = stringResource(R.string.settings_network_title),
-            onBack = { showNetwork = false }
+            onBack = { networkFor = null }
         ) { padding ->
             Column(
                 modifier = Modifier
@@ -144,7 +149,7 @@ internal fun SettingsTab(
                     subtitleColor = MaterialTheme.colorScheme.run { if (needsAttention) error else onSurfaceVariant },
                     value = relays?.takeUnless { relayConfigUnreadable }
                         ?.let { pluralStringResource(R.plurals.settings_network_relays, it.size, it.size) },
-                    onClick = { showNetwork = true }
+                    onClick = { networkFor = accountKey }
                 )
                 KeepRowDivider()
             }

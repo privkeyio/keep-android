@@ -2,6 +2,7 @@ package io.privkey.keep
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
@@ -201,40 +202,51 @@ class MainTabsTest {
         compose.onNode(isToggleable()).assertIsNotEnabled()
     }
 
-    private fun settings(hasShare: () -> Boolean, unreadable: Boolean = false, held: List<String>? = emptyList()) =
+    private fun settings(
+        hasShare: () -> Boolean,
+        unreadable: Boolean = false,
+        held: List<String>? = emptyList(),
+        account: () -> String = { "a" },
+        open: () -> Boolean = { true }
+    ) =
         compose.setContent {
             KeepAndroidTheme {
-                SettingsTab(
-                    hasShare = hasShare(),
-                    relays = listOf("wss://relay.example.com"),
-                    profileRelays = emptyList(),
-                    relayConfigUnreadable = unreadable,
-                    relayHealth = null,
-                    certificatePins = emptyList(),
-                    heldRelays = held,
-                    proxyEnabled = false,
-                    proxyPort = 9050,
-                    autoStartEnabled = false,
-                    foregroundServiceEnabled = false,
-                    onAddRelay = {},
-                    onRemoveRelay = {},
-                    onAddProfileRelay = {},
-                    onRemoveProfileRelay = {},
-                    onResetRelayConfig = {},
-                    onStagePin = { _, _ -> },
-                    onRetirePin = { _, _ -> },
-                    onTrustNextKey = {},
-                    onClearAllPins = {},
-                    onProxyActivate = {},
-                    onProxyDeactivate = {},
-                    onAutoStartToggle = {},
-                    onForegroundServiceToggle = {},
-                    onSecurityClick = {},
-                    onBackupClick = {},
-                    onApproverClick = {},
-                    onSigningHistoryClick = {},
-                    onClearLogsAndActivity = {},
-                )
+                // As the bottom bar does, which keeps a tab's state while another is open.
+                val tabs = rememberSaveableStateHolder()
+                if (open()) tabs.SaveableStateProvider("settings") {
+                    SettingsTab(
+                        hasShare = hasShare(),
+                        accountKey = account(),
+                        relays = listOf("wss://relay.example.com"),
+                        profileRelays = emptyList(),
+                        relayConfigUnreadable = unreadable,
+                        relayHealth = null,
+                        certificatePins = emptyList(),
+                        heldRelays = held,
+                        proxyEnabled = false,
+                        proxyPort = 9050,
+                        autoStartEnabled = false,
+                        foregroundServiceEnabled = false,
+                        onAddRelay = {},
+                        onRemoveRelay = {},
+                        onAddProfileRelay = {},
+                        onRemoveProfileRelay = {},
+                        onResetRelayConfig = {},
+                        onStagePin = { _, _ -> },
+                        onRetirePin = { _, _ -> },
+                        onTrustNextKey = {},
+                        onClearAllPins = {},
+                        onProxyActivate = {},
+                        onProxyDeactivate = {},
+                        onAutoStartToggle = {},
+                        onForegroundServiceToggle = {},
+                        onSecurityClick = {},
+                        onBackupClick = {},
+                        onApproverClick = {},
+                        onSigningHistoryClick = {},
+                        onClearLogsAndActivity = {},
+                    )
+                }
             }
         }
 
@@ -266,6 +278,27 @@ class MainTabsTest {
 
         // The next account starts at the list, not on a page opened for the last one.
         hasShare = true
+        assertEquals(0, shown(text(R.string.connections_relays_title)))
+        assertEquals(1, shown(text(R.string.settings_network_title)))
+    }
+
+    @Test
+    fun theNetworkPageDoesNotReopenForAnotherAccount() {
+        var account by mutableStateOf("a")
+        var open by mutableStateOf(true)
+        settings(hasShare = { true }, account = { account }, open = { open })
+        compose.onNodeWithText(text(R.string.settings_network_hint)).performScrollTo().performClick()
+        assertEquals(1, shown(text(R.string.connections_relays_title)))
+
+        open = false
+        assertEquals(0, shown(text(R.string.connections_relays_title)))
+        open = true
+        assertEquals("the same account comes back to its page", 1, shown(text(R.string.connections_relays_title)))
+
+        open = false
+        compose.waitForIdle()
+        account = "b"
+        open = true
         assertEquals(0, shown(text(R.string.connections_relays_title)))
         assertEquals(1, shown(text(R.string.settings_network_title)))
     }

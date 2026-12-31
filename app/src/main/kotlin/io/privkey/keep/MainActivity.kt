@@ -952,6 +952,11 @@ fun MainScreen(
                         .onSuccess { pendingDkgShare = it; pendingDkgUnreadable = false }
                         .onFailure { pendingDkgUnreadable = true }
                 }
+                // A Keystore fault can pass, so a level it left unread is read again.
+                if (securityLevel == "unknown") {
+                    val level = withContext(Dispatchers.IO) { storage.getSecurityLevel() }
+                    if (activeAccountKey == pollResult.activeAccountKey) securityLevel = level
+                }
                 refreshCertificatePins()
                 profileRelays = withContext(Dispatchers.IO) { loadProfileRelays(pollResult.activeAccountKey) }
                 delay(10_000)
@@ -2165,6 +2170,7 @@ fun MainScreen(
             composable(Route.Settings.route) {
                 SettingsTab(
                     hasShare = hasShare,
+                    accountKey = activeAccountKey,
                     relays = relays.takeIf { relaysLoaded },
                     profileRelays = profileRelays,
                     relayConfigUnreadable = relayConfigUnreadable,
