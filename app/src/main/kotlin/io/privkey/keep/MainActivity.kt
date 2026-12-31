@@ -76,6 +76,7 @@ import io.privkey.keep.nip55.RelayAuthWhitelistScreen
 import io.privkey.keep.nip55.SignPolicyScreen
 import io.privkey.keep.nip55.SigningHistoryScreen
 import io.privkey.keep.nip55.UnansweredRequestNotifier
+import io.privkey.keep.nip55.globalPolicyAccess
 import io.privkey.keep.storage.AndroidKeystoreStorage
 import io.privkey.keep.storage.AutoStartStore
 import io.privkey.keep.storage.BiometricTimeoutStore
@@ -90,6 +91,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import javax.crypto.Cipher
 import kotlin.coroutines.resume
@@ -276,8 +278,10 @@ class MainActivity : FragmentActivity() {
                                 onboardingScope.launch {
                                     val saved = withContext(Dispatchers.IO) {
                                         val selection = policy.toSelection()
-                                        val policySaved = app.getManualPolicyChoice()?.choose(safeSignPolicyStore, selection)
-                                            ?: safeSignPolicyStore.setGlobalPolicy(selection)
+                                        val policySaved = globalPolicyAccess.withLock {
+                                            app.getManualPolicyChoice()?.choose(safeSignPolicyStore, selection)
+                                                ?: safeSignPolicyStore.setGlobalPolicy(selection)
+                                        }
                                         if (policySaved) safeOnboardingStore.setCompleted(true)
                                         policySaved
                                     }

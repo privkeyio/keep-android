@@ -24,7 +24,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
@@ -48,8 +47,6 @@ fun SignPolicyScreen(
     // Null until it is read.
     var selectedPolicy by remember { mutableStateOf<SignPolicy?>(null) }
     val coroutineScope = rememberCoroutineScope()
-    // One read or write at a time, so what is shown is what the last of them left.
-    val access = remember { Mutex() }
     var savedCheck by remember { mutableStateOf<Job?>(null) }
     var saves by remember { mutableIntStateOf(0) }
     var notSaved by remember { mutableStateOf(false) }
@@ -62,7 +59,7 @@ fun SignPolicyScreen(
     // Again when the choice is answered, which can happen over this screen.
     LaunchedEffect(choiceState) {
         val asOf = saves
-        access.withLock {
+        globalPolicyAccess.withLock {
             showPolicy(withContext(Dispatchers.IO) { signPolicyStore.globalPolicy().toSignPolicy() }, asOf)
         }
     }
@@ -86,7 +83,7 @@ fun SignPolicyScreen(
             // prompt; leaving the looser one in place would silently
             // widen auto-approval.
             withContext(NonCancellable) {
-                access.withLock {
+                globalPolicyAccess.withLock {
                     val (left, saved) = withContext(Dispatchers.IO) {
                         val target = policy.toSelection()
                         if (manualChoice?.choose(signPolicyStore, target) ?: signPolicyStore.setGlobalPolicy(target)) {

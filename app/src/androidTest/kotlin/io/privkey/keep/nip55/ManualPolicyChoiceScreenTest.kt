@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsEnabled
@@ -137,6 +138,10 @@ class ManualPolicyChoiceScreenTest {
 
     @After
     fun teardown() {
+        // The lock outlives this test, and is let go on its clock.
+        holds.values.forEach { it.letGo.countDown() }
+        globalReads.countDown()
+        compose.waitUntil(10_000) { !globalPolicyAccess.isLocked }
         AppSignPolicyOverrides.activeAccount = originalActiveAccount
         database.close()
         context.deleteSharedPreferences(MARKERS)
@@ -341,6 +346,68 @@ class ManualPolicyChoiceScreenTest {
         compose.waitForIdle()
         auto.letGo.countDown()
         compose.waitUntil(10_000) { core.globalPolicy() == SignPolicySelection.MANUAL }
+    }
+
+    /** Picks Auto, whose save is held, then Basic, which waits for it. */
+    private fun leaveBasicWaiting(auto: Hold) {
+        policy(R.string.sign_policy_auto).performScrollTo().performClick()
+        reach(auto)
+        policy(R.string.sign_policy_basic).performScrollTo().performClick()
+        compose.waitForIdle()
+    }
+
+    private fun assertManualStays() {
+        compose.waitUntil(10_000) { core.globalPolicy() == SignPolicySelection.MANUAL }
+        SystemClock.sleep(500)
+        compose.waitForIdle()
+        assertEquals(SignPolicySelection.MANUAL, core.globalPolicy())
+    }
+
+    @Test
+    fun aPickLeftWaitingCannotLandAfterOneMadeInReopenedSettings() {
+        val (auto) = holdSaves(SignPolicySelection.AUTO)
+        var opening by mutableStateOf(1)
+        compose.setContent {
+            KeepAndroidTheme { key(opening) { SignPolicyScreen(core, permissions, choice, {}, emptyList(), {}) {} } }
+        }
+        compose.waitUntil(10_000) { compose.onAllNodes(isSelected()).fetchSemanticsNodes().isNotEmpty() }
+        leaveBasicWaiting(auto)
+        opening = 2
+        compose.waitForIdle()
+        SystemClock.sleep(500)
+        compose.waitForIdle()
+        policy(R.string.sign_policy_manual).assertIsNotEnabled()
+
+        auto.letGo.countDown()
+        compose.waitUntil(10_000) { compose.onAllNodes(isSelected()).fetchSemanticsNodes().isNotEmpty() }
+        policy(R.string.sign_policy_basic).assertIsSelected()
+        policy(R.string.sign_policy_manual).performScrollTo().performClick()
+        assertManualStays()
+    }
+
+    @Test
+    fun aPickLeftWaitingCannotLandAfterTheChoiceIsAnswered() {
+        val (auto) = holdSaves(SignPolicySelection.AUTO)
+        var choosing by mutableStateOf(false)
+        compose.setContent {
+            KeepAndroidTheme {
+                if (choosing) ManualPolicyChoiceScreen(choice, core, permissions) { closed = true }
+                else SignPolicyScreen(core, permissions, choice, {}, emptyList(), {}) {}
+            }
+        }
+        compose.waitUntil(10_000) { compose.onAllNodes(isSelected()).fetchSemanticsNodes().isNotEmpty() }
+        leaveBasicWaiting(auto)
+        choosing = true
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText(text(R.string.manual_choice_save)).fetchSemanticsNodes().isNotEmpty()
+        }
+        option(R.string.manual_choice_ask).performScrollTo().performClick()
+        saveButton().performClick()
+        SystemClock.sleep(500)
+        compose.waitForIdle()
+        auto.letGo.countDown()
+        compose.waitUntil(10_000) { closed }
+        assertManualStays()
     }
 
     @Test

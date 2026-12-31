@@ -19,6 +19,12 @@ import kotlinx.coroutines.withTimeoutOrNull
 private const val TAG = "ManualPolicyChoice"
 
 /**
+ * One read or write of the global policy at a time, in the order they were asked for. It
+ * outlives the screens, so a pick still waiting when one is left cannot land after a later one.
+ */
+internal val globalPolicyAccess = Mutex()
+
+/**
  * The one-time choice for users on Manual whose saved permissions were still approving
  * requests: Manual now always asks, so they pick whether to keep using them.
  *

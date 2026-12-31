@@ -39,8 +39,11 @@ import io.privkey.keep.ui.theme.Dimens
 import io.privkey.keep.uniffi.SignPolicySelection
 import io.privkey.keep.uniffi.SignPolicyStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** The apps that follow the global policy with their saved allows, or null when they could not be read. */
@@ -146,8 +149,13 @@ internal fun ManualPolicyChoiceScreen(
                 onClick = {
                     val policy = selected ?: return@Button
                     saving = true
-                    scope.launch {
-                        val saved = withContext(Dispatchers.IO) { choice.choose(signPolicyStore, policy) }
+                    // It takes its turn at the tap, and lands even if the screen is left while it waits.
+                    val _ = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        val saved = withContext(NonCancellable) {
+                            globalPolicyAccess.withLock {
+                                withContext(Dispatchers.IO) { choice.choose(signPolicyStore, policy) }
+                            }
+                        }
                         saving = false
                         failed = !saved
                         if (saved) onClose()
