@@ -138,7 +138,28 @@
     <string name="create_group_done">Done</string>
     <string name="create_group_no_relays">No FROST relays configured.</string>
     <string name="create_group_relays_unusable">A FROST relay can\'t go in a setup code. Each must be a plain wss:// host address, listed once, with at most <xliff:g id="max" example="10">%1$d</xliff:g> in all. Edit them in relay settings.</string>
-    <string name="create_group_failed">Group creation failed. Please try again.</string>
+    <string name="create_group_failed">The group could not be created.</string>
+    <string name="create_group_failed_no_relay">No relay could be reached, so the group was not started. Check this phone\'s internet connection.</string>
+    <string name="create_group_failed_relay_refused">No relay passed the security check. Check the relays and their certificate pins.</string>
+    <string name="create_group_failed_pin">The certificate of <xliff:g id="hostname" example="relay.example.com">%1$s</xliff:g> is not the one this phone has pinned, so nothing was sent. Someone may be intercepting the connection, or the relay may have a new certificate. Try another network first. Change the pin only if you know why the certificate changed.</string>
+    <string name="create_group_failed_storage">This phone could not read or write its storage, or it already holds as many shares as Keep allows.</string>
+    <string name="create_group_failed_proxy">Strict certificate pinning cannot be used together with the proxy. Turn one of them off in settings.</string>
+    <string name="create_group_failed_connection">No secure connection to a relay could be made. The network may have dropped, or a relay\'s certificate was refused.</string>
+    <string name="create_group_failed_version">Participant <xliff:g id="participant" example="2 (abcd1234…ef5678)">%1$s</xliff:g> has a version of Keep that cannot create a group with this one. Update Keep on every device first.</string>
+    <string name="create_group_failed_legacy">Participant <xliff:g id="participant" example="2 (abcd1234…ef5678)">%1$s</xliff:g> asked for an older kind of wallet that this phone cannot join. Start again on that device without the legacy chaincode option.</string>
+    <string name="create_group_failed_missing">No answer came in time from participant <xliff:g id="participants" example="2 (abcd1234…ef5678)">%1$s</xliff:g>. Keep Keep open on every device until the group is finished.</string>
+    <string name="create_group_failed_refused">What participant <xliff:g id="participants" example="3 (abcd1234…ef5678)">%1$s</xliff:g> sent could not be used. Keep on that device may need updating before you start again.</string>
+    <string name="create_group_failed_not_sent">No relay accepted everything this phone sent. Check this phone\'s connection and the group\'s relays.</string>
+    <string name="create_group_failed_canceled">Group creation was canceled.</string>
+    <string name="create_group_failed_not_saved">This phone could not finish creating \"<xliff:g id="group" example="Family Wallet">%1$s</xliff:g>\", and the other devices may already have it. Check your accounts on this phone first. If the group is not there, do not use it or send anything to it. On the other devices, remove only the group from this attempt, never another one. If this happens again, use other relays.</string>
+    <string name="create_group_failed_others_may_have_it">The other devices may already have \"<xliff:g id="group" example="Family Wallet">%1$s</xliff:g>\", but this phone has no share of it. Do not use it or send anything to it. On the other devices, remove only the group from this attempt, never another one.</string>
+    <string name="create_group_failed_nothing_created">No device has saved the group.</string>
+    <string name="create_group_failed_share_kept">The group was created, but this phone could not save its share yet. The share is kept. Go back and choose Recover when Keep offers it. Do not start again, and do not remove the group on the other devices.</string>
+    <string name="create_group_failed_share_unknown">The group may have been created, but this phone could not check whether its share is kept. Close Keep and open it again, and choose Recover if Keep offers it. Do not start again before that, and do not remove the group on the other devices.</string>
+    <string name="create_group_left_title">The Group You Left May Exist</string>
+    <string name="create_group_failed_new_codes">To start again, every device has to share new codes.</string>
+    <string name="create_group_failed_same_codes">This phone can try again with the same codes while the other devices are still waiting. If any of them has stopped, every device has to share new codes.</string>
+    <string name="create_group_retry">Try again</string>
     <string name="create_group_begin_failed">Could not start the group. Please try again.</string>
     <string name="create_group_in_progress">A group creation is still finishing. Please wait a moment and try again.</string>
 

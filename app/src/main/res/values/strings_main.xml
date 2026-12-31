@@ -61,7 +61,7 @@
     <string name="main_enable">Enable</string>
     <string name="main_cancel">Cancel</string>
     <string name="main_pending_dkg_title">Recover Signing Group Share</string>
-    <string name="main_pending_dkg_text">Your share for the group \"<xliff:g id="name" example="Family Wallet">%1$s</xliff:g>\" completed but wasn\'t saved. Recover it to finish setup, or discard it to start over.</string>
+    <string name="main_pending_dkg_text">Your share for the group \"<xliff:g id="name" example="Family Wallet">%1$s</xliff:g>\" completed but wasn\'t saved. Recover it to finish setup. The other devices may already have the group, so discard the share only if you are sure you will not use this group.</string>
     <string name="main_pending_dkg_recover">Recover</string>
     <string name="main_pending_dkg_discard">Discard</string>
     <string name="main_pending_dkg_recover_title">Recover Share</string>
@@ -72,7 +72,7 @@
     <string name="main_pending_dkg_recover_refused_title">Share Not Recovered</string>
     <string name="main_pending_dkg_recover_wallet_mismatch">The new share does not match the wallet stored on this device for <xliff:g id="group" example="79be667e…f81798">%1$s</xliff:g>, so it was not recovered. The pending share and the wallet are both kept. Trying again will not help. Before you change anything, compare the wallet with another device that has it. If you cannot confirm the new share, keep the wallet stored here.</string>
     <string name="main_pending_dkg_discard_confirm_title">Discard Pending Share?</string>
-    <string name="main_pending_dkg_discard_confirm_text">This permanently deletes the pending share. This can\'t be undone, and the group will need to be created again.</string>
+    <string name="main_pending_dkg_discard_confirm_text">This permanently deletes this phone\'s share, and it can\'t be undone. The other devices may already have the group, and this phone will not be able to sign for it.</string>
     <string name="main_pending_dkg_discard_auth_title">Discard Pending Share</string>
     <string name="main_pending_dkg_discard_auth_subtitle">Authenticate to permanently discard the pending share</string>
     <string name="main_pending_dkg_recover_passphrase_required">This share needs its ceremony passphrase to recover, which isn\'t available on this device.</string>
