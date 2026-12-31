@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import android.widget.Toast
+import androidx.annotation.StringRes
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.biometric.BiometricPrompt
@@ -486,13 +487,17 @@ internal fun pendingDkgDialogFor(
  * Decide whether a Create Group request may proceed. Fail-closed: while the initial
  * marker read is still outstanding ([pendingCheckComplete] false) we cannot rule out a
  * pending share owning the single slot, so we WAIT rather than ALLOW. A known share or an
- * unreadable marker BLOCKs; only a completed check with a clear slot ALLOWs.
+ * unreadable marker BLOCKs; only a completed check with a clear slot ALLOWs. A run whose
+ * progress or result is on screen ([runShown]) keeps the screen, since the share it leaves
+ * behind would otherwise close the screen before the owner has read what to do.
  */
 fun groupCreationGate(
     pendingCheckComplete: Boolean,
     hasPendingShare: Boolean,
     pendingUnreadable: Boolean,
+    runShown: Boolean = false,
 ): GroupCreationGate = when {
+    runShown -> GroupCreationGate.ALLOW
     !pendingCheckComplete -> GroupCreationGate.WAIT
     hasPendingShare || pendingUnreadable -> GroupCreationGate.BLOCK
     else -> GroupCreationGate.ALLOW
@@ -599,8 +604,8 @@ fun MainScreen(
     var dkgDiscardInProgress by remember { mutableStateOf(false) }
     var dkgRecoveryInProgress by remember { mutableStateOf(false) }
     var importState by remember { mutableStateOf<ImportState>(ImportState.Idle) }
-    var createGroupState by remember { mutableStateOf<CreateGroupState>(CreateGroupState.Idle) }
-    var createGroupRun by remember { mutableStateOf(0) }
+    val groupRun = remember { WatchedGroupRun() }
+    DisposableEffect(groupRun) { onDispose { groupRun.abandon() } }
     val coroutineScope = rememberCoroutineScope()
     var relays by remember { mutableStateOf<List<String>>(emptyList()) }
     // False until the first account read, so an empty list is not shown as "no relays".
@@ -1641,7 +1646,7 @@ fun MainScreen(
     }
 
     if (showCreateGroupScreen) {
-        when (groupCreationGate(pendingDkgCheckComplete, pendingDkgShare != null, pendingDkgUnreadable)) {
+        when (groupCreationGate(pendingDkgCheckComplete, pendingDkgShare != null, pendingDkgUnreadable, groupRun.state !is CreateGroupState.Idle)) {
             GroupCreationGate.WAIT -> {
                 // The initial marker read hasn't resolved yet, so we don't know whether a
                 // pending stash owns the single slot. Fail closed: hold the ceremony behind
@@ -1679,12 +1684,8 @@ fun MainScreen(
         CreateGroupScreen(
             relays = groupRelays,
             onCreateGroup = { config, name, cipher ->
-                // Tag each run; a callback from a dismissed run is dropped so it
-                // cannot publish Success/Error into a later-reopened screen.
-                createGroupRun += 1
-                val run = createGroupRun
-                accountActions.createGroup(config, name, cipher) { state ->
-                    if (run == createGroupRun) createGroupState = state
+                if (!groupRun.start { onState -> accountActions.createGroup(config, name, cipher, onState) }) {
+                    Toast.makeText(appContext, appContext.getString(R.string.create_group_in_progress), Toast.LENGTH_LONG).show()
                 }
             },
             onDkgBegin = { name -> accountActions.dkgBegin(name) },
@@ -1702,12 +1703,15 @@ fun MainScreen(
                 )
             },
             onDismiss = {
-                createGroupRun += 1
                 showCreateGroupScreen = false
-                createGroupState = CreateGroupState.Idle
+                groupRun.dismiss()
             },
-            createGroupState = createGroupState
+            createGroupState = groupRun.state
         )
+        // Before another group exists that the warning could be taken to mean.
+        if (groupRun.state is CreateGroupState.Idle) {
+            val _ = leftGroupWarningDialog()
+        }
         return
     }
 
@@ -1903,7 +1907,7 @@ fun MainScreen(
     val dkgRefusal = pendingDkgRefusal
     if (dkgRefusal != null) {
         PendingDkgRefusedDialog(dkgRefusal, onDismiss = { pendingDkgRefusal = null })
-    } else when (pendingDkgDialogFor(pendingDkg, pendingDkgUnreadable, dkgRecoveryInProgress, showDiscardDkgConfirm, pendingDkgDeferredFor)) {
+    } else if (!leftGroupWarningDialog()) when (pendingDkgDialogFor(pendingDkg, pendingDkgUnreadable, dkgRecoveryInProgress, showDiscardDkgConfirm, pendingDkgDeferredFor)) {
         PendingDkgDialog.DISCARD_CONFIRM -> {
             DiscardPendingDkgDialog(
                 onConfirm = { startPendingDkgDiscard() },
@@ -3015,13 +3019,29 @@ internal fun PendingDkgShareDialog(
     )
 }
 
+/**
+ * Warns that others may hold a group whose run was left, and says whether it does. It can come
+ * up unprompted, so only its button clears it.
+ */
+@Composable
+internal fun leftGroupWarningDialog(): Boolean {
+    val warning = leftGroupWarning.collectAsState().value ?: return false
+    PendingDkgRefusedDialog(warning, R.string.create_group_left_title, onDismissRequest = {}) { leftGroupWarning.value = null }
+    return true
+}
+
 /** A toast cuts these reasons short, and they say what to do next. */
 @Composable
-internal fun PendingDkgRefusedDialog(reason: String, onDismiss: () -> Unit) {
+internal fun PendingDkgRefusedDialog(
+    reason: String,
+    @StringRes title: Int = R.string.main_pending_dkg_recover_refused_title,
+    onDismissRequest: (() -> Unit)? = null,
+    onDismiss: () -> Unit
+) {
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = onDismissRequest ?: onDismiss,
         properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
-        title = { Text(stringResource(R.string.main_pending_dkg_recover_refused_title)) },
+        title = { Text(stringResource(title)) },
         text = { Text(reason, modifier = Modifier.verticalScroll(rememberScrollState())) },
         confirmButton = {
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.account_ok)) }

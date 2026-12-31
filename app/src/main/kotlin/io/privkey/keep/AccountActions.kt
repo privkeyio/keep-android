@@ -93,7 +93,13 @@ sealed class CreateGroupState {
     object Idle : CreateGroupState()
     data class Running(val update: DkgProgressUpdate) : CreateGroupState()
     data class Success(val name: String, val groupPubkey: String) : CreateGroupState()
-    data class Error(val message: String) : CreateGroupState()
+    /** [canRetry] while this device's key is unused, so the codes already scanned still work. */
+    data class Error(
+        val message: String,
+        val canRetry: Boolean = false,
+        /** Other devices may hold the group although this one does not, so the owner has to be told. */
+        val othersMayHaveGroup: Boolean = false
+    ) : CreateGroupState()
 }
 
 /**
@@ -131,6 +137,11 @@ internal fun dkgRecoveryRefusal(e: Exception): Int? = when (e) {
     else -> null
 }
 
+internal val groupCreationRunning = AtomicBoolean(false)
+
+/** A key was asked for while an earlier run could still remove it, since the core keeps keys by group name. */
+internal class GroupCreationRunningException : IllegalStateException()
+
 internal class AccountActions(
     private val keepMobile: KeepMobile,
     private val storage: AndroidKeystoreStorage,
@@ -159,7 +170,8 @@ internal class AccountActions(
     // Single-flight guard for the DKG. Reject a second ceremony queued behind
     // accountMutex (e.g. a double-tap on Start before the button hides) so only
     // ever one run is in flight, and so the run id cancel targets is unambiguous.
-    private val dkgInProgress = AtomicBoolean(false)
+    // Process-wide, since a run outlives a recreated activity's AccountActions.
+    private val dkgInProgress = groupCreationRunning
 
     // frostCancelDkg now targets a run by id, delivered via
     // DkgProgressUpdate.Started at run start. Hold the live run's id so cancelDkg
@@ -764,7 +776,10 @@ internal class AccountActions(
      * assembles them into the roster that [createGroup] consumes. Must be called
      * with the same [groupName] later passed as config.groupName.
      */
-    fun dkgBegin(groupName: String): String = keepMobile.frostDkgBegin(groupName)
+    fun dkgBegin(groupName: String): String {
+        if (dkgInProgress.get()) throw GroupCreationRunningException()
+        return keepMobile.frostDkgBegin(groupName)
+    }
 
     /**
      * Signal a cancel to an in-flight [createGroup] DKG run.
@@ -783,12 +798,13 @@ internal class AccountActions(
         }
     }
 
+    /** False, with no state posted, when a run is already in flight and this call was refused. */
     fun createGroup(
         config: DkgConfig,
         name: String,
         cipher: Cipher,
         onState: (CreateGroupState) -> Unit
-    ) {
+    ): Boolean {
         val mainHandler = Handler(Looper.getMainLooper())
         // The DKG completes inside frost_run_dkg (share already persisted) before
         // this coroutine resumes to post Success. Progress updates arrive on the
@@ -803,16 +819,17 @@ internal class AccountActions(
         // left running in the background is still finishing) before posting any
         // Running state, so nothing queues behind the in-flight run and cancel
         // can only target the one on the wire. Cleared when the run finishes.
-        if (!dkgInProgress.compareAndSet(false, true)) {
-            postState(CreateGroupState.Error(appContext.getString(R.string.create_group_in_progress)))
-            return
-        }
+        if (!dkgInProgress.compareAndSet(false, true)) return false
         // Fresh run: no id yet, and no cancel carried over from a prior run.
         dkgRunId.set(null)
         dkgCancelPending.set(false)
+        val started = AtomicBoolean(false)
         val callback = object : DkgProgressCallback {
             override fun onProgress(update: DkgProgressUpdate) {
+                // The failure itself follows as an error, with the reason in the app's words.
+                if (update is DkgProgressUpdate.Failed) return
                 if (update is DkgProgressUpdate.Started) {
+                    started.set(true)
                     // Record the id first, then honour any cancel queued during the
                     // Connecting window. Ordered against cancelDkg (flag-then-id) so
                     // a cancel racing Started is applied by exactly one side.
@@ -848,34 +865,35 @@ internal class AccountActions(
         postState(CreateGroupState.Running(DkgProgressUpdate.Connecting))
         val job = coroutineScope.launch {
             accountMutex.withLock {
-                val requestId = UUID.randomUUID().toString()
-                var pendingSet = false
-                try {
-                    storage.setPendingCipher(requestId, cipher, timeoutMs = DKG_CIPHER_TIMEOUT_MS)
-                    pendingSet = true
-                    val result = storingNewActiveShare {
-                        storage.setRequestIdContext(requestId)
-                        try {
-                            keepMobile.frostRunDkg(config, name, passphrase, DKG_ROUND_TIMEOUT_SECS.toULong(), callback)
-                        } finally {
-                            storage.clearRequestIdContext()
-                        }
-                    }
-                    finished.set(true)
-                    postState(CreateGroupState.Success(result.name, result.groupPubkey))
+                // The core runs on after its activity is gone, and how it ended must still be reported.
+                withContext(NonCancellable) {
+                    val requestId = UUID.randomUUID().toString()
+                    var pendingSet = false
                     try {
-                        refreshAccountState()
+                        storage.setPendingCipher(requestId, cipher, timeoutMs = DKG_CIPHER_TIMEOUT_MS)
+                        pendingSet = true
+                        val result = storingNewActiveShare {
+                            storage.setRequestIdContext(requestId)
+                            try {
+                                keepMobile.frostRunDkg(config, name, passphrase, DKG_ROUND_TIMEOUT_SECS.toULong(), callback)
+                            } finally {
+                                storage.clearRequestIdContext()
+                            }
+                        }
+                        finished.set(true)
+                        postState(CreateGroupState.Success(result.name, result.groupPubkey))
+                        try {
+                            refreshAccountState()
+                        } catch (e: Exception) {
+                            if (BuildConfig.DEBUG) Log.e("AccountActions", "Post-DKG refresh failed: ${e::class.simpleName}")
+                        }
                     } catch (e: Exception) {
-                        if (BuildConfig.DEBUG) Log.e("AccountActions", "Post-DKG refresh failed: ${e::class.simpleName}")
+                        if (BuildConfig.DEBUG) Log.e("AccountActions", "DKG failed: ${e::class.simpleName}")
+                        finished.set(true)
+                        postState(dkgFailure(e, started.get(), config))
+                    } finally {
+                        if (pendingSet) storage.clearPendingCipher(requestId)
                     }
-                } catch (c: CancellationException) {
-                    throw c
-                } catch (e: Exception) {
-                    if (BuildConfig.DEBUG) Log.e("AccountActions", "DKG failed: ${e::class.simpleName}")
-                    finished.set(true)
-                    postState(CreateGroupState.Error(appContext.getString(R.string.create_group_failed)))
-                } finally {
-                    if (pendingSet) storage.clearPendingCipher(requestId)
                 }
             }
         }
@@ -888,6 +906,20 @@ internal class AccountActions(
             dkgCancelPending.set(false)
             dkgInProgress.set(false)
         }
+        return true
+    }
+
+    private suspend fun dkgFailure(e: Exception, started: Boolean, config: DkgConfig): CreateGroupState.Error {
+        val shareWaits = withContext(Dispatchers.IO) { runCatching { keepMobile.pendingDkgShare() != null }.getOrNull() }
+        if (!started && shareWaits == true) {
+            return CreateGroupState.Error(appContext.getString(R.string.main_pending_dkg_blocks_create_group))
+        }
+        val stage = dkgFailureStage(e, started, shareWaits)
+        return CreateGroupState.Error(
+            dkgFailureMessage(appContext, e, stage, config),
+            canRetry = dkgCanRetry(e, stage),
+            othersMayHaveGroup = stage == DkgFailureStage.STARTED && dkgOthersMayHaveGroup(e)
+        )
     }
 
     /**

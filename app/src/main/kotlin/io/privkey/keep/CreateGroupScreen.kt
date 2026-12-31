@@ -340,8 +340,26 @@ fun CreateGroupScreen(
         }
     }
 
+    var lastRun by remember { mutableStateOf<Pair<DkgConfig, String>?>(null) }
+    var retryError by remember { mutableStateOf<String?>(null) }
+    val startDkg: (DkgConfig, String, (String) -> Unit) -> Unit = { config, name, onError ->
+        lastRun = config to name
+        runDkg(config, name, onError)
+    }
+
     if (createGroupState !is CreateGroupState.Idle) {
-        DkgRunView(state = createGroupState, onCancel = onCancel, onDismiss = onDismiss)
+        DkgRunView(
+            state = createGroupState,
+            onCancel = onCancel,
+            onDismiss = onDismiss,
+            retryError = retryError,
+            onRetry = lastRun?.let { (config, name) ->
+                {
+                    retryError = null
+                    runDkg(config, name) { retryError = it }
+                }
+            }
+        )
         return
     }
 
@@ -380,9 +398,9 @@ fun CreateGroupScreen(
         Spacer(modifier = Modifier.height(24.dp))
 
         if (isJoinMode) {
-            JoinGroupMode(onDkgBegin = onDkgBegin, runDkg = runDkg)
+            JoinGroupMode(onDkgBegin = onDkgBegin, runDkg = startDkg)
         } else {
-            StartGroupMode(relays = relays, onDkgBegin = onDkgBegin, runDkg = runDkg)
+            StartGroupMode(relays = relays, onDkgBegin = onDkgBegin, runDkg = startDkg)
         }
 
         Spacer(modifier = Modifier.height(24.dp))
@@ -412,6 +430,7 @@ private fun StartGroupMode(
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     val beginFailedMessage = stringResource(R.string.create_group_begin_failed)
+    val inProgressMessage = stringResource(R.string.create_group_in_progress)
     val wrongGroupMessage = stringResource(R.string.create_group_wrong_group)
     val duplicateMessage = stringResource(R.string.create_group_duplicate_participant)
     val rosterInvalidMessage = stringResource(R.string.create_group_roster_invalid)
@@ -504,7 +523,7 @@ private fun StartGroupMode(
                         phase = CoordPhase.Collect
                     } catch (e: Exception) {
                         if (BuildConfig.DEBUG) Log.e("CreateGroup", "dkgBegin failed: ${e::class.simpleName}")
-                        errorMessage = beginFailedMessage
+                        errorMessage = if (e is GroupCreationRunningException) inProgressMessage else beginFailedMessage
                     }
                 },
                 modifier = Modifier.fillMaxWidth(),
@@ -670,6 +689,7 @@ private fun JoinGroupMode(
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     val beginFailedMessage = stringResource(R.string.create_group_begin_failed)
+    val inProgressMessage = stringResource(R.string.create_group_in_progress)
     val wrongGroupMessage = stringResource(R.string.create_group_wrong_group)
     val notInRosterMessage = stringResource(R.string.create_group_not_in_roster)
     val rosterInvalidMessage = stringResource(R.string.create_group_roster_invalid)
@@ -692,7 +712,7 @@ private fun JoinGroupMode(
                         phase = JoinPhase.ShowSubkey
                     } catch (e: Exception) {
                         if (BuildConfig.DEBUG) Log.e("CreateGroup", "dkgBegin failed: ${e::class.simpleName}")
-                        errorMessage = beginFailedMessage
+                        errorMessage = if (e is GroupCreationRunningException) inProgressMessage else beginFailedMessage
                     }
                 }
             },
@@ -966,10 +986,12 @@ private fun Stepper(
 }
 
 @Composable
-private fun DkgRunView(
+internal fun DkgRunView(
     state: CreateGroupState,
     onCancel: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    retryError: String? = null,
+    onRetry: (() -> Unit)? = null
 ) {
     Column(
         modifier = Modifier
@@ -1044,6 +1066,13 @@ private fun DkgRunView(
                     contentColor = MaterialTheme.colorScheme.onErrorContainer
                 )
                 Spacer(modifier = Modifier.height(24.dp))
+                if (state.canRetry && onRetry != null) {
+                    ErrorText(retryError)
+                    Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.create_group_retry))
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
                 KeepOutlinedButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
                     Text(stringResource(R.string.create_group_back))
                 }
@@ -1067,5 +1096,5 @@ private fun dkgStatusText(update: DkgProgressUpdate): String = when (update) {
         stringResource(R.string.create_group_status_confirming, update.confirmed.toInt(), update.total.toInt())
     is DkgProgressUpdate.Finalizing -> stringResource(R.string.create_group_status_finalizing)
     is DkgProgressUpdate.Complete -> stringResource(R.string.create_group_status_finalizing)
-    is DkgProgressUpdate.Failed -> update.reason
+    is DkgProgressUpdate.Failed -> stringResource(R.string.create_group_failed)
 }

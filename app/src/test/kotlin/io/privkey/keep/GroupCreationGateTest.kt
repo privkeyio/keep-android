@@ -53,4 +53,12 @@ class GroupCreationGateTest {
             GroupCreationGate.ALLOW,
             groupCreationGate(pendingCheckComplete = true, hasPendingShare = false, pendingUnreadable = false),
         )
+
+    @Test
+    fun aRunOnScreenIsNotClosedByTheShareItLeft() {
+        for (complete in listOf(true, false)) assertEquals(
+            GroupCreationGate.ALLOW,
+            groupCreationGate(complete, hasPendingShare = true, pendingUnreadable = true, runShown = true),
+        )
+    }
 }
