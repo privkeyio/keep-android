@@ -317,6 +317,10 @@
     <string name="connections_nip55_header_decryption">Decryption Request</string>
     <string name="connections_nip55_header_zap_decryption">Zap Decryption Request</string>
     <string name="connections_nip55_remember_choice">Remember this choice</string>
+    <string name="connections_nip55_remember_denial">How long a denial lasts</string>
+    <string name="connections_nip55_manual_once">The sign policy for this app is Manual, so approving counts only this time.</string>
+    <string name="connections_nip55_manual_declared">This app also asked to save permissions in advance. Its sign policy is Manual, so Keep asks you each time instead.</string>
+    <string name="connections_permission_unused_manual">Not used while the sign policy for this app is Manual</string>
     <string name="connections_nip55_from_app">from <xliff:g id="name" example="com.example">%1$s</xliff:g></string>
     <string name="connections_nip55_from_unknown">from unknown app</string>
     <string name="connections_nip55_reject">Reject</string>

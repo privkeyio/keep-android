@@ -47,6 +47,9 @@ class SignPolicySelectionPrefs(context: Context) : SignPolicySelectionStorage {
             StorageRead.Unavailable
         }
 
+    /** The stored global policy, telling an unreadable one from one never set. */
+    fun readGlobalPolicy(): StorageRead = load(GLOBAL_POLICY_KEY)
+
     /** Whether no global policy was ever stored, which the core reports as Manual. */
     fun isGlobalPolicyUnset(): Boolean = load(GLOBAL_POLICY_KEY) == StorageRead.Absent
 

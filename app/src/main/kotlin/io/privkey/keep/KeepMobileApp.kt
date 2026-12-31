@@ -26,6 +26,7 @@ import io.privkey.keep.nip55.EventLogCategory
 import io.privkey.keep.nip55.EventLogLevel
 import io.privkey.keep.nip55.EventLogStore
 import io.privkey.keep.nip55.Nip55Database
+import io.privkey.keep.nip55.ManualPolicyChoice
 import io.privkey.keep.nip55.PermissionStore
 import io.privkey.keep.nip55.UnansweredRequestNotifier
 import io.privkey.keep.nip55.UnansweredRequests
@@ -84,6 +85,7 @@ class KeepMobileApp : Application() {
     private var storage: AndroidKeystoreStorage? = null
     private var killSwitchStore: KillSwitchStore? = null
     private var signPolicyStore: SignPolicyStore? = null
+    private var manualPolicyChoice: ManualPolicyChoice? = null
     private var signPolicyPrefs: SignPolicySelectionPrefs? = null
     @Volatile
     private var relayAuthWhitelistStore: RelayAuthWhitelistStore? = null
@@ -159,6 +161,17 @@ class KeepMobileApp : Application() {
             val policyPrefs = SignPolicySelectionPrefs(this)
             signPolicyPrefs = policyPrefs
             signPolicyStore = SignPolicyStore(policyPrefs)
+            manualPolicyChoice = ManualPolicyChoice(
+                getSharedPreferences(SignPolicySelectionPrefs.MARKER_PREFS_NAME, Context.MODE_PRIVATE),
+                onRecorded = { state ->
+                    if (state == ManualPolicyChoice.State.PENDING) {
+                        unansweredRequestNotifier.postManualChoice()
+                    } else {
+                        unansweredRequestNotifier.cancelManualChoice()
+                    }
+                },
+                readGlobal = policyPrefs::readGlobalPolicy
+            )
             relayAuthWhitelistStore = RelayAuthWhitelistStore(this)
             autoStartStore = AutoStartStore(this)
             foregroundServiceStore = ForegroundServiceStore(this)
@@ -347,6 +360,9 @@ class KeepMobileApp : Application() {
                     // answers for, and an unadopted pre-account tier answers as a floor.
                     AppSignPolicyOverrides.adoptLegacyOverrides(policyStore, store, markers)
                     AppSignPolicyOverrides.migrateLegacyOverrides(policyStore, store, markers)
+                    // After both, so an app is not taken to follow the global policy while
+                    // its own is still being moved.
+                    manualPolicyChoice?.evaluate(policyStore, store)
                 }
                 callerVerificationStore?.cleanupExpiredNonces()
                 val _ = runCatching {
@@ -474,6 +490,8 @@ class KeepMobileApp : Application() {
 
     fun getSignPolicyStore(): SignPolicyStore? = signPolicyStore
 
+    fun getManualPolicyChoice(): ManualPolicyChoice? = manualPolicyChoice
+
     /** False when a policy is stored but cannot be read, which the core treats as Manual. */
     fun isSignPolicyUnset(): Boolean = signPolicyPrefs?.isGlobalPolicyUnset() == true
 
@@ -481,6 +499,8 @@ class KeepMobileApp : Application() {
         unansweredRequests.screenShows(screen, callerPackage, type, content)
         unansweredRequestNotifier.cancel(callerPackage)
     }
+
+    internal fun manualChoiceShown() = unansweredRequestNotifier.cancelManualChoice()
 
     fun getRelayAuthWhitelistStore(): RelayAuthWhitelistStore? = relayAuthWhitelistStore
 
@@ -783,6 +803,11 @@ class KeepMobileApp : Application() {
     private suspend fun wipeApprovals(newOwner: String?) = withContext(Dispatchers.IO) {
         // First, so an approval still being signed cannot restore the trust cleared next.
         runAccountSwitchCleanup("revoke permissions") { permissionStore?.revokeAllPermissions() }
+        // Only once nothing is left, as an allow left behind still has to be asked about, and
+        // before the next account can save one.
+        runAccountSwitchCleanup("end the Manual choice") {
+            if (permissionStore?.getAllPermissions()?.isEmpty() == true) manualPolicyChoice?.nothingLeft()
+        }
         runAccountSwitchCleanup("clear caller trust and hand over") {
             // Trust left behind keeps the old owner, so it stays unusable too.
             check(callerVerificationStore?.clearAllTrust() == true) { "not saved" }

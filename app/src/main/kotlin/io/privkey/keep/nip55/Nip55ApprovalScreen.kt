@@ -1,5 +1,6 @@
 package io.privkey.keep.nip55
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -275,6 +276,7 @@ fun ApprovalScreen(
     showFirstUseWarning: Boolean = false,
     callerSignatureFingerprint: String? = null,
     riskAssessment: RiskAssessment? = null,
+    alwaysAsks: Boolean = false,
     onApprove: (PermissionDuration, List<Nip55DeclaredPermission>, RelayAuthScope?) -> Unit,
     onReject: (PermissionDuration, RelayAuthScope?) -> Unit
 ) {
@@ -313,6 +315,8 @@ fun ApprovalScreen(
         val bundleHasSensitiveKind = remember(declaredPermissions) {
             declaredPermissions.any { it.kind?.let { k -> isSensitiveKind(k) } == true }
         }
+        // Manual still honors a saved allow for the public key, and only for that.
+        val approvesOnce = alwaysAsks && request.requestType != Nip55RequestType.GET_PUBLIC_KEY
         ApprovalLayout(
             title = request.requestType.headerTitle(context),
             callerPackage = callerPackage,
@@ -339,8 +343,8 @@ fun ApprovalScreen(
                     onApprove = {
                         if (!isLoading) {
                             isLoading = true
-                            val granted = declaredPermissions.filterIndexed { i, _ -> permissionChecked.getOrElse(i) { false } }
-                            onApprove(effectiveDuration, granted, if (relayAuthHost != null) relayScope else null)
+                            val granted = declaredPermissions.filterIndexed { i, _ -> !alwaysAsks && permissionChecked.getOrElse(i) { false } }
+                            onApprove(if (approvesOnce) PermissionDuration.JUST_THIS_TIME else effectiveDuration, granted, if (relayAuthHost != null) relayScope else null)
                         }
                     }
                 )
@@ -355,7 +359,11 @@ fun ApprovalScreen(
 
             if (declaredPermissions.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(16.dp))
-                PermissionsBundleCard(declaredPermissions, permissionChecked)
+                if (alwaysAsks) {
+                    PolicyNote(R.string.connections_nip55_manual_declared)
+                } else {
+                    PermissionsBundleCard(declaredPermissions, permissionChecked)
+                }
             }
 
             if (canRememberChoice) {
@@ -363,7 +371,8 @@ fun ApprovalScreen(
                 DurationSelector(
                     selectedDuration = selectedDuration,
                     onDurationSelected = { selectedDuration = it },
-                    isSensitiveKind = shownKind?.let { isSensitiveKind(it) } == true || bundleHasSensitiveKind
+                    isSensitiveKind = shownKind?.let { isSensitiveKind(it) } == true || (bundleHasSensitiveKind && !alwaysAsks),
+                    approvesOnce = approvesOnce
                 )
             }
         }
@@ -561,6 +570,7 @@ fun BatchApprovalScreen(
     showFirstUseWarning: Boolean = false,
     callerSignatureFingerprint: String? = null,
     riskAssessment: RiskAssessment? = null,
+    alwaysAsks: Boolean = false,
     onApprove: (PermissionDuration) -> Unit,
     onReject: (PermissionDuration) -> Unit
 ) {
@@ -596,7 +606,7 @@ fun BatchApprovalScreen(
                     },
                     onApprove = {
                         isLoading = true
-                        onApprove(effectiveDuration)
+                        onApprove(if (alwaysAsks) PermissionDuration.JUST_THIS_TIME else effectiveDuration)
                     }
                 )
             }
@@ -618,7 +628,8 @@ fun BatchApprovalScreen(
                 DurationSelector(
                     selectedDuration = selectedDuration,
                     onDurationSelected = { selectedDuration = it },
-                    isSensitiveKind = anySensitive
+                    isSensitiveKind = anySensitive,
+                    approvesOnce = alwaysAsks
                 )
             }
         }
@@ -721,7 +732,8 @@ private fun ApprovalFooter(
 private fun DurationSelector(
     selectedDuration: PermissionDuration,
     onDurationSelected: (PermissionDuration) -> Unit,
-    isSensitiveKind: Boolean = false
+    isSensitiveKind: Boolean = false,
+    approvesOnce: Boolean = false
 ) {
     var expanded by remember { mutableStateOf(false) }
     val availableDurations = if (isSensitiveKind) {
@@ -732,7 +744,9 @@ private fun DurationSelector(
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
-            text = stringResource(R.string.connections_nip55_remember_choice),
+            text = stringResource(
+                if (approvesOnce) R.string.connections_nip55_remember_denial else R.string.connections_nip55_remember_choice
+            ),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -765,7 +779,20 @@ private fun DurationSelector(
                 }
             }
         }
+        if (approvesOnce) {
+            Spacer(modifier = Modifier.height(4.dp))
+            PolicyNote(R.string.connections_nip55_manual_once)
+        }
     }
+}
+
+@Composable
+private fun PolicyNote(@StringRes text: Int) {
+    Text(
+        text = stringResource(text),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
 }
 
 @Composable

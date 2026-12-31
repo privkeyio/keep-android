@@ -991,16 +991,22 @@ class AndroidKeystoreStorage(
         if (isMetadataKey(key)) {
             return loadMetadata(key)
         }
-        val requestId = requestIdContext.get()
-            ?: throw KeepMobileException.StorageException("No request context - call setRequestIdContext first")
-        // Before the cipher is taken: the core probes for a share it is about to write,
+        // Before a request or its cipher is needed: the core tells an absent share from one it
+        // cannot read, and asks outside a request. It also probes for a share it is about to write,
         // and a probe that spent the request's only cipher left the write without one.
         // Only a record that is not there skips it. One that is there and will not read
         // goes on to the decrypt, so the probe never reports a stored share as absent
         // and invites a write over it.
         if (getSharePrefs(key).readString(KEY_SHARE_DATA) == PrefRead.Absent) {
-            throw KeepMobileException.StorageException("No share stored for key: $key")
+            // Listed or set aside with its file gone is a share lost, not one that never was.
+            // The core would read the latter as leave to start a new wallet chain.
+            if (key in registryKeys() || key in quarantinedKeys()) {
+                throw KeepMobileException.StorageException("The record of a listed share is missing")
+            }
+            throw KeepMobileException.StorageNotFound()
         }
+        val requestId = requestIdContext.get()
+            ?: throw KeepMobileException.StorageException("No request context - call setRequestIdContext first")
         val cipher = takeCipher(requestId, CipherRole.DECRYPT, key)
             ?: throw KeepMobileException.StorageException("No authenticated cipher available for this request")
         return loadShareByKeyWithCipher(cipher, key)

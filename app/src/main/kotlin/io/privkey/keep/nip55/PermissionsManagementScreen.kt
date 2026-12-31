@@ -16,17 +16,24 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.privkey.keep.R
+import io.privkey.keep.uniffi.SignPolicyStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun PermissionsManagementScreen(
     permissionStore: PermissionStore,
+    signPolicyStore: SignPolicyStore,
+    manualChoice: ManualPolicyChoice?,
     onDismiss: () -> Unit
 ) {
     BackHandler(onBack = onDismiss)
 
     var permissions by remember { mutableStateOf<List<Nip55Permission>>(emptyList()) }
     var velocityUsage by remember { mutableStateOf<Map<String, Triple<Int, Int, Int>>>(emptyMap()) }
+    var alwaysAsked by remember { mutableStateOf<Set<String>>(emptySet()) }
     var isLoading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var showRevokeAllDialog by remember { mutableStateOf<String?>(null) }
@@ -45,17 +52,26 @@ fun PermissionsManagementScreen(
         val loadedPermissions = permissionStore.getAllPermissions()
         permissions = loadedPermissions
         val packages = loadedPermissions.map { it.callerPackage }.distinct()
+        alwaysAsked = withContext(Dispatchers.IO) {
+            packages.filterTo(mutableSetOf()) {
+                AppSignPolicyOverrides.alwaysAsks(signPolicyStore, permissionStore, it, manualChoice)
+            }
+        }
         velocityUsage = packages.associateWith { permissionStore.getVelocityUsage(it) }
     }
 
-    LaunchedEffect(Unit) {
+    // Whether saved allows are used changes when the choice is answered, which can happen over this screen.
+    val choiceState = manualChoice?.state?.collectAsState()?.value
+    LaunchedEffect(choiceState) {
         try {
             loadPermissionsData()
+            loadError = null
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             loadError = errLoad
-        } finally {
-            isLoading = false
         }
+        isLoading = false
     }
 
     fun refreshPermissions() {
@@ -115,6 +131,7 @@ fun PermissionsManagementScreen(
                 PermissionsGroupedList(
                     permissions = permissions,
                     velocityUsage = velocityUsage,
+                    alwaysAsked = alwaysAsked,
                     modifier = Modifier.weight(1f),
                     onRevokeAll = { showRevokeAllDialog = it },
                     onDecisionChange = { permission, newDecision ->
@@ -244,6 +261,7 @@ private fun DeletePermissionDialog(
 private fun PermissionsGroupedList(
     permissions: List<Nip55Permission>,
     velocityUsage: Map<String, Triple<Int, Int, Int>>,
+    alwaysAsked: Set<String>,
     modifier: Modifier = Modifier,
     onRevokeAll: (String) -> Unit,
     onDecisionChange: (Nip55Permission, PermissionDecision) -> Unit,
@@ -270,6 +288,7 @@ private fun PermissionsGroupedList(
             ) { permission ->
                 PermissionCard(
                     permission = permission,
+                    alwaysAsks = packageName in alwaysAsked,
                     onDecisionChange = { newDecision ->
                         onDecisionChange(permission, newDecision)
                     },
@@ -327,6 +346,7 @@ private fun AppPermissionHeader(
 @Composable
 private fun PermissionCard(
     permission: Nip55Permission,
+    alwaysAsks: Boolean,
     onDecisionChange: (PermissionDecision) -> Unit,
     onDelete: () -> Unit
 ) {
@@ -399,6 +419,7 @@ private fun PermissionCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    UnusedAllowNote(permission, alwaysAsks)
                 }
 
                 IconButton(onClick = onDelete) {

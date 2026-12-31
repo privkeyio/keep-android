@@ -28,6 +28,7 @@ import io.privkey.keep.storage.RelayAuthWhitelistStore
 import io.privkey.keep.storage.SignPolicy
 import io.privkey.keep.storage.corruptExistingValue
 import io.privkey.keep.uniffi.Nip55RequestType
+import io.privkey.keep.uniffi.SignPolicySelection
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -449,7 +450,13 @@ class Nip55CrossProcessRequestInstrumentedTest {
         val store = app().getPermissionStore()!!
         val relays = app().reopenRelayAuthWhitelistStore()
         assertEquals("refusing to touch an existing relay-auth list", PrefRead.Found(emptyList<String>()), relays.readHosts())
+        // Manual asks whatever is granted, so the grant is only used under another policy.
+        val policies = app().getSignPolicyStore()!!
+        val originalPolicy = policies.globalPolicy()
+        val originalActiveAccount = AppSignPolicyOverrides.activeAccount
+        AppSignPolicyOverrides.activeAccount = { "ab".repeat(32) }
         try {
+            check(policies.setGlobalPolicy(SignPolicySelection.BASIC))
             runBlocking {
                 store.grantPermission(clientPkg, Nip55RequestType.SIGN_EVENT, RELAY_AUTH_KIND, PermissionDuration.FOREVER, RELAY_HOST)
             }
@@ -461,10 +468,14 @@ class Nip55CrossProcessRequestInstrumentedTest {
             }
             return block()
         } finally {
+            check(policies.setGlobalPolicy(originalPolicy))
+            AppSignPolicyOverrides.activeAccount = originalActiveAccount
             assertTrue("the relay-auth list must be cleared for the tests after this", relays.clear())
             runBlocking {
                 store.revokePermission(clientPkg)
                 store.clearAppSettings(clientPkg)
+                // The query recorded the approvals as the test account's, which no other test uses.
+                app().clearApprovals()
             }
         }
     }

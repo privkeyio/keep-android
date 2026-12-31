@@ -23,12 +23,14 @@ fun SignPolicyOptionRow(
     policy: SignPolicy,
     isSelected: Boolean,
     onSelected: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
     val borderColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
     KeepCard(
         modifier = modifier.selectable(
             selected = isSelected,
+            enabled = enabled,
             onClick = onSelected,
             role = Role.RadioButton
         ),

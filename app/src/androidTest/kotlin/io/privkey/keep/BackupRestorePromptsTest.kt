@@ -23,8 +23,11 @@ import androidx.core.app.ActivityOptionsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.privkey.keep.storage.AndroidKeystoreStorage
+import io.privkey.keep.storage.storeOffChainWallet
+import io.privkey.keep.storage.walletKey
 import io.privkey.keep.ui.theme.KeepAndroidTheme
 import io.privkey.keep.uniffi.KeepMobile
+import io.privkey.keep.uniffi.truncateStr
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -224,6 +227,27 @@ class BackupRestorePromptsTest {
         assertEquals(listOf(1 to ACCOUNTS, 2 to ACCOUNTS), prompts.toList())
         assertTrue("the partial message is shown", shown(R.string.backup_restore_partial))
         assertEquals(1, storedGroups().size)
+    }
+
+    // The core refuses before it writes any account, so the screen says nothing was restored
+    // and names the wallet, instead of asking to try again.
+    @Test
+    fun aBackupOffTheChainOfAStoredWalletRestoresNothingAndSaysWhy() {
+        backUpAndClear()
+        val group = created.last()
+        storage.storeOffChainWallet(group)
+        try {
+            startRestore(refuseAt = null)
+            val said = context.getString(R.string.backup_restore_wallet_mismatch, truncateStr(group, 8u, 6u))
+            compose.waitUntil(TIMEOUT_MS) {
+                compose.onAllNodes(hasText(said)).fetchSemanticsNodes().isNotEmpty() ||
+                    shown(R.string.backup_restore_failed) || shown(R.string.backup_restore_restore_complete)
+            }
+            compose.onNodeWithText(said).assertExists()
+            assertTrue(storedGroups().isEmpty())
+        } finally {
+            storage.deleteShareByKey(walletKey(group))
+        }
     }
 
     @Test

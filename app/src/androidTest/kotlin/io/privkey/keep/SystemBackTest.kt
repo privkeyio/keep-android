@@ -17,6 +17,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.privkey.keep.nip55.FrostSignTestSupport
 import io.privkey.keep.nip55.SignPolicyScreen
+import io.privkey.keep.nip55.globalPolicyAccess
 import io.privkey.keep.storage.SignPolicySelectionPrefs
 import io.privkey.keep.ui.theme.KeepAndroidTheme
 import io.privkey.keep.uniffi.DkgProgressUpdate
@@ -205,8 +206,11 @@ class SystemBackTest {
     @Test
     fun aPlainPageClosesInsteadOfLeavingTheApp() {
         val store = SignPolicyStore(SignPolicySelectionPrefs(context))
-        show { SignPolicyScreen(signPolicyStore = store, onDismiss = { dismissals++ }) }
+        val permissions = checkNotNull((context.applicationContext as KeepMobileApp).getPermissionStore())
+        show { SignPolicyScreen(store, permissions, manualChoice = null, onManualChoice = {}, unconfirmedApps = emptyList(), onOpenApp = {}, onDismiss = { dismissals++ }) }
         pressBack()
         assertEquals(1, dismissals)
+        // The lock outlives this test, and is let go on its clock.
+        compose.waitUntil(10_000) { !globalPolicyAccess.isLocked }
     }
 }

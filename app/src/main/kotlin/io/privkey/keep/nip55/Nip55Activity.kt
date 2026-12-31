@@ -85,6 +85,7 @@ class Nip55Activity : FragmentActivity() {
         val requestId: String?,
     ) {
         var risk: RiskAssessment? = null
+        var alwaysAsks = true
     }
 
     // Caller identity captured with the displayed batch so a late different-caller
@@ -291,6 +292,7 @@ class Nip55Activity : FragmentActivity() {
                 )
             }
             item.risk = assessment
+            item.alwaysAsks = alwaysAsks(pkg, store)
             riskAssessment = assessment
             // The user may have already decided while this assessment was running;
             // do not resurrect the approval UI.
@@ -373,6 +375,7 @@ class Nip55Activity : FragmentActivity() {
         val currentPendingFirstUse = callerPendingFirstUse
         val currentSignatureHash = callerSignatureHash
         val currentRisk = current.risk
+        val currentAlwaysAsks = current.alwaysAsks
 
         setContent {
             KeepAndroidTheme {
@@ -387,6 +390,7 @@ class Nip55Activity : FragmentActivity() {
                         showFirstUseWarning = currentPendingFirstUse,
                         callerSignatureFingerprint = if (currentPendingFirstUse) currentSignatureHash else null,
                         riskAssessment = currentRisk,
+                        alwaysAsks = currentAlwaysAsks,
                         onApprove = { duration, bundle, relayScope -> handleApprove(duration, bundle, relayScope) },
                         onReject = { duration, relayScope -> handleReject(duration, relayScope) }
                     )
@@ -401,6 +405,7 @@ class Nip55Activity : FragmentActivity() {
         val currentPendingFirstUse = callerPendingFirstUse
         val currentSignatureHash = callerSignatureHash
         val highestRisk = items.mapNotNull { it.risk }.maxByOrNull { it.score }
+        val anyAlwaysAsks = items.any { it.alwaysAsks }
 
         setContent {
             KeepAndroidTheme {
@@ -415,6 +420,7 @@ class Nip55Activity : FragmentActivity() {
                         showFirstUseWarning = currentPendingFirstUse,
                         callerSignatureFingerprint = if (currentPendingFirstUse) currentSignatureHash else null,
                         riskAssessment = highestRisk,
+                        alwaysAsks = anyAlwaysAsks,
                         onApprove = { duration -> handleApprove(duration, emptyList()) },
                         onReject = { duration -> handleReject(duration) }
                     )
@@ -740,6 +746,15 @@ class Nip55Activity : FragmentActivity() {
         return nip55ExtractRelayHost(req.content) ?: RELAY_NONE
     }
 
+    private suspend fun alwaysAsks(callerId: String, store: PermissionStore): Boolean = withContext(Dispatchers.IO) {
+        AppSignPolicyOverrides.alwaysAsks(keepApp?.getSignPolicyStore(), store, callerId, keepApp?.getManualPolicyChoice())
+    }
+
+    // Read when saving too, as the policy may have changed since the screen was drawn. An
+    // allow saved under Manual would do nothing now and then approve once Manual is left.
+    private suspend fun onlyThisTime(callerId: String, store: PermissionStore?, requestType: Nip55RequestType): Boolean =
+        requestType != Nip55RequestType.GET_PUBLIC_KEY && (store == null || alwaysAsks(callerId, store))
+
     @VisibleForTesting
     internal suspend fun recordGrantAndTrust(
         store: PermissionStore?,
@@ -750,7 +765,11 @@ class Nip55Activity : FragmentActivity() {
         duration: PermissionDuration,
         relay: String = RELAY_NONE
     ) {
-        val kept = rememberedDuration(req.requestType, eventKind, relay, duration)
+        val kept = if (onlyThisTime(callerId, store, req.requestType)) {
+            PermissionDuration.JUST_THIS_TIME
+        } else {
+            rememberedDuration(req.requestType, eventKind, relay, duration)
+        }
         val permResult = runCatching {
             store?.grantPermission(callerId, req.requestType, eventKind, kept, relay, approvedAt)
 
@@ -784,7 +803,7 @@ class Nip55Activity : FragmentActivity() {
         declared: List<Nip55DeclaredPermission>,
         duration: PermissionDuration
     ) {
-        if (store == null) return
+        if (store == null || alwaysAsks(callerId, store)) return
         declared.forEach { perm ->
             val grantResult = runCatching { store.grantPermission(callerId, perm.requestType, perm.kind, rememberedDuration(perm.requestType, perm.kind, RELAY_NONE, duration), approvedAt = approvedAt) }
                 .onFailure { if (BuildConfig.DEBUG) Log.w(TAG, "Bundle grant failed for ${perm.requestType.name}: ${it.message}") }

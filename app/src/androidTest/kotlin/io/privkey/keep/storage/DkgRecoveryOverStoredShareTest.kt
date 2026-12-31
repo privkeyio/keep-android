@@ -10,6 +10,7 @@ import io.privkey.keep.R
 import io.privkey.keep.uniffi.KeepMobile
 import io.privkey.keep.uniffi.ShareInfo
 import io.privkey.keep.uniffi.ShareMetadataInfo
+import io.privkey.keep.uniffi.truncateStr
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -105,6 +106,23 @@ class DkgRecoveryOverStoredShareTest {
         assertEquals(Dismissed(context.getString(R.string.account_import_other_share_stored)), result)
         assertNotNull("the stash is kept", mobile.pendingDkgShare())
         assertEquals(0, nodeDrops)
+    }
+
+    @Test
+    fun aShareOffTheChainOfTheStoredWalletIsRefusedWithItsReasonAndBothAreKept() {
+        val group = mobile.frostGenerate(2u.toUShort(), 2u.toUShort(), "dkg-recover-test", PASSPHRASE)
+        created += group.groupPubkey
+        stash(group.groupPubkey, group.shares[0].exportData)
+        storage.storeOffChainWallet(group.groupPubkey)
+        try {
+            val said = context.getString(R.string.main_pending_dkg_recover_wallet_mismatch, truncateStr(group.groupPubkey, 8u, 6u))
+            assertEquals(Dismissed(said), recover())
+            assertNotNull("the stash is kept", mobile.pendingDkgShare())
+            assertEquals("the wallet is kept", 1, mobile.walletDescriptorVersions(group.groupPubkey).versions.size)
+            assertEquals(0, nodeDrops)
+        } finally {
+            storage.deleteShareByKey(walletKey(group.groupPubkey))
+        }
     }
 
     @Test

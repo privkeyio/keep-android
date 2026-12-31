@@ -72,7 +72,7 @@ class WalletDescriptorVersionsTest {
         val v = core.walletDescriptorVersions(GROUP)
         assertTrue(v.versions.isEmpty())
         assertNotNull(v.legacyChainIdHex)
-        assertNull("no node runs in this test", v.shareChainIdHex)
+        assertNull("no share is stored in this test", v.shareChainIdHex)
         assertFalse(v.chainsUnavailable)
     }
 
@@ -118,8 +118,9 @@ class WalletDescriptorVersionsTest {
             legacyChainIdHex = null,
             shareChainIdHex = "aaaaaaaaaaaaaaaa11",
             chainsUnavailable = false,
+            shareChainUnknown = false,
         )
-        compose.setContent { CosignedChains(Result.success(v), nodeRuns = false) }
+        compose.setContent { CosignedChains(Result.success(v)) }
         compose.onNodeWithText("Wallet chains this phone co-signs on").assertIsDisplayed()
         compose.onNodeWithText("Version 1", substring = true).assertIsDisplayed()
         compose.onNodeWithText("latest · chain bbbbbbbbbbbbbbbb", substring = true).assertIsDisplayed()
@@ -135,32 +136,32 @@ class WalletDescriptorVersionsTest {
             legacyChainIdHex = null,
             shareChainIdHex = null,
             chainsUnavailable = true,
+            shareChainUnknown = false,
         )
-        compose.setContent { CosignedChains(Result.success(v), nodeRuns = false) }
+        compose.setContent { CosignedChains(Result.success(v)) }
         compose.onNodeWithText("refuses every derived wallet signing request", substring = true).assertIsDisplayed()
         assertEquals(0, compose.onAllNodesWithText("Version", substring = true).fetchSemanticsNodes().size)
     }
 
     @Test
     fun aFailedReadSaysSo() {
-        compose.setContent { CosignedChains(Result.failure(KeepMobileException.StorageException("x")), nodeRuns = false) }
+        compose.setContent { CosignedChains(Result.failure(KeepMobileException.StorageException("x"))) }
         compose.onNodeWithText("The stored versions could not be read.", substring = true).assertIsDisplayed()
     }
 
     @Test
     fun aShareChainNotReadShowsAsUnknownRatherThanAbsent() {
-        val v = WalletDescriptorVersions(emptyList(), "cccccccccccccccc33", null, false)
-        compose.setContent { CosignedChains(Result.success(v), nodeRuns = false) }
-        compose.onNodeWithText("Legacy wallet chain cccccccccccccccc").assertIsDisplayed()
-        compose.onNodeWithText("shown here while its node runs", substring = true).assertIsDisplayed()
+        val v = WalletDescriptorVersions(emptyList(), null, null, shareChainUnknown = true, chainsUnavailable = false)
+        compose.setContent { CosignedChains(Result.success(v)) }
+        compose.onNodeWithText("another chain that is not shown here", substring = true).assertIsDisplayed()
     }
 
     @Test
-    fun aRunningNodeWithNoShareChainShowsNoPromiseOfOne() {
-        val v = WalletDescriptorVersions(emptyList(), "cccccccccccccccc33", null, false)
-        compose.setContent { CosignedChains(Result.success(v), nodeRuns = true) }
+    fun aShareWithNoChainShowsNoPromiseOfOne() {
+        val v = WalletDescriptorVersions(emptyList(), "cccccccccccccccc33", null, shareChainUnknown = false, chainsUnavailable = false)
+        compose.setContent { CosignedChains(Result.success(v)) }
         compose.onNodeWithText("Legacy wallet chain cccccccccccccccc").assertIsDisplayed()
-        assertEquals(0, compose.onAllNodesWithText("shown here while its node runs", substring = true).fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodesWithText("another chain that is not shown here", substring = true).fetchSemanticsNodes().size)
     }
 
     @Test

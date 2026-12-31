@@ -60,18 +60,24 @@ import io.privkey.keep.nip46.BunkerService
 import io.privkey.keep.nip46.bunkerDiscardFailureMessage
 import io.privkey.keep.nip55.AUDIT_OP_ACCOUNT_DELETE
 import io.privkey.keep.nip55.AppPermissionsScreen
+import io.privkey.keep.nip55.AppSignPolicyOverrides
 import io.privkey.keep.nip55.ConnectedAppsScreen
 import io.privkey.keep.nip55.EventLogScreen
 import io.privkey.keep.ui.components.KeepCard
 import io.privkey.keep.ui.components.KeepListRow
 import io.privkey.keep.ui.components.KeepOutlinedButton
 import io.privkey.keep.ui.components.KeepRowAction
+import io.privkey.keep.nip55.ManualPolicyChoice
+import io.privkey.keep.nip55.ManualPolicyChoiceCard
+import io.privkey.keep.nip55.ManualPolicyChoiceScreen
 import io.privkey.keep.nip55.PermissionStore
 import io.privkey.keep.nip55.PermissionsManagementScreen
+import io.privkey.keep.nip55.UnconfirmedPoliciesCard
 import io.privkey.keep.nip55.RelayAuthWhitelistScreen
 import io.privkey.keep.nip55.SignPolicyScreen
 import io.privkey.keep.nip55.SigningHistoryScreen
 import io.privkey.keep.nip55.UnansweredRequestNotifier
+import io.privkey.keep.nip55.globalPolicyAccess
 import io.privkey.keep.storage.AndroidKeystoreStorage
 import io.privkey.keep.storage.AutoStartStore
 import io.privkey.keep.storage.BiometricTimeoutStore
@@ -86,6 +92,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import javax.crypto.Cipher
 import kotlin.coroutines.resume
@@ -116,6 +123,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.setHideOverlayWindows(true)
         if (savedInstanceState == null) {
             approverRequested = intent?.action == ApproverNotifier.ACTION_SHOW_APPROVER
             appRequested = requestedApp(intent)
@@ -269,11 +277,20 @@ class MainActivity : FragmentActivity() {
                             isPolicyUnset = app::isSignPolicyUnset,
                             onDone = { policy ->
                                 onboardingScope.launch {
-                                    withContext(Dispatchers.IO) {
-                                        safeSignPolicyStore.setGlobalPolicy(policy.toSelection())
-                                        safeOnboardingStore.setCompleted(true)
+                                    val saved = withContext(Dispatchers.IO) {
+                                        val selection = policy.toSelection()
+                                        val policySaved = globalPolicyAccess.withLock {
+                                            app.getManualPolicyChoice()?.choose(safeSignPolicyStore, selection)
+                                                ?: safeSignPolicyStore.setGlobalPolicy(selection)
+                                        }
+                                        if (policySaved) safeOnboardingStore.setCompleted(true)
+                                        policySaved
                                     }
-                                    onboardingCompleted = true
+                                    if (saved) {
+                                        onboardingCompleted = true
+                                    } else {
+                                        Toast.makeText(this@MainActivity, R.string.onboarding_policy_not_saved, Toast.LENGTH_LONG).show()
+                                    }
                                 }
                             }
                         )
@@ -361,6 +378,7 @@ class MainActivity : FragmentActivity() {
                             onApproverRequestHandled = { approverRequested = false },
                             appRequested = appRequested,
                             onAppRequestHandled = { appRequested = null },
+                            manualChoice = app.getManualPolicyChoice(),
                             authenticateApprover = { signature, title, subtitle ->
                                 biometricHelper?.authenticateSignature(signature, title, subtitle)
                             },
@@ -519,6 +537,7 @@ fun MainScreen(
     onApproverRequestHandled: () -> Unit = {},
     appRequested: String? = null,
     onAppRequestHandled: () -> Unit = {},
+    manualChoice: ManualPolicyChoice? = null,
     authenticateApprover: ApproverAuthenticator = { _, _, _ -> null },
     confirmApproverOwner: OwnerConfirmation = { false },
     confirmRelayResetOwner: OwnerConfirmation = { false },
@@ -574,6 +593,7 @@ fun MainScreen(
     // in-progress flag can't cover this: the flag is already false by the time the
     // stale result applies.
     var pendingDkgEpoch by remember { mutableIntStateOf(0) }
+    var pendingDkgRefusal by remember { mutableStateOf<String?>(null) }
     var pendingDkgDeferredFor by remember { mutableStateOf<String?>(null) }
     var showDiscardDkgConfirm by remember { mutableStateOf(false) }
     var dkgDiscardInProgress by remember { mutableStateOf(false) }
@@ -645,6 +665,23 @@ fun MainScreen(
             notifiedApp = appRequested
             onAppRequestHandled()
         }
+    }
+    val manualChoiceState = manualChoice?.state?.collectAsState()?.value
+    var showManualChoice by remember { mutableStateOf(false) }
+    LaunchedEffect(manualChoiceState) {
+        when (manualChoiceState) {
+            ManualPolicyChoice.State.PENDING -> if (!manualChoice.postponed) showManualChoice = true
+            // Something could not be read at startup.
+            ManualPolicyChoice.State.NOT_EVALUATED ->
+                withContext(Dispatchers.IO) { manualChoice.evaluateAgain(signPolicyStore, permissionStore) }
+            else -> showManualChoice = false
+        }
+    }
+    var unconfirmedPolicies by remember { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(manualChoiceState, notifiedApp, selectedAppPackage, activeAccountKey, showSignPolicyScreen) {
+        // Kept as it was when it cannot be read.
+        withContext(Dispatchers.IO) { runCatching { AppSignPolicyOverrides.unconfirmed(signPolicyStore, permissionStore) } }
+            .onSuccess { unconfirmedPolicies = it }
     }
     var showWalletDescriptorScreen by remember { mutableStateOf(false) }
     var descriptorCount by remember { mutableIntStateOf(0) }
@@ -1009,6 +1046,19 @@ fun MainScreen(
         )
     }
 
+    if (showManualChoice && manualChoice != null) {
+        LaunchedEffect(Unit) { (appContext as? KeepMobileApp)?.manualChoiceShown() }
+        Dialog(
+            onDismissRequest = {},
+            properties = DialogProperties(dismissOnClickOutside = false, usePlatformDefaultWidth = false)
+        ) {
+            ManualPolicyChoiceScreen(manualChoice, signPolicyStore, permissionStore) {
+                manualChoice.postponed = true
+                showManualChoice = false
+            }
+        }
+    }
+
     // Over whatever is open instead of in its place, so an account or group being created
     // is still there afterwards.
     notifiedApp?.let { pkg ->
@@ -1021,6 +1071,7 @@ fun MainScreen(
                     packageName = pkg,
                     permissionStore = permissionStore,
                     signPolicyStore = signPolicyStore,
+                    manualChoice = manualChoice,
                     onDismiss = { notifiedApp = null }
                 )
             }
@@ -1377,6 +1428,11 @@ fun MainScreen(
     if (showSignPolicyScreen) {
         SignPolicyScreen(
             signPolicyStore = signPolicyStore,
+            permissionStore = permissionStore,
+            manualChoice = manualChoice,
+            onManualChoice = { showManualChoice = true },
+            unconfirmedApps = unconfirmedPolicies,
+            onOpenApp = { notifiedApp = it },
             onDismiss = { showSignPolicyScreen = false }
         )
         return
@@ -1411,6 +1467,8 @@ fun MainScreen(
     if (showPermissionsScreen) {
         PermissionsManagementScreen(
             permissionStore = permissionStore,
+            signPolicyStore = signPolicyStore,
+            manualChoice = manualChoice,
             onDismiss = { showPermissionsScreen = false }
         )
         return
@@ -1482,6 +1540,7 @@ fun MainScreen(
                 packageName = pkg,
                 permissionStore = permissionStore,
                 signPolicyStore = signPolicyStore,
+                manualChoice = manualChoice,
                 onDismiss = { selectedAppPackage = null }
             )
             return
@@ -1841,7 +1900,10 @@ fun MainScreen(
 
     val pendingDkg = pendingDkgShare
     val deferPendingDkg = { pendingDkgDeferredFor = pendingDkgSubject(pendingDkgShare, pendingDkgUnreadable) }
-    when (pendingDkgDialogFor(pendingDkg, pendingDkgUnreadable, dkgRecoveryInProgress, showDiscardDkgConfirm, pendingDkgDeferredFor)) {
+    val dkgRefusal = pendingDkgRefusal
+    if (dkgRefusal != null) {
+        PendingDkgRefusedDialog(dkgRefusal, onDismiss = { pendingDkgRefusal = null })
+    } else when (pendingDkgDialogFor(pendingDkg, pendingDkgUnreadable, dkgRecoveryInProgress, showDiscardDkgConfirm, pendingDkgDeferredFor)) {
         PendingDkgDialog.DISCARD_CONFIRM -> {
             DiscardPendingDkgDialog(
                 onConfirm = { startPendingDkgDiscard() },
@@ -1879,9 +1941,7 @@ fun MainScreen(
                             onDismiss = { reason ->
                                 dkgRecoveryInProgress = false
                                 // Null means the user cancelled; anything else has to be shown.
-                                if (reason != null) {
-                                    Toast.makeText(appContext, reason, Toast.LENGTH_LONG).show()
-                                }
+                                pendingDkgRefusal = reason
                             }
                         )
                     } catch (e: BiometricHelper.BiometricNotReadyException) {
@@ -2011,6 +2071,10 @@ fun MainScreen(
                     relayConfigUnreadable = relayConfigUnreadable,
                     securityLevel = securityLevel,
                     killSwitchEnabled = killSwitchEnabled,
+                    unconfirmedPolicies = unconfirmedPolicies,
+                    onOpenApp = { notifiedApp = it },
+                    onManualChoice = { showManualChoice = true }
+                        .takeIf { manualChoiceState == ManualPolicyChoice.State.PENDING },
                     biometricAvailable = biometricAvailable,
                     pinEnabled = pinEnabled,
                     onShareDetailsClick = { showShareDetails = true },
@@ -2332,6 +2396,9 @@ private fun HomeTab(
     relayConfigUnreadable: Boolean,
     securityLevel: String,
     killSwitchEnabled: Boolean,
+    unconfirmedPolicies: List<String>,
+    onOpenApp: (String) -> Unit,
+    onManualChoice: (() -> Unit)?,
     onShareDetailsClick: () -> Unit,
     onAccountSwitcherClick: () -> Unit,
     onImport: () -> Unit,
@@ -2435,6 +2502,16 @@ private fun HomeTab(
                 onRestore = onRestoreSetAside,
                 onDiscard = onDiscardSetAside,
             )
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+
+        if (onManualChoice != null) {
+            ManualPolicyChoiceCard(onOpen = onManualChoice)
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+
+        if (unconfirmedPolicies.isNotEmpty()) {
+            UnconfirmedPoliciesCard(unconfirmedPolicies, onOpenApp)
             Spacer(modifier = Modifier.height(16.dp))
         }
 
@@ -2934,6 +3011,20 @@ internal fun PendingDkgShareDialog(
                 TextButton(onClick = onDiscard) { Text(stringResource(R.string.main_pending_dkg_discard)) }
                 TextButton(onClick = onLater) { Text(stringResource(R.string.main_pending_dkg_later)) }
             }
+        }
+    )
+}
+
+/** A toast cuts these reasons short, and they say what to do next. */
+@Composable
+internal fun PendingDkgRefusedDialog(reason: String, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+        title = { Text(stringResource(R.string.main_pending_dkg_recover_refused_title)) },
+        text = { Text(reason, modifier = Modifier.verticalScroll(rememberScrollState())) },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.account_ok)) }
         }
     )
 }

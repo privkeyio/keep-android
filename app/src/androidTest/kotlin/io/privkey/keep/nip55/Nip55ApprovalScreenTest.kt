@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -555,6 +557,116 @@ class Nip55ApprovalScreenTest {
     @Test
     fun batch_withoutARelayAuth_offersToRememberTheChoice() {
         assertEquals(1, batchRememberChoiceCount(listOf(signEventRequest(), signEventRequest().copy(id = "req-2"))))
+    }
+
+    // Under Manual a saved allow for signing would never be used, so only a denial is remembered.
+    @Test
+    fun underManual_aChosenDurationIsForTheDenialOnly() {
+        var approvedFor: PermissionDuration? = null
+        var deniedFor: PermissionDuration? = null
+        var shown by mutableIntStateOf(0)
+        compose.setContent {
+            KeepAndroidTheme {
+                key(shown) {
+                    ApprovalScreen(
+                        request = signEventRequest(),
+                        callerPackage = "com.example.client",
+                        callerVerified = true,
+                        alwaysAsks = true,
+                        onApprove = { d, _, _ -> approvedFor = d },
+                        onReject = { d, _ -> deniedFor = d }
+                    )
+                }
+            }
+        }
+        compose.onAllNodesWithText(context.getString(R.string.connections_nip55_remember_choice)).assertCountEquals(0)
+        compose.onNodeWithText(context.getString(R.string.connections_nip55_remember_denial)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.connections_nip55_manual_once)).assertIsDisplayed()
+
+        pickForever()
+        compose.onNodeWithText(context.getString(R.string.connections_nip55_approve)).performClick()
+        compose.runOnIdle { assertEquals(PermissionDuration.JUST_THIS_TIME, approvedFor) }
+
+        shown++
+        pickForever()
+        compose.onNodeWithText(context.getString(R.string.connections_nip55_reject)).performClick()
+        compose.runOnIdle { assertEquals(PermissionDuration.FOREVER, deniedFor) }
+    }
+
+    @Test
+    fun underManual_aBatchRemembersOnlyADenial() {
+        var approvedFor: PermissionDuration? = null
+        var deniedFor: PermissionDuration? = null
+        var shown by mutableIntStateOf(0)
+        compose.setContent {
+            KeepAndroidTheme {
+                key(shown) {
+                    BatchApprovalScreen(
+                        requests = listOf(signEventRequest(), signEventRequest().copy(id = "req-2")),
+                        callerPackage = "com.example.client",
+                        callerVerified = true,
+                        alwaysAsks = true,
+                        onApprove = { approvedFor = it },
+                        onReject = { deniedFor = it }
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText(context.getString(R.string.connections_nip55_remember_denial)).assertIsDisplayed()
+        pickForever()
+        compose.onNodeWithText(context.getString(R.string.connections_nip55_batch_approve_all, 2)).performClick()
+        compose.runOnIdle { assertEquals(PermissionDuration.JUST_THIS_TIME, approvedFor) }
+
+        shown++
+        pickForever()
+        compose.onNodeWithText(context.getString(R.string.connections_nip55_reject)).performClick()
+        compose.runOnIdle { assertEquals(PermissionDuration.FOREVER, deniedFor) }
+    }
+
+    // Manual still honors a saved allow for the public key, but none declared along with it.
+    @Test
+    fun underManual_aLoginIsRememberedWithoutItsDeclaredPermissions() {
+        var approvedFor: PermissionDuration? = null
+        var declared: List<Nip55DeclaredPermission>? = null
+        var alwaysAsks by mutableStateOf(false)
+        compose.setContent {
+            KeepAndroidTheme {
+                key(alwaysAsks) {
+                    ApprovalScreen(
+                        request = signEventRequest().copy(
+                            requestType = Nip55RequestType.GET_PUBLIC_KEY,
+                            content = "",
+                            permissions = """[{"type":"sign_event","kind":1}]"""
+                        ),
+                        callerPackage = "com.example.client",
+                        callerVerified = true,
+                        alwaysAsks = alwaysAsks,
+                        onApprove = { d, b, _ -> approvedFor = d; declared = b },
+                        onReject = { _, _ -> }
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText(context.getString(R.string.connections_nip55_requested_permissions)).assertExists()
+        compose.onNodeWithText(context.getString(R.string.connections_nip55_approve)).performClick()
+        compose.runOnIdle { assertEquals(1, declared?.size) }
+
+        alwaysAsks = true
+        compose.onNodeWithText(context.getString(R.string.connections_nip55_manual_declared)).assertExists()
+        compose.onAllNodesWithText(context.getString(R.string.connections_nip55_requested_permissions)).assertCountEquals(0)
+        compose.onNodeWithText(context.getString(R.string.connections_nip55_remember_choice)).assertIsDisplayed()
+        pickForever()
+        compose.onNodeWithText(context.getString(R.string.connections_nip55_approve)).performClick()
+        compose.runOnIdle {
+            assertEquals(PermissionDuration.FOREVER, approvedFor)
+            assertEquals(emptyList<Nip55DeclaredPermission>(), declared)
+        }
+    }
+
+    private fun pickForever() {
+        compose.onNodeWithText(context.getString(PermissionDuration.JUST_THIS_TIME.displayNameRes)).performClick()
+        compose.onNodeWithText(context.getString(PermissionDuration.FOREVER.displayNameRes)).performClick()
+        compose.waitForIdle()
     }
 
     @Test
