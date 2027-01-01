@@ -20,6 +20,32 @@ internal fun formatNip46Method(method: String): String = when (method) {
     else -> method
 }
 
+private val GRANTABLE_METHODS = listOf(
+    "get_public_key", "sign_event", "nip04_encrypt", "nip04_decrypt",
+    "nip44_encrypt", "nip44_decrypt", "nip44v3_encrypt", "nip44v3_decrypt"
+)
+
+/** The core's BUNKER_CONNECT_GRANT (keep-mobile nip46.rs), for a request naming nothing. */
+internal val STANDARD_GRANT = listOf("get_public_key", "sign_event")
+
+/** What approving a connect request gives, and the app's own [words] when they say anything else. */
+internal class ConnectRequest(val granted: List<String>, val words: String?)
+
+/**
+ * The core's parse_permission_string (keep-nip46 handler.rs), or null for a request naming
+ * nothing. A stopgap until the core passes the grant on, as it does for a pairing link.
+ */
+internal fun connectRequest(permissions: String?): ConnectRequest? {
+    // U+0085 is white space to the core but not to Kotlin.
+    val names = permissions.orEmpty().split(',').map { name -> name.trim { it.isWhitespace() || it == '\u0085' } }.filter { it.isNotEmpty() }
+    if (names.isEmpty()) return null
+    val methods = names.map { if (it.startsWith("sign_event:")) "sign_event" else it }.toSet() + "get_public_key"
+    return ConnectRequest(
+        granted = GRANTABLE_METHODS.filter { it in methods },
+        words = if (GRANTABLE_METHODS.containsAll(names)) null else names.joinToString(", ")
+    )
+}
+
 internal fun sanitizeDisplayName(name: String): String =
     stripInvisibleAndCap(name).ifBlank { "Unknown App" }
 

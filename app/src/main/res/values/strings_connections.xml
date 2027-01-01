@@ -208,6 +208,7 @@
     <string name="connections_nip46_preview_http">This is a short preview. Hidden characters are removed, and the event\'s other tags are not shown.</string>
     <string name="connections_nip46_not_shown">Keep cannot show the text or the other person for this request. Approve it only if you were expecting it.</string>
     <string name="connections_nip46_asks_for">Permissions it asks for</string>
+    <string name="connections_nip46_asked_in_its_words">As the app wrote it</string>
     <string name="connections_nip46_rejection_limit">A rejection lasts one day at most.</string>
     <string name="connections_nip46_expired">This request is no longer waiting for an answer. Ask again from the app.</string>
     <string name="connections_nip46_connect_description">This app asks to connect to Keep. Once approved, it stays connected until you revoke it.</string>

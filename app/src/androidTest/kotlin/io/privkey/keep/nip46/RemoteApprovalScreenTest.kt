@@ -171,20 +171,34 @@ class RemoteApprovalScreenTest {
     @Test
     fun aConnection_showsWhatItAsksFor() {
         show(method = "connect", kind = null, content = null, permissions = "sign_event:1, nip44_decrypt,")
-        compose.onNodeWithText("sign_event:1\nnip44_decrypt").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(granted("get_public_key", "sign_event", "nip44_decrypt")).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("sign_event:1, nip44_decrypt").performScrollTo().assertIsDisplayed()
     }
 
     @Test
-    fun aConnectionAskingForTooMuchToShow_saysHowMuchIsLeftOut() {
-        show(method = "connect", kind = null, content = null, permissions = "a".repeat(10_000) + ",secret")
-        compose.onNodeWithText(context.resources.getQuantityString(R.plurals.connections_nip55_content_left_out, 7, 7))
+    fun aPermissionBehindALongList_isStillShown() {
+        show(method = "connect", kind = null, content = null, permissions = "a\n\u2800,".repeat(3_000) + "nip44_decrypt")
+        compose.onNodeWithText(granted("get_public_key", "nip44_decrypt")).performScrollTo().assertIsDisplayed()
+        val leftOut = "a\n\u2800, ".repeat(3_000).length + "nip44_decrypt".length - 10_000
+        compose.onNodeWithText(context.resources.getQuantityString(R.plurals.connections_nip55_content_left_out, leftOut, leftOut))
             .performScrollTo().assertIsDisplayed()
+    }
+
+    private fun granted(vararg methods: String) = methods.joinToString("\n") {
+        text(
+            when (it) {
+                "get_public_key" -> R.string.connections_nip46_method_get_public_key
+                "sign_event" -> R.string.connections_nip46_method_sign_event
+                else -> R.string.connections_nip46_method_nip44_decrypt
+            }
+        )
     }
 
     @Test
     fun aConnectionNamingNothing_saysSo() {
         show(method = "connect", kind = null, content = null, permissions = " , ")
         isThere(R.string.connections_nostrconnect_default_permissions)
+        compose.onNodeWithText(granted("get_public_key", "sign_event")).performScrollTo().assertIsDisplayed()
     }
 
     @Test

@@ -163,18 +163,24 @@ private fun RemoteRequestCard(
         DetailRow(stringResource(R.string.connections_nip46_method), formatNip46Method(method))
 
         if (isConnectRequest) {
-            // As the app sent it: the core grants what it names, or the standard connection.
-            val asked = remember(requestedPermissions) {
-                requestedPermissions.orEmpty().split(',').filter { it.isNotBlank() }.joinToString("\n") { it.trim() }
-            }
+            val request = remember(requestedPermissions) { connectRequest(requestedPermissions) }
+            // All that is granted, in full, so nothing else the app names can push it out of sight.
+            val granted = (request?.granted ?: STANDARD_GRANT).map { formatNip46Method(it) }.joinToString("\n")
             Spacer(Modifier.height(12.dp))
-            if (asked.isEmpty()) {
-                DetailRow(stringResource(R.string.connections_nip46_asks_for), stringResource(R.string.connections_nostrconnect_default_permissions), MaterialTheme.typography.bodyMedium)
-            } else {
-                val leftOut = asked.length - shownLength(asked)
+            DetailRow(stringResource(R.string.connections_nip46_asks_for), granted, MaterialTheme.typography.bodyMedium)
+            if (request == null) {
+                Text(
+                    stringResource(R.string.connections_nostrconnect_default_permissions),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            request?.words?.let { words ->
+                val leftOut = words.length - shownLength(words)
+                Spacer(Modifier.height(12.dp))
                 ExpandableText(
-                    stringResource(R.string.connections_nip46_asks_for),
-                    remember(asked) { shownContent(asked) },
+                    stringResource(R.string.connections_nip46_asked_in_its_words),
+                    remember(words) { shownHttp(words) },
                     COLLAPSED_LINES,
                     if (leftOut > 0) pluralStringResource(R.plurals.connections_nip55_content_left_out, leftOut, leftOut) else null
                 )
