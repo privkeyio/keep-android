@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -227,10 +228,19 @@ internal fun UnconfirmedPoliciesCard(apps: List<String>, onOpenApp: (String) -> 
     }
 }
 
-private fun appLabel(context: Context, pkg: String): String {
+private fun appLabel(context: Context, pkg: String): String = labelWithPackage(appName(context, pkg), pkg)
+
+internal fun appName(context: Context, pkg: String): String? {
     val pm = context.packageManager
-    val label = runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }.getOrNull()
-    return labelWithPackage(label, pkg)
+    return appName(runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }.getOrNull())
+}
+
+/** [appName], once read. */
+@Composable
+internal fun rememberAppName(pkg: String): String? {
+    val context = LocalContext.current
+    val name by produceState<String?>(null, pkg) { value = withContext(Dispatchers.IO) { appName(context, pkg) } }
+    return name
 }
 
 /** The package on a line of its own, since an app picks its label and could make it look like another app's. */

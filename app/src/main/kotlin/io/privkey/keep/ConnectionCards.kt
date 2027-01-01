@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.privkey.keep.ui.components.KeepInfoRow
@@ -28,7 +29,6 @@ import io.privkey.keep.uniffi.PeerInfo
 import io.privkey.keep.uniffi.PeerStatus
 import io.privkey.keep.uniffi.RelayHealth
 import io.privkey.keep.uniffi.RelayHealthStatus
-import io.privkey.keep.uniffi.formatTimestampDetailed
 
 @Composable
 fun RelaysCard(
@@ -190,7 +190,7 @@ private fun RelayHealthRow(relay: String, link: RelayLinkHealth?, status: RelayL
             stringResource(
                 R.string.connections_relay_status_last_connected,
                 statusLabel,
-                formatTimestampDetailed(link.lastConnectedMs / 1000),
+                formatDateTime(LocalContext.current, link.lastConnectedMs / 1000),
             )
         else -> statusLabel
     }

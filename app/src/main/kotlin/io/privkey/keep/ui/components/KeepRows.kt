@@ -1,5 +1,6 @@
 package io.privkey.keep.ui.components
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -45,13 +46,14 @@ private val rowMinHeight = 56.dp
 fun KeepTabPage(
     title: String,
     leading: @Composable (() -> Unit)? = null,
+    scroll: ScrollState = rememberScrollState(),
     content: @Composable ColumnScope.() -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scroll)
             .padding(Dimens.space16)
     ) {
         Row(

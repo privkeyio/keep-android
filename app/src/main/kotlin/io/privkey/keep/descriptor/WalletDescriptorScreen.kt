@@ -1,6 +1,7 @@
 package io.privkey.keep.descriptor
 
 import androidx.activity.compose.BackHandler
+import io.privkey.keep.formatDateTime
 import io.privkey.keep.ui.components.KeepCard
 import android.util.Log
 import android.widget.Toast
@@ -766,7 +767,7 @@ private fun DescriptorRow(
                 color = MaterialTheme.colorScheme.primary
             )
             Text(
-                formatTimestampDetailed(descriptor.createdAt.toLong()),
+                formatDateTime(LocalContext.current, descriptor.createdAt.toLong()),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1120,7 +1121,7 @@ internal fun CosignedChains(result: Result<WalletDescriptorVersions>) {
                 listOfNotNull(
                     stringResource(R.string.wallet_descriptor_version_label, version.version.toInt()),
                     version.network,
-                    formatTimestampDetailed(version.createdAt.toLong()),
+                    formatDateTime(LocalContext.current, version.createdAt.toLong()),
                     stringResource(R.string.wallet_descriptor_version_latest).takeIf { version.isLatest },
                     if (chain != null) stringResource(R.string.wallet_descriptor_version_chain, shortChainId(chain))
                     else stringResource(R.string.wallet_descriptor_version_no_chain),

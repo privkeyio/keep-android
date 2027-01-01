@@ -113,36 +113,6 @@ class FormatFunctionsTest {
         assertEquals("Get public key", formatRequestType("GET_PUBLIC_KEY"))
         assertEquals("Nip44 encrypt", formatRequestType("NIP44_ENCRYPT"))
     }
-
-    @Test
-    fun `formatRelativeTime formats recent times`() {
-        val now = System.currentTimeMillis()
-        assertEquals("just now", formatRelativeTime(now))
-        assertEquals("just now", formatRelativeTime(now - 30_000))
-    }
-
-    @Test
-    fun `formatRelativeTime formats minutes ago`() {
-        val now = System.currentTimeMillis()
-        assertTrue(formatRelativeTime(now - 2 * 60_000).contains("m ago"))
-    }
-
-    @Test
-    fun `formatRelativeTime formats hours ago`() {
-        val now = System.currentTimeMillis()
-        assertTrue(formatRelativeTime(now - 2 * 60 * 60_000).contains("h ago"))
-    }
-
-    @Test
-    fun `formatExpiry shows expired for past timestamps`() {
-        assertEquals("expired", formatExpiry(System.currentTimeMillis() - 1000))
-    }
-
-    @Test
-    fun `formatExpiry shows remaining time for future timestamps`() {
-        val oneHourFromNow = System.currentTimeMillis() + 60 * 60 * 1000
-        assertTrue(formatExpiry(oneHourFromNow).startsWith("in "))
-    }
 }
 
 class RememberedDurationTest {

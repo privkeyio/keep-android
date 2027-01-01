@@ -950,31 +950,8 @@ class PermissionStore(private val database: Nip55Database) {
 fun formatRequestType(type: String): String =
     type.replace("_", " ").lowercase().replaceFirstChar { it.uppercase() }
 
-fun formatRelativeTime(timestamp: Long): String {
-    val diff = System.currentTimeMillis() - timestamp
-    return when {
-        diff < MINUTE_MS -> "just now"
-        diff < HOUR_MS -> "${diff / MINUTE_MS}m ago"
-        diff < DAY_MS -> "${diff / HOUR_MS}h ago"
-        diff < WEEK_MS -> "${diff / DAY_MS}d ago"
-        else -> java.text.SimpleDateFormat("MMM d", java.util.Locale.getDefault()).format(java.util.Date(timestamp))
-    }
-}
-
 fun findRequestType(name: String): Nip55RequestType? =
     Nip55RequestType.entries.find { it.name == name }
-
-fun formatExpiry(timestamp: Long): String {
-    val remaining = timestamp - System.currentTimeMillis()
-    return when {
-        remaining <= 0 -> "expired"
-        remaining < MINUTE_MS -> "<1m"
-        remaining < HOUR_MS -> "in ${remaining / MINUTE_MS}m"
-        remaining < DAY_MS -> "in ${remaining / HOUR_MS}h"
-        remaining < WEEK_MS -> "in ${remaining / DAY_MS}d"
-        else -> java.text.SimpleDateFormat("MMM d", java.util.Locale.getDefault()).format(java.util.Date(timestamp))
-    }
-}
 
 private fun calculateEntryHash(
     previousHash: String?,

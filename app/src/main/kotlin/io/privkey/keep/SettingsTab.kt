@@ -61,6 +61,8 @@ internal fun SettingsTab(
     onClearLogsAndActivity: suspend () -> Unit
 ) {
     var networkFor by rememberSaveable { mutableStateOf<String?>(null) }
+    // Here and not in the page, which is gone while the network settings are open.
+    val scroll = rememberScrollState()
     // Empty while there is a share but no readable account, whose network can still be set.
     val networkKey = accountKey.orEmpty()
 
@@ -113,7 +115,7 @@ internal fun SettingsTab(
         return
     }
 
-    KeepTabPage(title = stringResource(R.string.main_settings_title)) {
+    KeepTabPage(title = stringResource(R.string.main_settings_title), scroll = scroll) {
         KeepSection(title = stringResource(R.string.settings_section_protection)) {
             KeepNavRow(
                 title = stringResource(R.string.main_security_title),

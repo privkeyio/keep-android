@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -547,6 +548,7 @@ fun MainScreen(
     val appContext = LocalContext.current.applicationContext
     val biometricAvailable = biometricStatus == BiometricHelper.BiometricStatus.AVAILABLE
     val requireBiometricReady = { BiometricHelper.requireBiometricReady(appContext, biometricStatus) }
+    val tabsState = rememberSaveableStateHolder()
     var hasShare by remember { mutableStateOf(keepMobile.hasShare()) }
     var shareInfo by remember { mutableStateOf(keepMobile.getShareInfo()) }
     var allAccounts by remember { mutableStateOf<List<AccountInfo>>(emptyList()) }
@@ -2032,355 +2034,358 @@ fun MainScreen(
         }
     }
 
-    val navController = rememberNavController()
+    // Everything opened from a tab replaces the tabs, so their place is kept here for the way back.
+    tabsState.SaveableStateProvider("tabs") {
+        val navController = rememberNavController()
 
-    Scaffold(
-        bottomBar = {
-            Column {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                NavigationBar(containerColor = MaterialTheme.colorScheme.background) {
-                    val navBackStackEntry by navController.currentBackStackEntryAsState()
-                    val currentDestination = navBackStackEntry?.destination
-                    Route.items.forEach { route ->
-                        NavigationBarItem(
-                            icon = { Icon(route.icon, contentDescription = route.label) },
-                            label = { Text(route.label) },
-                            selected = currentDestination?.hierarchy?.any { it.route == route.route } == true,
-                            onClick = {
-                                navController.navigate(route.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) {
-                                        saveState = true
+        Scaffold(
+            bottomBar = {
+                Column {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.background) {
+                        val navBackStackEntry by navController.currentBackStackEntryAsState()
+                        val currentDestination = navBackStackEntry?.destination
+                        Route.items.forEach { route ->
+                            NavigationBarItem(
+                                icon = { Icon(route.icon, contentDescription = route.label) },
+                                label = { Text(route.label) },
+                                selected = currentDestination?.hierarchy?.any { it.route == route.route } == true,
+                                onClick = {
+                                    navController.navigate(route.route) {
+                                        popUpTo(navController.graph.findStartDestination().id) {
+                                            saveState = true
+                                        }
+                                        launchSingleTop = true
+                                        restoreState = true
                                     }
-                                    launchSingleTop = true
-                                    restoreState = true
                                 }
-                            }
-                        )
+                            )
+                        }
                     }
                 }
             }
-        }
-    ) { innerPadding ->
-        NavHost(
-            navController = navController,
-            startDestination = Route.Home.route,
-            modifier = Modifier.padding(innerPadding)
-        ) {
-            composable(Route.Home.route) {
-                HomeTab(
-                    unreadableShares = unreadableGroups(shareStoreStatus),
-                    shareStoreUnavailable = shareStoreStatus is ShareStoreStatus.Unavailable,
-                    retryFailedShares = retryFailedShares,
-                    shareStoreRetrying = shareStoreRetrying || shareRemovalInFlight,
-                    onRetryShareStore = ::retryShareStore,
-                    onRemoveUnreadableShare = { unreadableShareToRemove = it },
-                    setAsideShares = setAsideShares,
-                    shareChangeInFlight = shareRemovalInFlight,
-                    onRestoreSetAside = ::restoreSetAside,
-                    onDiscardSetAside = { setAsideToDiscard = it },
-                    hasShare = hasShare,
-                    shareInfo = shareInfo,
-                    accountCount = allAccounts.size,
-                    peers = peers,
-                    pendingRequests = appLiveState?.pendingRequests ?: emptyList(),
-                    onApproveRequest = { id ->
-                        coroutineScope.launch {
-                            val request = appLiveState?.pendingRequests?.find { it.id == id } ?: return@launch
-                            val approval = authorizeCosign(
-                                request,
-                                deviceSecure = { appContext.getSystemService(KeyguardManager::class.java)?.isDeviceSecure },
-                                strongOrCredential = {
-                                    confirmOwnerFresh(
-                                        appContext.getString(
-                                            if (request.metadata?.spend != null) R.string.cosign_spend_auth_title else R.string.cosign_strict_auth_title,
-                                        ),
-                                    )
-                                },
-                                usual = {
-                                    if (biometricAvailable && onBiometricAuth != null) {
-                                        // Signing approval, not a downgrade: respect the biometric-
-                                        // timeout window (forcePrompt=false) so batch approvals work
-                                        // as configured.
-                                        onBiometricAuth.invoke(
-                                            appContext.getString(R.string.cosign_request_label),
-                                            appContext.getString(R.string.cosign_approve),
-                                            false,
+        ) { innerPadding ->
+            NavHost(
+                navController = navController,
+                startDestination = Route.Home.route,
+                modifier = Modifier.padding(innerPadding)
+            ) {
+                composable(Route.Home.route) {
+                    HomeTab(
+                        unreadableShares = unreadableGroups(shareStoreStatus),
+                        shareStoreUnavailable = shareStoreStatus is ShareStoreStatus.Unavailable,
+                        retryFailedShares = retryFailedShares,
+                        shareStoreRetrying = shareStoreRetrying || shareRemovalInFlight,
+                        onRetryShareStore = ::retryShareStore,
+                        onRemoveUnreadableShare = { unreadableShareToRemove = it },
+                        setAsideShares = setAsideShares,
+                        shareChangeInFlight = shareRemovalInFlight,
+                        onRestoreSetAside = ::restoreSetAside,
+                        onDiscardSetAside = { setAsideToDiscard = it },
+                        hasShare = hasShare,
+                        shareInfo = shareInfo,
+                        accountCount = allAccounts.size,
+                        peers = peers,
+                        pendingRequests = appLiveState?.pendingRequests ?: emptyList(),
+                        onApproveRequest = { id ->
+                            coroutineScope.launch {
+                                val request = appLiveState?.pendingRequests?.find { it.id == id } ?: return@launch
+                                val approval = authorizeCosign(
+                                    request,
+                                    deviceSecure = { appContext.getSystemService(KeyguardManager::class.java)?.isDeviceSecure },
+                                    strongOrCredential = {
+                                        confirmOwnerFresh(
+                                            appContext.getString(
+                                                if (request.metadata?.spend != null) R.string.cosign_spend_auth_title else R.string.cosign_strict_auth_title,
+                                            ),
                                         )
+                                    },
+                                    usual = {
+                                        if (biometricAvailable && onBiometricAuth != null) {
+                                            // Signing approval, not a downgrade: respect the biometric-
+                                            // timeout window (forcePrompt=false) so batch approvals work
+                                            // as configured.
+                                            onBiometricAuth.invoke(
+                                                appContext.getString(R.string.cosign_request_label),
+                                                appContext.getString(R.string.cosign_approve),
+                                                false,
+                                            )
+                                        } else {
+                                            true
+                                        }
+                                    },
+                                )
+                                when (approval) {
+                                    CosignApproval.APPROVED -> withContext(Dispatchers.IO) {
+                                        val _ = runCatching { keepMobile.approveRequest(id) }
+                                    }
+                                    CosignApproval.NO_SCREEN_LOCK -> Toast.makeText(
+                                        appContext,
+                                        if (request.metadata?.spend != null) R.string.cosign_spend_needs_screen_lock else R.string.cosign_strict_needs_screen_lock,
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                    CosignApproval.NOT_AUTHENTICATED -> Unit
+                                }
+                            }
+                        },
+                        onRejectRequest = { id ->
+                            coroutineScope.launch(Dispatchers.IO) {
+                                val _ = runCatching { keepMobile.rejectRequest(id) }
+                            }
+                        },
+                        isConnected = isConnected,
+                        isConnecting = isConnecting,
+                        connectionError = connectionError,
+                        relays = relays.takeIf { relaysLoaded },
+                        relayConfigUnreadable = relayConfigUnreadable,
+                        securityLevel = securityLevel,
+                        killSwitchEnabled = killSwitchEnabled,
+                        unconfirmedPolicies = unconfirmedPolicies,
+                        onOpenApp = { notifiedApp = it },
+                        onManualChoice = { showManualChoice = true }
+                            .takeIf { manualChoiceState == ManualPolicyChoice.State.PENDING },
+                        biometricAvailable = biometricAvailable,
+                        pinEnabled = pinEnabled,
+                        onShareDetailsClick = { showShareDetails = true },
+                        onAccountSwitcherClick = { showAccountSwitcher = true },
+                        onImport = { showImportScreen = true },
+                        onImportNsec = { showImportNsecScreen = true },
+                        onCreateAccount = { showCreateAccountScreen = true },
+                        onRecoverMnemonic = { showMnemonicRecoveryScreen = true },
+                        onCreateGroup = { showCreateGroupScreen = true },
+                        onConnect = ::connectRelays,
+                        onKillSwitchToggle = handleKillSwitchToggle
+                    )
+                }
+
+                composable(Route.Apps.route) {
+                    AppsTab(
+                        hasShare = hasShare,
+                        bunkerStatus = bunkerStatus,
+                        descriptorCount = descriptorCount,
+                        onConnectedAppsClick = { showConnectedApps = true },
+                        onSignPolicyClick = { showSignPolicyScreen = true },
+                        onRelayAuthWhitelistClick = { showRelayAuthWhitelistScreen = true },
+                        onPermissionsClick = { showPermissionsScreen = true },
+                        onHistoryClick = { showHistoryScreen = true },
+                        onBunkerClick = { showBunkerScreen = true },
+                        onWalletDescriptorClick = { showWalletDescriptorScreen = true }
+                    )
+                }
+
+                composable(Route.Settings.route) {
+                    SettingsTab(
+                        hasShare = hasShare,
+                        accountKey = activeAccountKey,
+                        relays = relays.takeIf { relaysLoaded },
+                        profileRelays = profileRelays,
+                        relayConfigUnreadable = relayConfigUnreadable,
+                        // Null (not running) also covers a stale state left by a stop or error.
+                        relayHealth = appLiveState?.relays?.takeIf { isConnected || isConnecting },
+                        certificatePins = certificatePins,
+                        heldRelays = heldRelays,
+                        proxyEnabled = proxyEnabled,
+                        proxyPort = proxyPort,
+                        autoStartEnabled = autoStartEnabled,
+                        foregroundServiceEnabled = foregroundServiceEnabled,
+                        onAddRelay = { relay ->
+                            // Before the relays are read, the empty list would replace them.
+                            if (relaysLoaded && !relays.contains(relay) && relays.size < 20) {
+                                coroutineScope.launch {
+                                    val check = withContext(Dispatchers.IO) { checkRelayHost(relay) }
+                                    if (check == RelayHostCheck.REACHABLE) {
+                                        val updated = relays + relay
+                                        relays = updated
+                                        if (!saveRelaysOrToast(appContext) { onRelaysChanged(updated) }) {
+                                            relays = storedRelayConfig()?.frostRelays ?: (relays - relay)
+                                        }
                                     } else {
-                                        true
+                                        showRelayHostCheckToast(appContext, check)
                                     }
-                                },
-                            )
-                            when (approval) {
-                                CosignApproval.APPROVED -> withContext(Dispatchers.IO) {
-                                    val _ = runCatching { keepMobile.approveRequest(id) }
                                 }
-                                CosignApproval.NO_SCREEN_LOCK -> Toast.makeText(
-                                    appContext,
-                                    if (request.metadata?.spend != null) R.string.cosign_spend_needs_screen_lock else R.string.cosign_strict_needs_screen_lock,
-                                    Toast.LENGTH_LONG,
-                                ).show()
-                                CosignApproval.NOT_AUTHENTICATED -> Unit
                             }
-                        }
-                    },
-                    onRejectRequest = { id ->
-                        coroutineScope.launch(Dispatchers.IO) {
-                            val _ = runCatching { keepMobile.rejectRequest(id) }
-                        }
-                    },
-                    isConnected = isConnected,
-                    isConnecting = isConnecting,
-                    connectionError = connectionError,
-                    relays = relays.takeIf { relaysLoaded },
-                    relayConfigUnreadable = relayConfigUnreadable,
-                    securityLevel = securityLevel,
-                    killSwitchEnabled = killSwitchEnabled,
-                    unconfirmedPolicies = unconfirmedPolicies,
-                    onOpenApp = { notifiedApp = it },
-                    onManualChoice = { showManualChoice = true }
-                        .takeIf { manualChoiceState == ManualPolicyChoice.State.PENDING },
-                    biometricAvailable = biometricAvailable,
-                    pinEnabled = pinEnabled,
-                    onShareDetailsClick = { showShareDetails = true },
-                    onAccountSwitcherClick = { showAccountSwitcher = true },
-                    onImport = { showImportScreen = true },
-                    onImportNsec = { showImportNsecScreen = true },
-                    onCreateAccount = { showCreateAccountScreen = true },
-                    onRecoverMnemonic = { showMnemonicRecoveryScreen = true },
-                    onCreateGroup = { showCreateGroupScreen = true },
-                    onConnect = ::connectRelays,
-                    onKillSwitchToggle = handleKillSwitchToggle
-                )
-            }
-
-            composable(Route.Apps.route) {
-                AppsTab(
-                    hasShare = hasShare,
-                    bunkerStatus = bunkerStatus,
-                    descriptorCount = descriptorCount,
-                    onConnectedAppsClick = { showConnectedApps = true },
-                    onSignPolicyClick = { showSignPolicyScreen = true },
-                    onRelayAuthWhitelistClick = { showRelayAuthWhitelistScreen = true },
-                    onPermissionsClick = { showPermissionsScreen = true },
-                    onHistoryClick = { showHistoryScreen = true },
-                    onBunkerClick = { showBunkerScreen = true },
-                    onWalletDescriptorClick = { showWalletDescriptorScreen = true }
-                )
-            }
-
-            composable(Route.Settings.route) {
-                SettingsTab(
-                    hasShare = hasShare,
-                    accountKey = activeAccountKey,
-                    relays = relays.takeIf { relaysLoaded },
-                    profileRelays = profileRelays,
-                    relayConfigUnreadable = relayConfigUnreadable,
-                    // Null (not running) also covers a stale state left by a stop or error.
-                    relayHealth = appLiveState?.relays?.takeIf { isConnected || isConnecting },
-                    certificatePins = certificatePins,
-                    heldRelays = heldRelays,
-                    proxyEnabled = proxyEnabled,
-                    proxyPort = proxyPort,
-                    autoStartEnabled = autoStartEnabled,
-                    foregroundServiceEnabled = foregroundServiceEnabled,
-                    onAddRelay = { relay ->
-                        // Before the relays are read, the empty list would replace them.
-                        if (relaysLoaded && !relays.contains(relay) && relays.size < 20) {
+                        },
+                        onRemoveRelay = remove@{ relay ->
+                            if (!relaysLoaded) return@remove
+                            val updated = relays - relay
+                            relays = updated
                             coroutineScope.launch {
-                                val check = withContext(Dispatchers.IO) { checkRelayHost(relay) }
-                                if (check == RelayHostCheck.REACHABLE) {
-                                    val updated = relays + relay
-                                    relays = updated
-                                    if (!saveRelaysOrToast(appContext) { onRelaysChanged(updated) }) {
-                                        relays = storedRelayConfig()?.frostRelays ?: (relays - relay)
-                                    }
-                                } else {
-                                    showRelayHostCheckToast(appContext, check)
+                                if (!saveRelaysOrToast(appContext) { onRelaysChanged(updated) }) {
+                                    relays = storedRelayConfig()?.frostRelays ?: (relays + relay)
                                 }
                             }
-                        }
-                    },
-                    onRemoveRelay = remove@{ relay ->
-                        if (!relaysLoaded) return@remove
-                        val updated = relays - relay
-                        relays = updated
-                        coroutineScope.launch {
-                            if (!saveRelaysOrToast(appContext) { onRelaysChanged(updated) }) {
-                                relays = storedRelayConfig()?.frostRelays ?: (relays + relay)
+                        },
+                        onAddProfileRelay = { relay ->
+                            if (!profileRelays.contains(relay) && profileRelays.size < 20) {
+                                coroutineScope.launch {
+                                    val check = withContext(Dispatchers.IO) { checkRelayHost(relay) }
+                                    if (check == RelayHostCheck.REACHABLE) {
+                                        val updated = profileRelays + relay
+                                        profileRelays = updated
+                                        if (!saveRelaysOrToast(appContext) { saveProfileRelays(updated) }) {
+                                            profileRelays = storedRelayConfig()?.profileRelays ?: (profileRelays - relay)
+                                        }
+                                    } else {
+                                        showRelayHostCheckToast(appContext, check)
+                                    }
+                                }
                             }
-                        }
-                    },
-                    onAddProfileRelay = { relay ->
-                        if (!profileRelays.contains(relay) && profileRelays.size < 20) {
+                        },
+                        onRemoveProfileRelay = { relay ->
+                            val updated = profileRelays - relay
+                            profileRelays = updated
                             coroutineScope.launch {
-                                val check = withContext(Dispatchers.IO) { checkRelayHost(relay) }
-                                if (check == RelayHostCheck.REACHABLE) {
-                                    val updated = profileRelays + relay
-                                    profileRelays = updated
-                                    if (!saveRelaysOrToast(appContext) { saveProfileRelays(updated) }) {
-                                        profileRelays = storedRelayConfig()?.profileRelays ?: (profileRelays - relay)
-                                    }
-                                } else {
-                                    showRelayHostCheckToast(appContext, check)
+                                if (!saveRelaysOrToast(appContext) { saveProfileRelays(updated) }) {
+                                    profileRelays = storedRelayConfig()?.profileRelays ?: (profileRelays + relay)
                                 }
                             }
-                        }
-                    },
-                    onRemoveProfileRelay = { relay ->
-                        val updated = profileRelays - relay
-                        profileRelays = updated
-                        coroutineScope.launch {
-                            if (!saveRelaysOrToast(appContext) { saveProfileRelays(updated) }) {
-                                profileRelays = storedRelayConfig()?.profileRelays ?: (profileRelays + relay)
+                        },
+                        onResetRelayConfig = {
+                            val confirmedKey = activeAccountKey
+                            coroutineScope.launch {
+                                if (confirmedKey == null) return@launch
+                                if (!confirmRelayResetOwner(appContext.getString(R.string.connections_relays_reset_auth))) return@launch
+                                val reset = runCatching { accountActions.resetUnreadableRelayConfig(confirmedKey) }
+                                    .onFailure { if (it is CancellationException) throw it }
+                                // A record that reads again after a failed reset is no longer
+                                // a fault, so only a reset that left it unreadable is reported.
+                                if (reset.isFailure && relayConfigUnreadable) {
+                                    Toast.makeText(
+                                        appContext,
+                                        appContext.getString(R.string.connections_relays_reset_failed),
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
                             }
-                        }
-                    },
-                    onResetRelayConfig = {
-                        val confirmedKey = activeAccountKey
-                        coroutineScope.launch {
-                            if (confirmedKey == null) return@launch
-                            if (!confirmRelayResetOwner(appContext.getString(R.string.connections_relays_reset_auth))) return@launch
-                            val reset = runCatching { accountActions.resetUnreadableRelayConfig(confirmedKey) }
-                                .onFailure { if (it is CancellationException) throw it }
-                            // A record that reads again after a failed reset is no longer
-                            // a fault, so only a reset that left it unreadable is reported.
-                            if (reset.isFailure && relayConfigUnreadable) {
-                                Toast.makeText(
-                                    appContext,
-                                    appContext.getString(R.string.connections_relays_reset_failed),
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
-                        }
-                    },
-                    onStagePin = { hostname, spkiHash ->
-                        coroutineScope.launch {
-                            val staged = withContext(Dispatchers.IO) {
-                                onStageCertificatePin(hostname, spkiHash)
-                            }
-                            refreshCertificatePins()
-                            val message = if (staged) {
-                                appContext.getString(R.string.settings_cert_pins_staged, hostname)
-                            } else {
-                                appContext.getString(R.string.settings_cert_pins_stage_failed)
-                            }
-                            Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    onRetirePin = { hostname, spkiHash ->
-                        // Removing a pin can leave a host unpinned (re-opening TOFU), so gate
-                        // it behind auth too, otherwise the clear-all gate is bypassable by
-                        // retiring pins one at a time.
-                        requireAuthThen(
-                            appContext.getString(R.string.settings_cert_pins_clear_dialog_title),
-                            appContext.getString(
-                                if (isLastPinForHost(certificatePins, hostname)) {
-                                    R.string.settings_cert_pins_retire_last_dialog_text
+                        },
+                        onStagePin = { hostname, spkiHash ->
+                            coroutineScope.launch {
+                                val staged = withContext(Dispatchers.IO) {
+                                    onStageCertificatePin(hostname, spkiHash)
+                                }
+                                refreshCertificatePins()
+                                val message = if (staged) {
+                                    appContext.getString(R.string.settings_cert_pins_staged, hostname)
                                 } else {
-                                    R.string.settings_cert_pins_retire_keep_others
-                                },
-                                hostname
-                            ),
-                            appContext.getString(R.string.settings_cert_pins_clear),
-                        ) {
-                            val removal = withContext(Dispatchers.IO) {
-                                onRemoveCertificatePin(hostname, spkiHash)
+                                    appContext.getString(R.string.settings_cert_pins_stage_failed)
+                                }
+                                Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show()
                             }
-                            refreshCertificatePins()
-                            if (removal?.hostNowUnpinned == true) {
-                                Toast.makeText(
-                                    appContext,
-                                    appContext.getString(R.string.settings_cert_pins_unpinned_warning, hostname),
-                                    Toast.LENGTH_LONG
-                                ).show()
+                        },
+                        onRetirePin = { hostname, spkiHash ->
+                            // Removing a pin can leave a host unpinned (re-opening TOFU), so gate
+                            // it behind auth too, otherwise the clear-all gate is bypassable by
+                            // retiring pins one at a time.
+                            requireAuthThen(
+                                appContext.getString(R.string.settings_cert_pins_clear_dialog_title),
+                                appContext.getString(
+                                    if (isLastPinForHost(certificatePins, hostname)) {
+                                        R.string.settings_cert_pins_retire_last_dialog_text
+                                    } else {
+                                        R.string.settings_cert_pins_retire_keep_others
+                                    },
+                                    hostname
+                                ),
+                                appContext.getString(R.string.settings_cert_pins_clear),
+                            ) {
+                                val removal = withContext(Dispatchers.IO) {
+                                    onRemoveCertificatePin(hostname, spkiHash)
+                                }
+                                refreshCertificatePins()
+                                if (removal?.hostNowUnpinned == true) {
+                                    Toast.makeText(
+                                        appContext,
+                                        appContext.getString(R.string.settings_cert_pins_unpinned_warning, hostname),
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
                             }
-                        }
-                    },
-                    onTrustNextKey = { hostname ->
-                        requireAuthThen(
-                            appContext.getString(R.string.settings_cert_pins_trust_dialog_title),
-                            appContext.getString(R.string.settings_cert_pins_trust_dialog_text, hostname),
-                            appContext.getString(R.string.settings_cert_pins_trust_next),
-                        ) {
-                            // The list holds relay URLs; a warning names the host the core returns.
-                            val released = withContext(Dispatchers.IO) { onReleaseCertificatePinHold(hostname) }
-                            afterPinTrust(released ?: hostname, released != null)
-                        }
-                    },
-                    onClearAllPins = {
-                        requireAuthThen(
-                            appContext.getString(R.string.settings_cert_pins_clear_all_dialog_title),
-                            appContext.getString(R.string.settings_cert_pins_clear_all_dialog_text),
-                            appContext.getString(R.string.settings_cert_pins_clear_all),
-                        ) {
-                            withContext(Dispatchers.IO) { onClearAllCertificatePins() }
-                            refreshCertificatePins()
-                        }
-                    },
-                    onProxyActivate = { port ->
-                        coroutineScope.launch {
+                        },
+                        onTrustNextKey = { hostname ->
+                            requireAuthThen(
+                                appContext.getString(R.string.settings_cert_pins_trust_dialog_title),
+                                appContext.getString(R.string.settings_cert_pins_trust_dialog_text, hostname),
+                                appContext.getString(R.string.settings_cert_pins_trust_next),
+                            ) {
+                                // The list holds relay URLs; a warning names the host the core returns.
+                                val released = withContext(Dispatchers.IO) { onReleaseCertificatePinHold(hostname) }
+                                afterPinTrust(released ?: hostname, released != null)
+                            }
+                        },
+                        onClearAllPins = {
+                            requireAuthThen(
+                                appContext.getString(R.string.settings_cert_pins_clear_all_dialog_title),
+                                appContext.getString(R.string.settings_cert_pins_clear_all_dialog_text),
+                                appContext.getString(R.string.settings_cert_pins_clear_all),
+                            ) {
+                                withContext(Dispatchers.IO) { onClearAllCertificatePins() }
+                                refreshCertificatePins()
+                            }
+                        },
+                        onProxyActivate = { port ->
+                            coroutineScope.launch {
+                                withContext(Dispatchers.IO) {
+                                    onSaveProxyConfig(ProxyConfigInfo(true, port.toUShort()))
+                                }
+                                proxyEnabled = true
+                                proxyPort = port
+                                if (isConnected) reconnectIfPossible()
+                            }
+                        },
+                        onProxyDeactivate = {
+                            coroutineScope.launch {
+                                withContext(Dispatchers.IO) {
+                                    onSaveProxyConfig(ProxyConfigInfo(false, proxyPort.toUShort()))
+                                }
+                                proxyEnabled = false
+                                if (isConnected) reconnectIfPossible()
+                            }
+                        },
+                        onAutoStartToggle = { newValue ->
+                            coroutineScope.launch {
+                                withContext(Dispatchers.IO) { autoStartStore.setEnabled(newValue) }
+                                autoStartEnabled = newValue
+                                onAutoStartChanged(newValue)
+                            }
+                        },
+                        onForegroundServiceToggle = { newValue ->
+                            coroutineScope.launch {
+                                withContext(Dispatchers.IO) { foregroundServiceStore.setEnabled(newValue) }
+                                foregroundServiceEnabled = newValue
+                                onForegroundServiceChanged(newValue)
+                            }
+                        },
+                        onSecurityClick = { showSecuritySettings = true },
+                        onBackupClick = { showBackupRestore = true },
+                        onApproverClick = openApprover,
+                        onSigningHistoryClick = { showHistoryScreen = true },
+                        onClearLogsAndActivity = {
                             withContext(Dispatchers.IO) {
-                                onSaveProxyConfig(ProxyConfigInfo(true, port.toUShort()))
+                                permissionStore.cleanupExpired(signPolicyStore, autoSigningSafeguards)
                             }
-                            proxyEnabled = true
-                            proxyPort = port
-                            if (isConnected) reconnectIfPossible()
                         }
-                    },
-                    onProxyDeactivate = {
-                        coroutineScope.launch {
-                            withContext(Dispatchers.IO) {
-                                onSaveProxyConfig(ProxyConfigInfo(false, proxyPort.toUShort()))
-                            }
-                            proxyEnabled = false
-                            if (isConnected) reconnectIfPossible()
-                        }
-                    },
-                    onAutoStartToggle = { newValue ->
-                        coroutineScope.launch {
-                            withContext(Dispatchers.IO) { autoStartStore.setEnabled(newValue) }
-                            autoStartEnabled = newValue
-                            onAutoStartChanged(newValue)
-                        }
-                    },
-                    onForegroundServiceToggle = { newValue ->
-                        coroutineScope.launch {
-                            withContext(Dispatchers.IO) { foregroundServiceStore.setEnabled(newValue) }
-                            foregroundServiceEnabled = newValue
-                            onForegroundServiceChanged(newValue)
-                        }
-                    },
-                    onSecurityClick = { showSecuritySettings = true },
-                    onBackupClick = { showBackupRestore = true },
-                    onApproverClick = openApprover,
-                    onSigningHistoryClick = { showHistoryScreen = true },
-                    onClearLogsAndActivity = {
-                        withContext(Dispatchers.IO) {
-                            permissionStore.cleanupExpired(signPolicyStore, autoSigningSafeguards)
-                        }
-                    }
-                )
-            }
+                    )
+                }
 
-            composable(Route.Account.route) {
-                KeysTab(
-                    hasShare = hasShare,
-                    shareInfo = shareInfo,
-                    accountCount = allAccounts.size,
-                    activeDidBackup = activeDidBackup,
-                    onAccountSwitcherClick = { showAccountSwitcher = true },
-                    onShareDetailsClick = { showShareDetails = true },
-                    onExportClick = { showExportScreen = true },
-                    onExportNcryptsecClick = { showExportNcryptsecScreen = true },
-                    onViewSeedWords = viewSeedWords,
-                    onImport = { showImportScreen = true },
-                    onImportNsec = { showImportNsecScreen = true },
-                    onCreateAccount = { showCreateAccountScreen = true },
-                    onRecoverMnemonic = { showMnemonicRecoveryScreen = true },
-                    onRecoverNsec = { showRecoverNsec = true },
-                    onCreateGroup = { showCreateGroupScreen = true }
-                )
+                composable(Route.Account.route) {
+                    KeysTab(
+                        hasShare = hasShare,
+                        shareInfo = shareInfo,
+                        accountCount = allAccounts.size,
+                        activeDidBackup = activeDidBackup,
+                        onAccountSwitcherClick = { showAccountSwitcher = true },
+                        onShareDetailsClick = { showShareDetails = true },
+                        onExportClick = { showExportScreen = true },
+                        onExportNcryptsecClick = { showExportNcryptsecScreen = true },
+                        onViewSeedWords = viewSeedWords,
+                        onImport = { showImportScreen = true },
+                        onImportNsec = { showImportNsecScreen = true },
+                        onCreateAccount = { showCreateAccountScreen = true },
+                        onRecoverMnemonic = { showMnemonicRecoveryScreen = true },
+                        onRecoverNsec = { showRecoverNsec = true },
+                        onCreateGroup = { showCreateGroupScreen = true }
+                    )
+                }
             }
         }
     }

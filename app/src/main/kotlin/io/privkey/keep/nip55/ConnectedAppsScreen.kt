@@ -21,6 +21,8 @@ import androidx.compose.ui.unit.dp
 import io.privkey.keep.BuildConfig
 import io.privkey.keep.R
 import io.privkey.keep.KeepMobileApp
+import io.privkey.keep.expiresText
+import io.privkey.keep.formatRelativeTime
 import io.privkey.keep.nip46.BunkerService
 import io.privkey.keep.nip46.mayNeedToPairAgain
 import io.privkey.keep.nip46.nostrconnectClientName
@@ -212,7 +214,7 @@ private fun ConnectedAppItem(
                     )
                     app.lastUsedTime?.let { time ->
                         Text(
-                            text = stringResource(R.string.connected_app_last_used, formatRelativeTime(time)),
+                            text = stringResource(R.string.connected_app_last_used, formatRelativeTime(LocalContext.current, time)),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -221,7 +223,7 @@ private fun ConnectedAppItem(
                 app.expiresAt?.let { expiry ->
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = stringResource(R.string.app_expires_in, formatExpiry(expiry)),
+                        text = expiresText(R.string.app_expires_in, expiry),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.tertiary
                     )
