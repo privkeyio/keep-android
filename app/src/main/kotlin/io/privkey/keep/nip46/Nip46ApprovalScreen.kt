@@ -1,31 +1,39 @@
 package io.privkey.keep.nip46
 
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.privkey.keep.R
-import io.privkey.keep.ui.components.KeepOutlinedButton
-import io.privkey.keep.uniffi.formatPubkeyDisplay
+import io.privkey.keep.nip55.COLLAPSED_LINES
+import io.privkey.keep.nip55.DetailRow
 import io.privkey.keep.nip55.EventKind
+import io.privkey.keep.nip55.ExpandableText
+import io.privkey.keep.nip55.KIND_HTTP_AUTH
 import io.privkey.keep.nip55.PermissionDuration
-import io.privkey.keep.ui.components.AppAvatar
-import io.privkey.keep.ui.components.CopyableValue
-
-private fun sanitizeDisplayContent(content: String): String {
-    return content
-        .replace(Regex("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F]"), "\uFFFD")
-        .replace(Regex("[\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u206F\\uFEFF]"), "")
-        .replace(Regex("[\\u0300-\\u036F]+"), "")
-        .take(500)
-}
+import io.privkey.keep.nip55.isSensitiveKind
+import io.privkey.keep.nip55.question
+import io.privkey.keep.nip55.sensitiveKindWarning
+import io.privkey.keep.nip55.shownContent
+import io.privkey.keep.nip55.shownHttp
+import io.privkey.keep.nip55.shownLength
+import io.privkey.keep.ui.components.ApprovalButtons
+import io.privkey.keep.ui.components.ApprovalCaller
+import io.privkey.keep.ui.components.ApprovalDurationPicker
+import io.privkey.keep.ui.components.ApprovalLayout
+import io.privkey.keep.ui.components.ApprovalNotice
+import io.privkey.keep.ui.components.KeepCard
+import io.privkey.keep.uniffi.formatPubkeyDisplay
 
 /**
  * The HTTP-auth (NIP-98, kind 27235) detail rows for the approval prompt as
@@ -48,6 +56,23 @@ internal fun httpAuthRows(
     )
 }
 
+/**
+ * The durations to offer for a remote request, or none when the core keeps no answer. It keeps
+ * only those about signing, and an HTTP login for ten minutes at most. Keep itself never offers
+ * to allow a sensitive kind forever.
+ */
+internal fun rememberableDurations(method: String, eventKind: Int?): List<PermissionDuration> = when {
+    method != "sign_event" -> emptyList()
+    eventKind == KIND_HTTP_AUTH -> listOf(
+        PermissionDuration.JUST_THIS_TIME,
+        PermissionDuration.ONE_MINUTE,
+        PermissionDuration.FIVE_MINUTES,
+        PermissionDuration.TEN_MINUTES
+    )
+    eventKind == null || isSensitiveKind(eventKind) -> PermissionDuration.entries - PermissionDuration.FOREVER
+    else -> PermissionDuration.entries
+}
+
 @Composable
 fun Nip46ApprovalScreen(
     appPubkey: String,
@@ -56,188 +81,156 @@ fun Nip46ApprovalScreen(
     eventKind: Int?,
     eventContent: String?,
     isConnectRequest: Boolean = false,
+    account: String?,
+    requestedPermissions: String? = null,
     hasHttpAuth: Boolean = false,
     httpAuthUrl: String? = null,
     httpAuthMethod: String? = null,
     onApprove: (duration: PermissionDuration, onComplete: (success: Boolean) -> Unit) -> Unit,
     onReject: (duration: PermissionDuration) -> Unit
 ) {
-    val context = LocalContext.current
     var isLoading by remember { mutableStateOf(false) }
-    var selectedDuration by remember { mutableStateOf(if (isConnectRequest) PermissionDuration.FOREVER else PermissionDuration.JUST_THIS_TIME) }
-    var durationDropdownExpanded by remember { mutableStateOf(false) }
-    val sanitizedContent = remember(eventContent) {
-        eventContent?.let { sanitizeDisplayContent(it) }
+    var selectedDuration by remember { mutableStateOf(PermissionDuration.JUST_THIS_TIME) }
+    val durations = remember(method, eventKind) { rememberableDurations(method, eventKind) }
+    val question = when {
+        isConnectRequest -> R.string.connections_nostrconnect_title
+        else -> mapMethodToNip55RequestType(method)?.question() ?: R.string.approval_question_other
     }
-    // NIP-98 (kind 27235) HTTP-auth: the security-relevant URL and method live in
-    // the event tags, not the (empty) content, so surface them so the user can see
-    // exactly which request they are authorizing before approving.
-    val sanitizedHttpUrl = remember(httpAuthUrl) { httpAuthUrl?.let { sanitizeDisplayContent(it) } }
-    val sanitizedHttpMethod = remember(httpAuthMethod) { httpAuthMethod?.let { sanitizeDisplayContent(it) } }
-    val sanitizedAppName = remember(appName) { sanitizeDisplayContent(appName) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        AppAvatar(
-            key = appPubkey,
-            name = sanitizedAppName,
-            size = 56.dp
-        )
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        Text(
-            text = if (isConnectRequest) stringResource(R.string.connections_nip46_title_connect) else stringResource(R.string.connections_nip46_title_request),
-            style = MaterialTheme.typography.headlineMedium
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Text(
-            text = stringResource(R.string.connections_nip46_from, sanitizedAppName),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-
-        if (isConnectRequest) {
-            Spacer(modifier = Modifier.height(12.dp))
-            Surface(
-                color = MaterialTheme.colorScheme.tertiaryContainer,
-                shape = MaterialTheme.shapes.small,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = stringResource(R.string.connections_nip46_connect_description),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                    modifier = Modifier.padding(12.dp)
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f, fill = false)
-        ) {
-            Column(
-                modifier = Modifier
-                    .padding(16.dp)
-                    .verticalScroll(rememberScrollState())
-            ) {
-                Nip46DetailRow(stringResource(R.string.connections_nip46_method), formatNip46Method(method))
-
-                if (eventKind != null) {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Nip46DetailRow(stringResource(R.string.connections_nip46_event_kind), EventKind.displayName(context, eventKind))
-                }
-
-                // Gate on PRESENCE, not field content: the signer core returns a
-                // present-but-empty httpAuth for a malformed kind-27235 so the prompt
-                // must flag the missing target ("Unspecified"), never hide it.
-                httpAuthRows(hasHttpAuth, sanitizedHttpUrl, sanitizedHttpMethod, stringResource(R.string.connections_nip46_http_unspecified))
-                    .forEach { (labelRes, value) ->
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Nip46DetailRow(stringResource(labelRes), value, valueMaxLines = 4)
+    ApprovalLayout(
+        title = stringResource(question),
+        caller = ApprovalCaller(
+            avatarKey = appPubkey,
+            name = remember(appName) { nostrconnectDisplayName(appName) } ?: stringResource(R.string.connections_nostrconnect_unknown_app),
+            id = remember(appPubkey) { formatPubkeyDisplay(appPubkey) },
+            mono = true,
+            copyValue = appPubkey
+        ),
+        account = account,
+        footer = {
+            ApprovalButtons(
+                rejectLabel = stringResource(R.string.connections_nip46_reject),
+                approveLabel = stringResource(if (isConnectRequest) R.string.connections_nip46_authorize else R.string.connections_nip46_approve),
+                isLoading = isLoading,
+                // A refusal is a decision too, so it lasts as long as was picked. The core keeps none forever.
+                onReject = {
+                    if (!isLoading) {
+                        isLoading = true
+                        onReject(if (selectedDuration == PermissionDuration.FOREVER) PermissionDuration.ONE_DAY else selectedDuration)
                     }
-
-                if (!sanitizedContent.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = stringResource(R.string.connections_nip46_content),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = sanitizedContent,
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 10,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                },
+                onApprove = {
+                    if (!isLoading) {
+                        isLoading = true
+                        // A connection lasts until it is revoked, as its notice says.
+                        onApprove(if (isConnectRequest) PermissionDuration.FOREVER else selectedDuration) { success ->
+                            if (!success) isLoading = false
+                        }
+                    }
                 }
-
-                Spacer(modifier = Modifier.height(12.dp))
-                CopyableValue(
-                    label = stringResource(R.string.connections_nip46_app_public_key),
-                    value = appPubkey,
-                    sensitive = false,
-                    displayValue = formatPubkeyDisplay(appPubkey),
-                    mono = true
-                )
-            }
-        }
-
-        if (!isConnectRequest) {
-            Spacer(modifier = Modifier.height(16.dp))
-            PermissionDurationSelector(
-                label = stringResource(R.string.connections_nip46_remember_decision),
-                selectedDuration = selectedDuration,
-                expanded = durationDropdownExpanded,
-                onExpandedChange = { durationDropdownExpanded = it },
-                onDurationSelected = { selectedDuration = it }
             )
         }
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        if (isLoading) {
-            CircularProgressIndicator()
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                KeepOutlinedButton(
-                    // The selector above is labelled "Remember this decision",
-                    // and a refusal is a decision. Passing it here is the code
-                    // honouring what the label already promises; before this the
-                    // choice was silently discarded on this branch, so a user who
-                    // picked a duration and refused was asked again immediately.
-                    //
-                    // Connect requests are excluded because their selector is
-                    // hidden and defaults to Forever, so forwarding it would
-                    // record a decision from a control the user never saw. That
-                    // is harmless today only because Forever yields no window
-                    // and nothing is stored, which is a property of a different
-                    // crate; relying on it would mean a future release that
-                    // supports permanent refusals silently converts a hidden
-                    // default into a permanent block. Stated here instead.
-                    onClick = {
-                        onReject(
-                            if (isConnectRequest) {
-                                PermissionDuration.JUST_THIS_TIME
-                            } else {
-                                selectedDuration
-                            }
-                        )
-                    },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(stringResource(R.string.connections_nip46_reject))
-                }
-                Button(
-                    onClick = {
-                        isLoading = true
-                        onApprove(selectedDuration) { success ->
-                            if (!success) {
-                                isLoading = false
-                            }
-                        }
-                    },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(if (isConnectRequest) stringResource(R.string.connections_nip46_authorize) else stringResource(R.string.connections_nip46_approve))
-                }
+    ) {
+        if (isConnectRequest) ApprovalNotice(stringResource(R.string.connections_nip46_connect_description))
+        RemoteRequestCard(method, eventKind, eventContent, isConnectRequest, requestedPermissions, hasHttpAuth, httpAuthUrl, httpAuthMethod)
+        if (durations.isNotEmpty()) {
+            ApprovalDurationPicker(R.string.connections_nip46_remember_decision, selectedDuration, durations) { selectedDuration = it }
+            if (selectedDuration == PermissionDuration.FOREVER) {
+                Text(
+                    stringResource(R.string.connections_nip46_rejection_limit),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
+        }
+    }
+}
+
+/** What the core passes on about a remote request, and in words what it leaves out. */
+@Composable
+private fun RemoteRequestCard(
+    method: String,
+    eventKind: Int?,
+    eventContent: String?,
+    isConnectRequest: Boolean,
+    requestedPermissions: String?,
+    hasHttpAuth: Boolean,
+    httpAuthUrl: String?,
+    httpAuthMethod: String?
+) {
+    val context = LocalContext.current
+    KeepCard {
+        DetailRow(stringResource(R.string.connections_nip46_method), formatNip46Method(method))
+
+        if (isConnectRequest) {
+            val request = remember(requestedPermissions) { connectRequest(requestedPermissions) }
+            // All that is granted, in full, so nothing else the app names can push it out of sight.
+            val granted = (request?.granted ?: STANDARD_GRANT).map { formatNip46Method(it) }.joinToString("\n")
+            Spacer(Modifier.height(12.dp))
+            DetailRow(stringResource(R.string.connections_nip46_asks_for), granted, MaterialTheme.typography.bodyMedium)
+            if (request == null) {
+                Text(
+                    stringResource(R.string.connections_nostrconnect_default_permissions),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            request?.words?.let { words ->
+                val leftOut = words.length - shownLength(words)
+                Spacer(Modifier.height(12.dp))
+                ExpandableText(
+                    stringResource(R.string.connections_nip46_asked_in_its_words),
+                    remember(words) { shownHttp(words) },
+                    COLLAPSED_LINES,
+                    if (leftOut > 0) pluralStringResource(R.plurals.connections_nip55_content_left_out, leftOut, leftOut) else null
+                )
+            }
+        }
+
+        if (eventKind != null) {
+            Spacer(Modifier.height(12.dp))
+            DetailRow(stringResource(R.string.connections_nip46_event_kind), EventKind.displayName(context, eventKind))
+            sensitiveKindWarning(eventKind)?.let {
+                Spacer(Modifier.height(8.dp))
+                ApprovalNotice(it, MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
+            }
+        }
+
+        // Gate on PRESENCE, not field content: the signer core returns a
+        // present-but-empty httpAuth for a malformed kind-27235 so the prompt
+        // must flag the missing target ("Unspecified"), never hide it.
+        httpAuthRows(hasHttpAuth, httpAuthUrl?.let(::shownHttp), httpAuthMethod?.let(::shownHttp), stringResource(R.string.connections_nip46_http_unspecified))
+            .forEach { (labelRes, value) ->
+                Spacer(Modifier.height(12.dp))
+                ExpandableText(stringResource(labelRes), value, COLLAPSED_LINES)
+            }
+
+        val leftOut = when {
+            method == "sign_event" -> if (hasHttpAuth) R.string.connections_nip46_preview_http else R.string.connections_nip46_preview
+            isConnectRequest -> null
+            method.endsWith("_encrypt") || method.endsWith("_decrypt") -> R.string.connections_nip46_not_shown
+            else -> null
+        }
+        if (method == "sign_event" || !eventContent.isNullOrEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            if (eventContent.isNullOrEmpty()) {
+                DetailRow(stringResource(R.string.connections_nip46_content), stringResource(R.string.connections_nip46_content_empty), MaterialTheme.typography.bodyMedium)
+            } else {
+                ExpandableText(
+                    stringResource(R.string.connections_nip46_content),
+                    remember(eventContent) { shownContent(eventContent) },
+                    COLLAPSED_LINES,
+                    leftToRight = false
+                )
+            }
+        }
+        if (leftOut != null) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                stringResource(leftOut),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

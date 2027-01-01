@@ -57,7 +57,7 @@ class Nip55RequestIdCipherKeyTest {
                 compose.waitUntil(10_000) {
                     compose.onAllNodes(hasText(approve)).fetchSemanticsNodes().isNotEmpty()
                 }
-                compose.onNodeWithText(approve).performClick()
+                compose.tapOnceArmed(approve)
                 scenario.result
             }
             assertSame(cipher, storage.consumePendingCipher(sharedId))

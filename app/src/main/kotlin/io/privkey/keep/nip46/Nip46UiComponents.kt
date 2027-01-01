@@ -1,90 +1,9 @@
 package io.privkey.keep.nip46
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import io.privkey.keep.R
-import io.privkey.keep.nip55.PermissionDuration
 import io.privkey.keep.uniffi.Nip55RequestType
-
-@Composable
-internal fun Nip46DetailRow(
-    label: String,
-    value: String,
-    valueMaxLines: Int = Int.MAX_VALUE
-) {
-    Text(
-        text = label,
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
-    Text(
-        text = value,
-        style = MaterialTheme.typography.bodyLarge,
-        maxLines = valueMaxLines,
-        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-    )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun PermissionDurationSelector(
-    label: String,
-    selectedDuration: PermissionDuration,
-    expanded: Boolean,
-    onExpandedChange: (Boolean) -> Unit,
-    onDurationSelected: (PermissionDuration) -> Unit
-) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        ExposedDropdownMenuBox(
-            expanded = expanded,
-            onExpandedChange = onExpandedChange
-        ) {
-            OutlinedTextField(
-                value = stringResource(selectedDuration.displayNameRes),
-                onValueChange = {},
-                readOnly = true,
-                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
-            )
-            ExposedDropdownMenu(
-                expanded = expanded,
-                onDismissRequest = { onExpandedChange(false) }
-            ) {
-                PermissionDuration.entries.forEach { duration ->
-                    DropdownMenuItem(
-                        text = { Text(stringResource(duration.displayNameRes)) },
-                        onClick = {
-                            onDurationSelected(duration)
-                            onExpandedChange(false)
-                        }
-                    )
-                }
-            }
-        }
-    }
-}
 
 @Composable
 internal fun formatNip46Method(method: String): String = when (method) {
@@ -99,6 +18,32 @@ internal fun formatNip46Method(method: String): String = when (method) {
     "nip04_decrypt" -> stringResource(R.string.connections_nip46_method_nip04_decrypt)
     "ping" -> stringResource(R.string.connections_nip46_method_ping)
     else -> method
+}
+
+private val GRANTABLE_METHODS = listOf(
+    "get_public_key", "sign_event", "nip04_encrypt", "nip04_decrypt",
+    "nip44_encrypt", "nip44_decrypt", "nip44v3_encrypt", "nip44v3_decrypt"
+)
+
+/** The core's BUNKER_CONNECT_GRANT (keep-mobile nip46.rs), for a request naming nothing. */
+internal val STANDARD_GRANT = listOf("get_public_key", "sign_event")
+
+/** What approving a connect request gives, and the app's own [words] when they say anything else. */
+internal class ConnectRequest(val granted: List<String>, val words: String?)
+
+/**
+ * The core's parse_permission_string (keep-nip46 handler.rs), or null for a request naming
+ * nothing. A stopgap until the core passes the grant on, as it does for a pairing link.
+ */
+internal fun connectRequest(permissions: String?): ConnectRequest? {
+    // U+0085 is white space to the core but not to Kotlin.
+    val names = permissions.orEmpty().split(',').map { name -> name.trim { it.isWhitespace() || it == '\u0085' } }.filter { it.isNotEmpty() }
+    if (names.isEmpty()) return null
+    val methods = names.map { if (it.startsWith("sign_event:")) "sign_event" else it }.toSet() + "get_public_key"
+    return ConnectRequest(
+        granted = GRANTABLE_METHODS.filter { it in methods },
+        words = if (GRANTABLE_METHODS.containsAll(names)) null else names.joinToString(", ")
+    )
 }
 
 internal fun sanitizeDisplayName(name: String): String =

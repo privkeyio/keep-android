@@ -38,6 +38,7 @@ class Nip46RejectDurationTest {
                 Nip46ApprovalScreen(
                     appName = "agent",
                     appPubkey = "abcd",
+                    account = null,
                     method = "connect",
                     eventKind = null,
                     eventContent = null,
@@ -55,6 +56,7 @@ class Nip46RejectDurationTest {
                 Nip46ApprovalScreen(
                     appName = "agent",
                     appPubkey = "abcd",
+                    account = null,
                     method = "sign_event",
                     eventKind = 1,
                     eventContent = "gm",

@@ -1,23 +1,23 @@
 package io.privkey.keep.nip46
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.privkey.keep.R
-import io.privkey.keep.ui.components.KeepOutlinedButton
+import io.privkey.keep.nip55.DetailRow
+import io.privkey.keep.ui.components.ApprovalButtons
+import io.privkey.keep.ui.components.ApprovalCaller
+import io.privkey.keep.ui.components.ApprovalLayout
+import io.privkey.keep.ui.components.ApprovalNotice
+import io.privkey.keep.ui.components.KeepCard
 import io.privkey.keep.uniffi.NostrConnectInfo
 import io.privkey.keep.uniffi.formatPubkeyDisplay
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 /**
  * The methods the user can withhold from what the core grants an accept as asked: all of
@@ -61,11 +61,10 @@ private fun String.hasVisibleCharacter(): Boolean =
 
 private val HANGUL_FILLERS = setOf(0x115F, 0x1160, 0x3164, 0xFFA0)
 
-private const val CONNECT_ARM_DELAY_MS = 500L
-
 @Composable
 fun NostrConnectApprovalScreen(
     info: NostrConnectInfo,
+    account: String?,
     onApprove: (approvedPerms: String, onComplete: (Boolean) -> Unit) -> Unit,
     onReject: () -> Unit
 ) {
@@ -77,159 +76,90 @@ fun NostrConnectApprovalScreen(
     val namesNothing = info.requestedPermissions.orEmpty().split(',').none { it.isNotBlank() }
     var kept by remember(info) { mutableStateOf(offered.toSet()) }
     var isLoading by remember { mutableStateOf(false) }
-    // Taps on Connect are ignored for a moment after every resume, as on the system permission
-    // dialogs, so a tap meant for whatever was on screen before, or for a screen that covered
-    // this one and just closed, cannot approve.
-    var connectArmed by remember { mutableStateOf(false) }
-    val armScope = rememberCoroutineScope()
-    LifecycleResumeEffect(Unit) {
-        val arming = armScope.launch {
-            delay(CONNECT_ARM_DELAY_MS)
-            connectArmed = true
-        }
-        onPauseOrDispose {
-            arming.cancel()
-            connectArmed = false
-        }
-    }
     val name = nostrconnectDisplayName(info.name) ?: stringResource(R.string.connections_nostrconnect_unknown_app)
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        // Everything above the actions scrolls, so Connect and Reject stay on screen in a short
-        // window or at a large font scale.
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = stringResource(R.string.connections_nostrconnect_title),
-                style = MaterialTheme.typography.headlineMedium
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = stringResource(R.string.connections_nostrconnect_from, name),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            // The key is what the app is; its name and website below are only what it claims.
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = stringResource(R.string.connections_nostrconnect_client_pubkey),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = formatPubkeyDisplay(info.clientPubkey),
-                style = MaterialTheme.typography.titleSmall,
-                fontFamily = FontFamily.Monospace
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = stringResource(R.string.connections_nostrconnect_unverified),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-            Surface(
-                color = MaterialTheme.colorScheme.tertiaryContainer,
-                shape = MaterialTheme.shapes.small,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = stringResource(R.string.connections_nostrconnect_description),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                    modifier = Modifier.padding(12.dp)
-                )
-            }
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    info.url?.let {
-                        Nip46DetailRow(stringResource(R.string.connections_nostrconnect_website_claimed), it)
-                        Spacer(modifier = Modifier.height(12.dp))
-                    }
-
-                    Text(
-                        text = stringResource(R.string.connections_nostrconnect_relays),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    info.relays.forEach { relay ->
-                        Text(text = relay.removePrefix("wss://"), style = MaterialTheme.typography.bodyMedium)
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = stringResource(R.string.connections_nostrconnect_requested_permissions),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    val permissionsNote = when {
-                        namesNothing -> R.string.connections_nostrconnect_default_permissions
-                        offered.isEmpty() -> R.string.connections_nostrconnect_no_permissions
-                        else -> null
-                    }
-                    permissionsNote?.let { Text(text = stringResource(it), style = MaterialTheme.typography.bodyMedium) }
-                    offered.forEach { method ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(
-                                checked = method in kept,
-                                enabled = !isLoading,
-                                onCheckedChange = { checked -> kept = if (checked) kept + method else kept - method }
-                            )
-                            Text(text = formatNip46Method(method), style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
-                    if ("sign_event" in kept) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = stringResource(R.string.connections_nostrconnect_grant_scope),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        if (isLoading) {
-            CircularProgressIndicator()
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                KeepOutlinedButton(onClick = onReject, modifier = Modifier.weight(1f)) {
-                    Text(stringResource(R.string.connections_nostrconnect_reject))
-                }
-                Button(
-                    onClick = {
+    ApprovalLayout(
+        title = stringResource(R.string.connections_nostrconnect_title),
+        // The key is what the app is; its name and website below are only what it claims.
+        caller = ApprovalCaller(
+            avatarKey = info.clientPubkey,
+            name = name,
+            id = formatPubkeyDisplay(info.clientPubkey),
+            mono = true,
+            copyValue = info.clientPubkey
+        ),
+        account = account,
+        footer = {
+            ApprovalButtons(
+                rejectLabel = stringResource(R.string.connections_nostrconnect_reject),
+                approveLabel = stringResource(R.string.connections_nostrconnect_connect),
+                isLoading = isLoading,
+                onReject = onReject,
+                onApprove = {
+                    if (!isLoading) {
                         isLoading = true
                         onApprove(approvedNostrconnectPerms(offered, kept)) { success ->
                             if (!success) isLoading = false
                         }
-                    },
-                    enabled = connectArmed,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(stringResource(R.string.connections_nostrconnect_connect))
+                    }
                 }
+            )
+        }
+    ) {
+        Text(
+            text = stringResource(R.string.connections_nostrconnect_unverified),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        ApprovalNotice(stringResource(R.string.connections_nostrconnect_description))
+        KeepCard {
+            info.url?.let {
+                DetailRow(stringResource(R.string.connections_nostrconnect_website_claimed), it)
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+            DetailRow(
+                stringResource(R.string.connections_nostrconnect_relays),
+                info.relays.joinToString("\n") { it.removePrefix("wss://") },
+                MaterialTheme.typography.bodyMedium
+            )
+        }
+        KeepCard {
+            Text(
+                text = stringResource(R.string.connections_nostrconnect_requested_permissions),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            val permissionsNote = when {
+                namesNothing -> R.string.connections_nostrconnect_default_permissions
+                offered.isEmpty() -> R.string.connections_nostrconnect_no_permissions
+                else -> null
+            }
+            permissionsNote?.let { Text(text = stringResource(it), style = MaterialTheme.typography.bodyMedium) }
+            offered.forEach { method ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .toggleable(
+                            value = method in kept,
+                            enabled = !isLoading,
+                            role = Role.Checkbox,
+                            onValueChange = { checked -> kept = if (checked) kept + method else kept - method }
+                        )
+                        .heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(checked = method in kept, enabled = !isLoading, onCheckedChange = null)
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(text = formatNip46Method(method), style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            if ("sign_event" in kept) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = stringResource(R.string.connections_nostrconnect_grant_scope),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }

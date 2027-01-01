@@ -111,7 +111,7 @@ class NostrConnectActivity : FragmentActivity() {
             setContent {
                 KeepAndroidTheme {
                     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                        NostrConnectApprovalScreen(info = parsed, onApprove = ::handleApprove, onReject = ::finish)
+                        NostrConnectApprovalScreen(info = parsed, account = account, onApprove = ::handleApprove, onReject = ::finish)
                     }
                 }
             }

@@ -273,7 +273,7 @@ class OpenApprovalAccountTest {
     }
 
     private fun tap(label: Int) {
-        compose.onNode(hasText(context.getString(label))).performClick()
+        compose.tapOnceArmed(context.getString(label))
     }
 
     private fun saved() = runBlocking { permissions.getPermissionsForCaller(caller) }
