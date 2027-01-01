@@ -38,21 +38,6 @@ val AccountInfo.isNsecKey: Boolean
 val AccountInfo.typeBadgeText: String
     get() = if (isNsecKey) "nsec" else "FROST Share"
 
-@Composable
-fun AccountTypeBadge(isNsec: Boolean) {
-    Badge(
-        containerColor = if (isNsec)
-            MaterialTheme.colorScheme.tertiary
-        else
-            MaterialTheme.colorScheme.secondary
-    ) {
-        Text(
-            if (isNsec) stringResource(R.string.account_badge_nsec) else stringResource(R.string.account_badge_frost_share),
-            modifier = Modifier.padding(horizontal = 2.dp)
-        )
-    }
-}
-
 internal fun ShareMetadataInfo.toAccountInfo() = AccountInfo(
     groupPubkeyHex = groupPubkey.joinToString("") { "%02x".format(it.toInt() and 0xFF) },
     name = name,
@@ -105,51 +90,20 @@ fun AccountSwitcherSheet(
                 )
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
-
-            TextButton(
-                onClick = onCreateAccount,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-            ) {
-                Text(stringResource(R.string.account_create))
-            }
-
-            TextButton(
-                onClick = onCreateGroup,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-            ) {
-                Text(stringResource(R.string.share_cards_create_group))
-            }
-
-            TextButton(
-                onClick = onRecoverMnemonic,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-            ) {
-                Text(stringResource(R.string.account_import_seed_words))
-            }
-
-            TextButton(
-                onClick = onImportAccount,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-            ) {
-                Text(stringResource(R.string.account_import_frost_share))
-            }
-
-            TextButton(
-                onClick = onImportNsec,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-            ) {
-                Text(stringResource(R.string.account_import_nsec))
+            Text(
+                text = stringResource(R.string.keys_section_add),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 24.dp, top = 24.dp, bottom = 8.dp)
+            )
+            Column(Modifier.padding(horizontal = 8.dp)) {
+                AddAccountRows(
+                    onCreateAccount = onCreateAccount,
+                    onRecoverMnemonic = onRecoverMnemonic,
+                    onImportNsec = onImportNsec,
+                    onImport = onImportAccount,
+                    onCreateGroup = onCreateGroup
+                )
             }
         }
     }
@@ -298,21 +252,11 @@ private fun AccountRow(
                 text = account.name,
                 style = MaterialTheme.typography.titleMedium
             )
-            Spacer(modifier = Modifier.height(2.dp))
-            AccountTypeBadge(isNsec = account.isNsecKey)
-            Spacer(modifier = Modifier.height(2.dp))
-            if (!account.isNsecKey) {
-                Text(
-                    text = stringResource(
-                        R.string.account_row_share_summary,
-                        account.shareIndex.toInt(),
-                        account.totalShares.toInt(),
-                        account.threshold.toInt()
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant
-                )
-            }
+            Text(
+                text = accountKind(account.shareIndex, account.threshold, account.totalShares),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant
+            )
             Text(
                 text = formatPubkeyDisplay(account.groupPubkeyHex),
                 style = MaterialTheme.typography.bodySmall,

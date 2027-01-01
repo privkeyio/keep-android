@@ -46,8 +46,3 @@ fun KeepListRow(
         }
     }
 }
-
-@Composable
-fun KeepRowAction(text: String) {
-    Text(text, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-}

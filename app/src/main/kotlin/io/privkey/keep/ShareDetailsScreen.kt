@@ -55,13 +55,7 @@ fun ShareDetailsScreen(
         Spacer(modifier = Modifier.height(8.dp))
 
         Text(
-            text = stringResource(R.string.share_details_share_of, shareInfo.shareIndex.toInt(), shareInfo.totalShares.toInt()),
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-
-        Text(
-            text = stringResource(R.string.share_details_threshold, shareInfo.threshold.toInt()),
+            text = accountKind(shareInfo.shareIndex, shareInfo.threshold, shareInfo.totalShares),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

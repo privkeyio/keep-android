@@ -4,10 +4,12 @@ import android.content.Context
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.privkey.keep.uniffi.KeepMobile
+import io.privkey.keep.uniffi.ShareMetadataInfo
 import io.privkey.keep.uniffi.ShareRegistryRead
 import io.privkey.keep.uniffi.ShareStoreStatus
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -70,6 +72,26 @@ class ShareRegistryReadTest {
         val keys = multi.getStringSet(ALL_SHARE_KEYS, emptySet()).orEmpty()
         assertTrue(group in keys)
         assertTrue(multi.edit().putStringSet(ALL_SHARE_KEYS, keys - group).commit())
+    }
+
+    @Test
+    fun theSecurityLevelIsThatOfTheActiveAccountsOwnKey() {
+        assertEquals("none", storage.getSecurityLevel())
+
+        val group = "ab".repeat(32)
+        created += group
+        val metadata = ShareMetadataInfo("own key", 1.toUShort(), 1.toUShort(), 1.toUShort(), ByteArray(32) { 0xab.toByte() }, didBackup = true)
+        storage.storeShareByKeyWithCipher(storage.getCipherForShareEncryption(group), group, byteArrayOf(1), metadata)
+        storage.setActiveShareKey(group)
+
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        assertFalse("the shared alias must play no part", keyStore.containsAlias(ALIAS))
+        val level = storage.getSecurityLevel()
+        assertTrue("the level of the account's own key, not $level", level in setOf("strongbox", "tee", "software"))
+
+        // An account whose key is gone is not one without an account.
+        keyStore.deleteEntry(storage.keystoreAliasFor(group))
+        assertEquals("unknown", storage.getSecurityLevel())
     }
 
     @Test

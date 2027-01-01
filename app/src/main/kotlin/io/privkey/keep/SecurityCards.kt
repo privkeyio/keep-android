@@ -5,103 +5,70 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import io.privkey.keep.ui.components.KeepNavRow
+import io.privkey.keep.ui.components.KeepSwitchRow
+import io.privkey.keep.ui.theme.Dimens
 
 @Composable
 fun KillSwitchCard(enabled: Boolean, onToggle: (Boolean) -> Unit, toggleEnabled: Boolean = true) {
     val colors = MaterialTheme.colorScheme
-    val (containerColor, contentColor) = if (enabled) {
-        colors.errorContainer to colors.onErrorContainer
-    } else {
-        colors.surfaceVariant to colors.onSurfaceVariant
-    }
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = containerColor)
+        colors = CardDefaults.cardColors(containerColor = if (enabled) colors.errorContainer else colors.surface),
+        border = BorderStroke(Dimens.cardBorderWidth, if (enabled) colors.error else colors.outlineVariant)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (enabled) stringResource(R.string.settings_kill_switch_active_title) else stringResource(R.string.settings_kill_switch_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = contentColor
-                )
-                if (enabled) {
-                    Text(
-                        text = stringResource(R.string.settings_kill_switch_active_subtitle),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = contentColor
-                    )
+        KeepSwitchRow(
+            title = stringResource(if (enabled) R.string.settings_kill_switch_active_title else R.string.settings_kill_switch_title),
+            subtitle = stringResource(
+                when {
+                    !toggleEnabled -> R.string.settings_kill_switch_needs_lock
+                    enabled -> R.string.settings_kill_switch_active_subtitle
+                    else -> R.string.settings_kill_switch_subtitle
                 }
-            }
-            Switch(
-                checked = enabled,
-                onCheckedChange = onToggle,
-                enabled = toggleEnabled,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = colors.error,
-                    checkedTrackColor = containerColor
-                )
-            )
-        }
+            ),
+            subtitleColor = if (enabled) colors.onErrorContainer else colors.onSurfaceVariant,
+            checked = enabled,
+            onToggle = onToggle,
+            enabled = toggleEnabled,
+            switchColors = SwitchDefaults.colors(checkedThumbColor = colors.onError, checkedTrackColor = colors.error)
+        )
     }
 }
 
+/** Whether the keys are known, or may be, without the protection of the phone's hardware. */
+internal fun isWeakSecurityLevel(securityLevel: String): Boolean = securityLevel == "software" || securityLevel == "unknown"
+
+/** How the keys are protected, opening an explanation of each level. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SecurityLevelBadge(securityLevel: String) {
+fun SecurityLevelRow(securityLevel: String) {
     var showBottomSheet by remember { mutableStateOf(false) }
-    val sheetState = rememberModalBottomSheetState()
     val colors = MaterialTheme.colorScheme
 
-    val color = when (securityLevel) {
-        "strongbox" -> colors.primary
-        "tee" -> colors.secondary
-        else -> colors.error
-    }
-
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Text(
-            text = stringResource(R.string.settings_security_level_label, securityLevel),
-            style = MaterialTheme.typography.bodySmall,
-            color = color
-        )
-        IconButton(
-            onClick = { showBottomSheet = true },
-            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Info,
-                contentDescription = stringResource(R.string.settings_security_level_info_cd),
-                modifier = Modifier.size(16.dp),
-                tint = color
-            )
-        }
-    }
+    KeepNavRow(
+        title = stringResource(R.string.settings_security_level_title),
+        value = stringResource(
+            when (securityLevel) {
+                "strongbox" -> R.string.settings_security_strongbox_title
+                "tee" -> R.string.settings_security_level_tee
+                "software" -> R.string.settings_security_software_title
+                "none" -> R.string.settings_security_level_none
+                else -> R.string.settings_security_level_unknown
+            }
+        ),
+        valueColor = if (isWeakSecurityLevel(securityLevel)) colors.error else colors.onSurfaceVariant,
+        onClick = { showBottomSheet = true }
+    )
 
     if (showBottomSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showBottomSheet = false },
-            sheetState = sheetState
-        ) {
+        ModalBottomSheet(onDismissRequest = { showBottomSheet = false }) {
             SecurityLevelInfoContent(currentLevel = securityLevel)
         }
     }
@@ -130,17 +97,8 @@ private fun SecurityLevelInfoContent(currentLevel: String) {
             else -> stringResource(R.string.settings_security_protection_unknown)
         }
 
-        val descPrefix = stringResource(R.string.settings_security_description_prefix)
-        val descSuffix = stringResource(R.string.settings_security_description_suffix)
-
         Text(
-            text = buildAnnotatedString {
-                append(descPrefix)
-                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-                    append(protectionText)
-                }
-                append(descSuffix)
-            },
+            text = stringResource(R.string.settings_security_description, protectionText),
             style = MaterialTheme.typography.bodyMedium,
             color = colors.onSurfaceVariant
         )

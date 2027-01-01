@@ -316,12 +316,20 @@ class AndroidKeystoreStorage(
         context.packageManager.hasSystemFeature("android.hardware.strongbox_keystore")
     }.getOrDefault(false)
 
+    /**
+     * How the active account's key is protected, "none" while there is no account, or
+     * "unknown" when a fault or a missing key leaves it unproven.
+     */
     fun getSecurityLevel(): String {
-        if (!keyStore.containsAlias(keystoreAlias)) return "none"
+        val active = getActiveShareKey()
+        if (active == null && readActiveShareKey() == StorageRead.Unavailable) return "unknown"
+        val aliases = active?.let(::shareKeyAliases) ?: listOf(keystoreAlias)
         val keyInfo = runCatching {
-            val key = keyStore.getKey(keystoreAlias, null) as? SecretKey ?: return "unknown"
+            // getKey throws on a Keystore fault, where containsAlias would report no key.
+            val key = aliases.firstNotNullOfOrNull { keyStore.getKey(it, null) }
+                ?: return if (active == null) "none" else "unknown"
             val factory = SecretKeyFactory.getInstance(key.algorithm, "AndroidKeyStore")
-            factory.getKeySpec(key, KeyInfo::class.java) as KeyInfo
+            factory.getKeySpec(key as SecretKey, KeyInfo::class.java) as KeyInfo
         }.getOrNull() ?: return "unknown"
         return when (keyInfo.securityLevel) {
             KeyProperties.SECURITY_LEVEL_STRONGBOX -> "strongbox"

@@ -16,12 +16,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import io.privkey.keep.ui.components.KeepInfoRow
 import io.privkey.keep.ui.components.KeepOutlinedButton
+import io.privkey.keep.ui.components.KeepRowDivider
+import io.privkey.keep.ui.components.KeepSection
 import io.privkey.keep.ui.theme.Dimens
 import io.privkey.keep.ui.theme.KeepError
 import io.privkey.keep.ui.theme.KeepGreen
 import io.privkey.keep.ui.theme.KeepMuted
-import io.privkey.keep.uniffi.BunkerStatus
 import io.privkey.keep.uniffi.PeerInfo
 import io.privkey.keep.uniffi.PeerStatus
 import io.privkey.keep.uniffi.RelayHealth
@@ -367,63 +369,41 @@ fun ConnectCard(
         else -> notConnected to colors.onSurfaceVariant
     }
 
-    KeepCard(contentPadding = PaddingValues(0.dp)) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(stringResource(R.string.connections_connect_title), style = MaterialTheme.typography.titleMedium)
-                    Text(statusText, style = MaterialTheme.typography.bodySmall, color = statusColor)
-                }
-                Button(
-                    onClick = onConnect,
-                    enabled = !isConnecting && !isConnected && relaysConfigured == true
-                ) {
-                    if (isConnecting) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        Text(if (isConnected) stringResource(R.string.connections_connect_button_connected) else stringResource(R.string.connections_connect_button_connect))
+    KeepSection(title = null) {
+        KeepInfoRow(
+            title = stringResource(R.string.connections_connect_title),
+            subtitle = statusText,
+            subtitleColor = statusColor,
+            trailing = {
+                if (!isConnected) {
+                    Button(
+                        onClick = onConnect,
+                        enabled = !isConnecting && relaysConfigured == true
+                    ) {
+                        if (isConnecting) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Text(stringResource(R.string.connections_connect_button_connect))
+                        }
                     }
                 }
             }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ConnectedAppsCard(onClick: () -> Unit) {
-    Card(modifier = Modifier.fillMaxWidth(), onClick = onClick) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(stringResource(R.string.connections_connected_apps_title), style = MaterialTheme.typography.titleMedium)
-            Text(stringResource(R.string.connections_connected_apps_manage), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-        }
+        )
     }
 }
 
 @Composable
 fun PeersCard(peers: List<PeerInfo>) {
-    KeepCard(contentPadding = PaddingValues(0.dp)) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(stringResource(R.string.connections_peers_title, peers.size), style = MaterialTheme.typography.titleMedium)
-            Spacer(modifier = Modifier.height(8.dp))
-            if (peers.isEmpty()) {
-                Text(stringResource(R.string.connections_peers_none), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            } else {
-                peers.forEach { peer ->
-                    PeerRow(peer)
-                }
-            }
+    KeepSection(title = stringResource(R.string.connections_peers_title)) {
+        if (peers.isEmpty()) {
+            KeepInfoRow(
+                title = stringResource(R.string.connections_peers_none),
+                subtitle = stringResource(R.string.connections_peers_none_hint)
+            )
+        }
+        peers.forEachIndexed { index, peer ->
+            if (index > 0) KeepRowDivider()
+            PeerRow(peer)
         }
     }
 }
@@ -439,118 +419,8 @@ private fun PeerRow(peer: PeerInfo) {
         PeerStatus.OFFLINE -> offline to colors.onSurfaceVariant
         PeerStatus.UNKNOWN -> unknown to colors.onSurfaceVariant
     }
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(stringResource(R.string.connections_peer_share, peer.shareIndex.toString()))
-        Text(statusText, color = statusColor)
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun BunkerCard(status: BunkerStatus, onClick: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val running = stringResource(R.string.connections_bunker_status_running)
-    val starting = stringResource(R.string.connections_bunker_status_starting)
-    val errorText = stringResource(R.string.connections_bunker_status_error)
-    val configure = stringResource(R.string.connections_bunker_status_configure)
-    val (statusText, statusColor) = when (status) {
-        BunkerStatus.RUNNING -> running to colors.primary
-        BunkerStatus.STARTING -> starting to colors.secondary
-        BunkerStatus.ERROR -> errorText to colors.error
-        BunkerStatus.STOPPED -> configure to colors.onSurfaceVariant
-    }
-    Card(modifier = Modifier.fillMaxWidth(), onClick = onClick) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(stringResource(R.string.connections_bunker_title), style = MaterialTheme.typography.titleMedium)
-                Text(
-                    stringResource(R.string.connections_bunker_subtitle),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Text(statusText, style = MaterialTheme.typography.labelMedium, color = statusColor)
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun WalletDescriptorCard(descriptorCount: Int, onClick: () -> Unit) {
-    Card(modifier = Modifier.fillMaxWidth(), onClick = onClick) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(stringResource(R.string.connections_wallet_title), style = MaterialTheme.typography.titleMedium)
-                Text(
-                    stringResource(R.string.connections_wallet_subtitle),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Text(
-                if (descriptorCount > 0) stringResource(R.string.connections_wallet_count, descriptorCount) else stringResource(R.string.connections_wallet_manage),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary
-            )
-        }
-    }
-}
-
-@Composable
-fun Nip55SettingsCard(
-    onSignPolicyClick: () -> Unit,
-    onPermissionsClick: () -> Unit,
-    onHistoryClick: () -> Unit,
-    onRelayAuthWhitelistClick: () -> Unit
-) {
-    KeepCard(contentPadding = PaddingValues(0.dp)) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(stringResource(R.string.connections_nip55_settings_title), style = MaterialTheme.typography.titleMedium)
-            Spacer(modifier = Modifier.height(12.dp))
-            KeepOutlinedButton(
-                onClick = onSignPolicyClick,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(stringResource(R.string.connections_nip55_sign_policy))
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-            KeepOutlinedButton(
-                onClick = onRelayAuthWhitelistClick,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(stringResource(R.string.connections_nip55_relay_auth_whitelist))
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                KeepOutlinedButton(
-                    onClick = onPermissionsClick,
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                ) {
-                    Text(stringResource(R.string.connections_nip55_permissions), maxLines = 1)
-                }
-                KeepOutlinedButton(
-                    onClick = onHistoryClick,
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                ) {
-                    Text(stringResource(R.string.connections_nip55_history), maxLines = 1)
-                }
-            }
-        }
-    }
+    KeepInfoRow(
+        title = stringResource(R.string.connections_peer_share, peer.shareIndex.toString()),
+        trailing = { Text(statusText, style = MaterialTheme.typography.bodyMedium, color = statusColor) }
+    )
 }

@@ -67,7 +67,6 @@ import io.privkey.keep.nip55.EventLogScreen
 import io.privkey.keep.ui.components.KeepCard
 import io.privkey.keep.ui.components.KeepListRow
 import io.privkey.keep.ui.components.KeepOutlinedButton
-import io.privkey.keep.ui.components.KeepRowAction
 import io.privkey.keep.nip55.ManualPolicyChoice
 import io.privkey.keep.nip55.ManualPolicyChoiceCard
 import io.privkey.keep.nip55.ManualPolicyChoiceScreen
@@ -313,7 +312,6 @@ class MainActivity : FragmentActivity() {
                             pinStore = safePinStore,
                             biometricTimeoutStore = safeBiometricTimeoutStore,
                             permissionStore = safePermissionStore,
-                            securityLevel = safeStorage.getSecurityLevel(),
                             lifecycleOwner = this@MainActivity,
                             biometricStatus = biometricStatus,
                             onRelaysChanged = { relays ->
@@ -514,7 +512,6 @@ fun MainScreen(
     pinStore: PinStore,
     biometricTimeoutStore: BiometricTimeoutStore,
     permissionStore: PermissionStore,
-    securityLevel: String,
     lifecycleOwner: LifecycleOwner,
     onRelaysChanged: suspend (List<String>) -> Unit,
     onConnect: (Cipher, (Boolean, String?) -> Unit) -> Unit,
@@ -557,6 +554,10 @@ fun MainScreen(
     var shareInfo by remember { mutableStateOf(keepMobile.getShareInfo()) }
     var allAccounts by remember { mutableStateOf<List<AccountInfo>>(emptyList()) }
     var activeAccountKey by remember { mutableStateOf<String?>(null) }
+    var securityLevel by remember { mutableStateOf("none") }
+    LaunchedEffect(activeAccountKey) {
+        securityLevel = withContext(Dispatchers.IO) { storage.getSecurityLevel() }
+    }
     var shareStoreStatus by remember { mutableStateOf<ShareStoreStatus>(ShareStoreStatus.Readable) }
     var retryFailedShares by remember { mutableStateOf<Set<String>>(emptySet()) }
     var shareStoreRetrying by remember { mutableStateOf(false) }
@@ -620,7 +621,6 @@ fun MainScreen(
     val autoSigningSafeguards =
         (LocalContext.current.applicationContext as? KeepMobileApp)?.getAutoSigningSafeguards()
     val peers = appLiveState?.peers ?: emptyList()
-    val pendingCount = appLiveState?.pendingRequests?.size ?: 0
     val connectionStatus = appLiveState?.connectionStatus
     val isConnected = connectionStatus is ConnectionStatus.Connected
     val isConnecting = connectionStatus is ConnectionStatus.Connecting
@@ -952,6 +952,11 @@ fun MainScreen(
                         .onSuccess { pendingDkgShare = it; pendingDkgUnreadable = false }
                         .onFailure { pendingDkgUnreadable = true }
                 }
+                // A Keystore fault can pass, so a level it left unread is read again.
+                if (securityLevel == "unknown") {
+                    val level = withContext(Dispatchers.IO) { storage.getSecurityLevel() }
+                    if (activeAccountKey == pollResult.activeAccountKey) securityLevel = level
+                }
                 refreshCertificatePins()
                 profileRelays = withContext(Dispatchers.IO) { loadProfileRelays(pollResult.activeAccountKey) }
                 delay(10_000)
@@ -1108,6 +1113,7 @@ fun MainScreen(
 
     if (showSecuritySettings) {
         SecuritySettingsScreen(
+            securityLevel = securityLevel,
             pinEnabled = pinEnabled,
             onSetupPin = { showPinSetup = true },
             onDisablePin = { currentPin ->
@@ -1973,28 +1979,63 @@ fun MainScreen(
         null -> Unit
     }
 
+    val viewSeedWords = {
+        val acct = activeAccountKey?.let { key ->
+            allAccounts.firstOrNull { it.groupPubkeyHex == key }
+        }
+        if (acct != null) {
+            val token = ++seedWordsRequestToken
+            seedWordsLoading = true
+            seedWordsData.clear()
+            showSeedWordsScreen = true
+            accountActions.viewSeedWords(
+                acct,
+                onResult = { mnemonic ->
+                    if (token != seedWordsRequestToken || !showSeedWordsScreen) return@viewSeedWords
+                    if (mnemonic != null) {
+                        if (!seedWordsData.updateFromBytes(mnemonic)) {
+                            Log.w("MainActivity", "Seed words exceeded MAX_SEED_WORDS_LENGTH=$MAX_SEED_WORDS_LENGTH; truncated/rejected")
+                        }
+                    }
+                    seedWordsLoading = false
+                },
+                onDismiss = { success ->
+                    if (token != seedWordsRequestToken) return@viewSeedWords
+                    seedWordsLoading = false
+                    if (!success) {
+                        seedWordsData.clear()
+                        showSeedWordsScreen = false
+                    }
+                }
+            )
+        }
+    }
+
     val navController = rememberNavController()
 
     Scaffold(
         bottomBar = {
-            NavigationBar {
-                val navBackStackEntry by navController.currentBackStackEntryAsState()
-                val currentDestination = navBackStackEntry?.destination
-                Route.items.forEach { route ->
-                    NavigationBarItem(
-                        icon = { Icon(route.icon, contentDescription = route.label) },
-                        label = { Text(route.label) },
-                        selected = currentDestination?.hierarchy?.any { it.route == route.route } == true,
-                        onClick = {
-                            navController.navigate(route.route) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
+            Column {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                NavigationBar(containerColor = MaterialTheme.colorScheme.background) {
+                    val navBackStackEntry by navController.currentBackStackEntryAsState()
+                    val currentDestination = navBackStackEntry?.destination
+                    Route.items.forEach { route ->
+                        NavigationBarItem(
+                            icon = { Icon(route.icon, contentDescription = route.label) },
+                            label = { Text(route.label) },
+                            selected = currentDestination?.hierarchy?.any { it.route == route.route } == true,
+                            onClick = {
+                                navController.navigate(route.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        saveState = true
+                                    }
+                                    launchSingleTop = true
+                                    restoreState = true
                                 }
-                                launchSingleTop = true
-                                restoreState = true
                             }
-                        }
-                    )
+                        )
+                    }
                 }
             }
         }
@@ -2018,9 +2059,8 @@ fun MainScreen(
                     onDiscardSetAside = { setAsideToDiscard = it },
                     hasShare = hasShare,
                     shareInfo = shareInfo,
-                    allAccounts = allAccounts,
+                    accountCount = allAccounts.size,
                     peers = peers,
-                    pendingCount = pendingCount,
                     pendingRequests = appLiveState?.pendingRequests ?: emptyList(),
                     onApproveRequest = { id ->
                         coroutineScope.launch {
@@ -2130,6 +2170,7 @@ fun MainScreen(
             composable(Route.Settings.route) {
                 SettingsTab(
                     hasShare = hasShare,
+                    accountKey = activeAccountKey,
                     relays = relays.takeIf { relaysLoaded },
                     profileRelays = profileRelays,
                     relayConfigUnreadable = relayConfigUnreadable,
@@ -2141,7 +2182,6 @@ fun MainScreen(
                     proxyPort = proxyPort,
                     autoStartEnabled = autoStartEnabled,
                     foregroundServiceEnabled = foregroundServiceEnabled,
-                    isConnected = isConnected,
                     onAddRelay = { relay ->
                         // Before the relays are read, the empty list would replace them.
                         if (relaysLoaded && !relays.contains(relay) && relays.size < 20) {
@@ -2320,46 +2360,16 @@ fun MainScreen(
             }
 
             composable(Route.Account.route) {
-                AccountTab(
+                KeysTab(
                     hasShare = hasShare,
                     shareInfo = shareInfo,
-                    allAccounts = allAccounts,
+                    accountCount = allAccounts.size,
                     activeDidBackup = activeDidBackup,
                     onAccountSwitcherClick = { showAccountSwitcher = true },
                     onShareDetailsClick = { showShareDetails = true },
                     onExportClick = { showExportScreen = true },
                     onExportNcryptsecClick = { showExportNcryptsecScreen = true },
-                    onViewSeedWords = {
-                        val acct = activeAccountKey?.let { key ->
-                            allAccounts.firstOrNull { it.groupPubkeyHex == key }
-                        }
-                        if (acct != null) {
-                            val token = ++seedWordsRequestToken
-                            seedWordsLoading = true
-                            seedWordsData.clear()
-                            showSeedWordsScreen = true
-                            accountActions.viewSeedWords(
-                                acct,
-                                onResult = { mnemonic ->
-                                    if (token != seedWordsRequestToken || !showSeedWordsScreen) return@viewSeedWords
-                                    if (mnemonic != null) {
-                                        if (!seedWordsData.updateFromBytes(mnemonic)) {
-                                            Log.w("MainActivity", "Seed words exceeded MAX_SEED_WORDS_LENGTH=$MAX_SEED_WORDS_LENGTH; truncated/rejected")
-                                        }
-                                    }
-                                    seedWordsLoading = false
-                                },
-                                onDismiss = { success ->
-                                    if (token != seedWordsRequestToken) return@viewSeedWords
-                                    seedWordsLoading = false
-                                    if (!success) {
-                                        seedWordsData.clear()
-                                        showSeedWordsScreen = false
-                                    }
-                                }
-                            )
-                        }
-                    },
+                    onViewSeedWords = viewSeedWords,
                     onImport = { showImportScreen = true },
                     onImportNsec = { showImportNsecScreen = true },
                     onCreateAccount = { showCreateAccountScreen = true },
@@ -2369,555 +2379,6 @@ fun MainScreen(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun HomeTab(
-    unreadableShares: List<String>,
-    shareStoreUnavailable: Boolean,
-    retryFailedShares: Set<String>,
-    shareStoreRetrying: Boolean,
-    onRetryShareStore: () -> Unit,
-    onRemoveUnreadableShare: (String) -> Unit,
-    setAsideShares: List<String>?,
-    shareChangeInFlight: Boolean,
-    onRestoreSetAside: (String) -> Unit,
-    onDiscardSetAside: (String) -> Unit,
-    hasShare: Boolean,
-    shareInfo: ShareInfo?,
-    allAccounts: List<AccountInfo>,
-    peers: List<PeerInfo>,
-    pendingCount: Int,
-    pendingRequests: List<SignRequest>,
-    onApproveRequest: (String) -> Unit,
-    onRejectRequest: (String) -> Unit,
-    isConnected: Boolean,
-    isConnecting: Boolean,
-    connectionError: String?,
-    // Null until the relays have been read.
-    relays: List<String>?,
-    relayConfigUnreadable: Boolean,
-    securityLevel: String,
-    killSwitchEnabled: Boolean,
-    unconfirmedPolicies: List<String>,
-    onOpenApp: (String) -> Unit,
-    onManualChoice: (() -> Unit)?,
-    onShareDetailsClick: () -> Unit,
-    onAccountSwitcherClick: () -> Unit,
-    onImport: () -> Unit,
-    onImportNsec: () -> Unit,
-    onCreateAccount: () -> Unit,
-    onRecoverMnemonic: () -> Unit,
-    onCreateGroup: () -> Unit,
-    onConnect: () -> Unit,
-    biometricAvailable: Boolean,
-    pinEnabled: Boolean,
-    onKillSwitchToggle: (Boolean) -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .padding(16.dp)
-            .verticalScroll(rememberScrollState()),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Image(
-                painter = painterResource(R.drawable.keep_crest),
-                contentDescription = null,
-                modifier = Modifier.size(40.dp)
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Text(
-                text = stringResource(R.string.main_home_title),
-                style = MaterialTheme.typography.headlineLarge
-            )
-        }
-        Spacer(modifier = Modifier.height(4.dp))
-        SecurityLevelBadge(securityLevel)
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Pending co-sign requests, surfaced at the top so they're seen and acted
-        // on immediately (not buried below the status cards).
-        if (pendingRequests.isNotEmpty()) {
-            pendingRequests.forEach { req ->
-                KeepCard(contentPadding = PaddingValues(0.dp)) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            stringResource(R.string.cosign_request_label),
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        if (req.unverifiable()) {
-                            Text(
-                                stringResource(R.string.cosign_unverifiable_warning),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
-                        Text(
-                            req.describe(),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { onApproveRequest(req.id) }) {
-                                Text(stringResource(R.string.cosign_approve))
-                            }
-                            KeepOutlinedButton(onClick = { onRejectRequest(req.id) }) {
-                                Text(stringResource(R.string.cosign_reject))
-                            }
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(16.dp))
-            }
-        }
-
-        if (shareStoreUnavailable) {
-            ShareStoreUnavailableCard(retrying = shareStoreRetrying, onRetry = onRetryShareStore)
-            Spacer(modifier = Modifier.height(16.dp))
-        }
-
-        if (unreadableShares.isNotEmpty()) {
-            UnreadableSharesCard(
-                groups = unreadableShares,
-                retryFailed = retryFailedShares,
-                retrying = shareStoreRetrying,
-                onRetry = onRetryShareStore,
-                onRemove = onRemoveUnreadableShare,
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-        }
-
-        if (setAsideShares == null) {
-            Text(
-                stringResource(R.string.share_set_aside_unreadable),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error,
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-        } else if (setAsideShares.isNotEmpty()) {
-            SetAsideSharesCard(
-                groups = setAsideShares,
-                busy = shareChangeInFlight,
-                onRestore = onRestoreSetAside,
-                onDiscard = onDiscardSetAside,
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-        }
-
-        if (onManualChoice != null) {
-            ManualPolicyChoiceCard(onOpen = onManualChoice)
-            Spacer(modifier = Modifier.height(16.dp))
-        }
-
-        if (unconfirmedPolicies.isNotEmpty()) {
-            UnconfirmedPoliciesCard(unconfirmedPolicies, onOpenApp)
-            Spacer(modifier = Modifier.height(16.dp))
-        }
-
-        KillSwitchCard(
-            enabled = killSwitchEnabled,
-            onToggle = onKillSwitchToggle,
-            toggleEnabled = biometricAvailable || pinEnabled
-        )
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        if (allAccounts.isNotEmpty()) {
-            AccountSelectorCard(
-                accountCount = allAccounts.size,
-                onClick = onAccountSwitcherClick
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-        }
-
-        val currentShareInfo = shareInfo
-        if (hasShare && currentShareInfo != null) {
-            ShareInfoCard(
-                info = currentShareInfo,
-                onClick = onShareDetailsClick
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-
-            ConnectCard(
-                isConnected = isConnected,
-                isConnecting = isConnecting,
-                error = connectionError,
-                relaysConfigured = relays?.isNotEmpty(),
-                relayConfigUnreadable = relayConfigUnreadable,
-                onConnect = onConnect
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-
-            PeersCard(peers)
-        } else {
-            NoShareCard(
-                onImport = onImport,
-                onImportNsec = onImportNsec,
-                onCreateAccount = onCreateAccount,
-                onRecoverMnemonic = onRecoverMnemonic,
-                onCreateGroup = onCreateGroup
-            )
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-    }
-}
-
-@Composable
-private fun AppsTab(
-    hasShare: Boolean,
-    bunkerStatus: BunkerStatus,
-    descriptorCount: Int,
-    onConnectedAppsClick: () -> Unit,
-    onSignPolicyClick: () -> Unit,
-    onRelayAuthWhitelistClick: () -> Unit,
-    onPermissionsClick: () -> Unit,
-    onHistoryClick: () -> Unit,
-    onBunkerClick: () -> Unit,
-    onWalletDescriptorClick: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .padding(16.dp)
-            .verticalScroll(rememberScrollState()),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(text = stringResource(R.string.main_apps_title), style = MaterialTheme.typography.headlineLarge)
-        Spacer(modifier = Modifier.height(16.dp))
-
-        if (hasShare) {
-            ConnectedAppsCard(onClick = onConnectedAppsClick)
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Nip55SettingsCard(
-                onSignPolicyClick = onSignPolicyClick,
-                onRelayAuthWhitelistClick = onRelayAuthWhitelistClick,
-                onPermissionsClick = onPermissionsClick,
-                onHistoryClick = onHistoryClick
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-
-            BunkerCard(
-                status = bunkerStatus,
-                onClick = onBunkerClick
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-
-            WalletDescriptorCard(
-                descriptorCount = descriptorCount,
-                onClick = onWalletDescriptorClick
-            )
-        } else {
-            KeepCard(contentPadding = PaddingValues(0.dp)) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        stringResource(R.string.main_apps_no_share),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-    }
-}
-
-@Composable
-private fun SettingsTab(
-    hasShare: Boolean,
-    // Null until the relays have been read.
-    relays: List<String>?,
-    profileRelays: List<String>,
-    relayConfigUnreadable: Boolean,
-    relayHealth: List<RelayHealth>?,
-    certificatePins: List<CertificatePin>,
-    heldRelays: List<String>?,
-    proxyEnabled: Boolean,
-    proxyPort: Int,
-    autoStartEnabled: Boolean,
-    foregroundServiceEnabled: Boolean,
-    isConnected: Boolean,
-    onAddRelay: (String) -> Unit,
-    onRemoveRelay: (String) -> Unit,
-    onAddProfileRelay: (String) -> Unit,
-    onRemoveProfileRelay: (String) -> Unit,
-    onResetRelayConfig: () -> Unit,
-    onStagePin: (String, String) -> Unit,
-    onRetirePin: (String, String) -> Unit,
-    onTrustNextKey: (String) -> Unit,
-    onClearAllPins: () -> Unit,
-    onProxyActivate: (Int) -> Unit,
-    onProxyDeactivate: () -> Unit,
-    onAutoStartToggle: (Boolean) -> Unit,
-    onForegroundServiceToggle: (Boolean) -> Unit,
-    onSecurityClick: () -> Unit,
-    onBackupClick: () -> Unit,
-    onApproverClick: () -> Unit,
-    onSigningHistoryClick: () -> Unit,
-    onClearLogsAndActivity: suspend () -> Unit
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var databaseSizeMb by remember { mutableStateOf("") }
-
-    suspend fun refreshDatabaseSize() {
-        withContext(Dispatchers.IO) {
-            val dbFile = context.getDatabasePath("nip55_permissions.db")
-            val size = if (dbFile.exists()) dbFile.length() else 0L
-            databaseSizeMb = "%.2f".format(size / (1024.0 * 1024.0))
-        }
-    }
-
-    LaunchedEffect(Unit) { refreshDatabaseSize() }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .padding(16.dp)
-            .verticalScroll(rememberScrollState()),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(text = stringResource(R.string.main_settings_title), style = MaterialTheme.typography.headlineLarge)
-        Spacer(modifier = Modifier.height(16.dp))
-
-        if (hasShare) {
-            ShareSettingsSection(
-                relays = relays,
-                profileRelays = profileRelays,
-                relayConfigUnreadable = relayConfigUnreadable,
-                relayHealth = relayHealth,
-                certificatePins = certificatePins,
-                heldRelays = heldRelays,
-                proxyEnabled = proxyEnabled,
-                proxyPort = proxyPort,
-                onAddRelay = onAddRelay,
-                onRemoveRelay = onRemoveRelay,
-                onAddProfileRelay = onAddProfileRelay,
-                onRemoveProfileRelay = onRemoveProfileRelay,
-                onResetRelayConfig = onResetRelayConfig,
-                onStagePin = onStagePin,
-                onRetirePin = onRetirePin,
-                onTrustNextKey = onTrustNextKey,
-                onClearAllPins = onClearAllPins,
-                onProxyActivate = onProxyActivate,
-                onProxyDeactivate = onProxyDeactivate
-            )
-        }
-
-        AutoStartCard(
-            enabled = autoStartEnabled,
-            onToggle = onAutoStartToggle
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-
-        ForegroundServiceCard(
-            enabled = foregroundServiceEnabled,
-            onToggle = onForegroundServiceToggle
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-
-        SecuritySettingsCard(onClick = onSecurityClick)
-        Spacer(modifier = Modifier.height(16.dp))
-
-        BackupSettingsCard(onClick = onBackupClick)
-        Spacer(modifier = Modifier.height(16.dp))
-
-        ApproverSettingsCard(onClick = onApproverClick)
-        Spacer(modifier = Modifier.height(16.dp))
-
-        if (hasShare) {
-            SigningHistoryCard(onClick = onSigningHistoryClick)
-            Spacer(modifier = Modifier.height(16.dp))
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-        HorizontalDivider()
-        Spacer(modifier = Modifier.height(16.dp))
-
-        DatabaseManagementSection(
-            databaseSizeMb = databaseSizeMb,
-            onCleanup = {
-                scope.launch {
-                    onClearLogsAndActivity()
-                    refreshDatabaseSize()
-                }
-            }
-        )
-
-        SettingsFooterLinks()
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun SecuritySettingsCard(onClick: () -> Unit) {
-    KeepCard(onClick = onClick) {
-        KeepListRow(
-            title = stringResource(R.string.main_security_title),
-            subtitle = stringResource(R.string.main_security_subtitle),
-            trailing = { KeepRowAction(stringResource(R.string.main_manage)) }
-        )
-    }
-}
-
-@Composable
-private fun SigningHistoryCard(onClick: () -> Unit) {
-    KeepCard(onClick = onClick) {
-        KeepListRow(
-            title = stringResource(R.string.main_signing_history_title),
-            subtitle = stringResource(R.string.main_signing_history_subtitle),
-            trailing = { KeepRowAction(stringResource(R.string.main_view)) }
-        )
-    }
-}
-
-@Composable
-private fun AccountTab(
-    hasShare: Boolean,
-    shareInfo: ShareInfo?,
-    allAccounts: List<AccountInfo>,
-    activeDidBackup: Boolean?,
-    onAccountSwitcherClick: () -> Unit,
-    onShareDetailsClick: () -> Unit,
-    onExportClick: () -> Unit,
-    onExportNcryptsecClick: () -> Unit,
-    onViewSeedWords: () -> Unit,
-    onImport: () -> Unit,
-    onImportNsec: () -> Unit,
-    onCreateAccount: () -> Unit,
-    onRecoverMnemonic: () -> Unit,
-    onRecoverNsec: () -> Unit,
-    onCreateGroup: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .padding(16.dp)
-            .verticalScroll(rememberScrollState()),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(text = stringResource(R.string.main_keys_title), style = MaterialTheme.typography.headlineLarge)
-        Spacer(modifier = Modifier.height(16.dp))
-
-        if (hasShare && activeDidBackup == false) {
-            BackupPromptCard(onClick = onViewSeedWords)
-            Spacer(modifier = Modifier.height(16.dp))
-        }
-
-        if (allAccounts.isNotEmpty()) {
-            AccountSelectorCard(
-                accountCount = allAccounts.size,
-                onClick = onAccountSwitcherClick
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-        }
-
-        val currentShareInfo = shareInfo
-        if (hasShare && currentShareInfo != null) {
-            ShareInfoCard(
-                info = currentShareInfo,
-                onClick = onShareDetailsClick
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-
-            KeepCard(contentPadding = PaddingValues(0.dp)) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(stringResource(R.string.main_key_management), style = MaterialTheme.typography.titleMedium)
-                    Spacer(modifier = Modifier.height(12.dp))
-                    KeepOutlinedButton(
-                        onClick = onViewSeedWords,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(stringResource(R.string.main_view_seed_words))
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    KeepOutlinedButton(
-                        onClick = onExportClick,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(stringResource(R.string.main_export_share_button))
-                    }
-                    if (shareInfo.threshold == 1u.toUShort() && shareInfo.totalShares == 1u.toUShort()) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        KeepOutlinedButton(
-                            onClick = onExportNcryptsecClick,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(stringResource(R.string.main_export_ncryptsec))
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        KeepOutlinedButton(
-                            onClick = onImport,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(stringResource(R.string.main_import_share_button))
-                        }
-                        KeepOutlinedButton(
-                            onClick = onImportNsec,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(stringResource(R.string.main_import_nsec_button))
-                        }
-                    }
-                    if (shareInfo.threshold >= 2u.toUShort()) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        KeepOutlinedButton(
-                            onClick = onRecoverNsec,
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.error
-                            )
-                        ) {
-                            Text(stringResource(R.string.main_recover_nsec_from_shares))
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    HorizontalDivider()
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Button(
-                        onClick = onCreateAccount,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(stringResource(R.string.main_create_account_button))
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    KeepOutlinedButton(
-                        onClick = onRecoverMnemonic,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(stringResource(R.string.main_import_from_seed_words_button))
-                    }
-                }
-            }
-        } else {
-            NoShareCard(
-                onImport = onImport,
-                onImportNsec = onImportNsec,
-                onCreateAccount = onCreateAccount,
-                onRecoverMnemonic = onRecoverMnemonic,
-                onCreateGroup = onCreateGroup
-            )
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
     }
 }
 
@@ -2936,32 +2397,6 @@ private fun readSetAside(keepMobile: KeepMobile): List<String>? =
     runCatching { keepMobile.listQuarantinedShares() }
         .onFailure { if (it is CancellationException) throw it }
         .getOrNull()
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun BackupPromptCard(onClick: () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        onClick = onClick,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.errorContainer
-        )
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                stringResource(R.string.main_backup_prompt_title),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onErrorContainer
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                stringResource(R.string.main_backup_prompt_text),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onErrorContainer
-            )
-        }
-    }
-}
 
 private data class PollResult(
     val hasShare: Boolean,
@@ -3126,129 +2561,6 @@ internal fun PinMismatchDialog(
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.main_dismiss)) }
         }
     )
-}
-
-@Composable
-private fun ShareSettingsSection(
-    relays: List<String>?,
-    profileRelays: List<String>,
-    relayConfigUnreadable: Boolean,
-    relayHealth: List<RelayHealth>?,
-    certificatePins: List<CertificatePin>,
-    heldRelays: List<String>?,
-    proxyEnabled: Boolean,
-    proxyPort: Int,
-    onAddRelay: (String) -> Unit,
-    onRemoveRelay: (String) -> Unit,
-    onAddProfileRelay: (String) -> Unit,
-    onRemoveProfileRelay: (String) -> Unit,
-    onResetRelayConfig: () -> Unit,
-    onStagePin: (String, String) -> Unit,
-    onRetirePin: (String, String) -> Unit,
-    onTrustNextKey: (String) -> Unit,
-    onClearAllPins: () -> Unit,
-    onProxyActivate: (Int) -> Unit,
-    onProxyDeactivate: () -> Unit
-) {
-    RelaysCard(
-        relays = relays,
-        onAddRelay = onAddRelay,
-        onRemoveRelay = onRemoveRelay,
-        profileRelays = profileRelays,
-        onAddProfileRelay = onAddProfileRelay,
-        onRemoveProfileRelay = onRemoveProfileRelay,
-        relayConfigUnreadable = relayConfigUnreadable,
-        onResetRelayConfig = onResetRelayConfig,
-        relayHealth = relayHealth,
-    )
-    Spacer(modifier = Modifier.height(16.dp))
-
-    CertificatePinsCard(
-        pins = certificatePins,
-        held = heldRelays,
-        onStagePin = onStagePin,
-        onRetirePin = onRetirePin,
-        onTrustNextKey = onTrustNextKey,
-        onClearAllPins = onClearAllPins
-    )
-    Spacer(modifier = Modifier.height(16.dp))
-
-    TorOrbotCard(
-        enabled = proxyEnabled,
-        port = proxyPort,
-        onActivate = onProxyActivate,
-        onDeactivate = onProxyDeactivate
-    )
-    Spacer(modifier = Modifier.height(16.dp))
-}
-
-@Composable
-private fun DatabaseManagementSection(
-    databaseSizeMb: String,
-    onCleanup: () -> Unit
-) {
-    Text(
-        stringResource(R.string.main_database_size_label, databaseSizeMb),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
-    Spacer(modifier = Modifier.height(8.dp))
-
-    KeepOutlinedButton(
-        onClick = onCleanup,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Text(stringResource(R.string.main_cleanup_expired_data))
-    }
-
-    Spacer(modifier = Modifier.height(16.dp))
-
-    Text(
-        stringResource(R.string.main_version_label, BuildConfig.VERSION_NAME),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
-    Spacer(modifier = Modifier.height(8.dp))
-}
-
-@Composable
-private fun SettingsFooterLinks() {
-    val primaryColor = MaterialTheme.colorScheme.primary
-    Text(
-        buildAnnotatedString {
-            withLink(
-                LinkAnnotation.Url(
-                    "https://github.com/privkeyio/keep-android",
-                    styles = TextLinkStyles(
-                        style = SpanStyle(
-                            color = primaryColor,
-                            textDecoration = TextDecoration.Underline
-                        )
-                    )
-                )
-            ) {
-                append(stringResource(R.string.main_source_code))
-            }
-            append("  |  ")
-            withLink(
-                LinkAnnotation.Url(
-                    "https://privkey.io",
-                    styles = TextLinkStyles(
-                        style = SpanStyle(
-                            color = primaryColor,
-                            textDecoration = TextDecoration.Underline
-                        )
-                    )
-                )
-            ) {
-                append(stringResource(R.string.main_support_development))
-            }
-        },
-        style = MaterialTheme.typography.bodySmall,
-        textAlign = TextAlign.Center
-    )
-
-    Spacer(modifier = Modifier.height(24.dp))
 }
 
 private fun getShareAwareCipher(storage: AndroidKeystoreStorage): Cipher? =

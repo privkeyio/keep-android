@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources tools:ignore="MissingTranslation" xmlns:tools="http://schemas.android.com/tools" xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
     <!-- PinSettingsCard -->
-    <string name="settings_pin_title">PIN Protection</string>
+    <string name="settings_pin_title">PIN protection</string>
     <string name="settings_pin_enabled">PIN is enabled</string>
     <string name="settings_pin_disabled_subtitle">Secure app with PIN</string>
     <string name="settings_pin_disable">Disable</string>
@@ -13,16 +13,16 @@
     <string name="settings_cancel">Cancel</string>
 
     <!-- AutoStartCard -->
-    <string name="settings_auto_start_title">Auto-start</string>
-    <string name="settings_auto_start_subtitle">Reconnect relays on boot and network changes</string>
+    <string name="settings_auto_start_title">Reconnect automatically</string>
+    <string name="settings_auto_start_subtitle">After a restart or a network change</string>
 
     <!-- ForegroundServiceCard -->
-    <string name="settings_foreground_service_title">Foreground Service</string>
-    <string name="settings_foreground_service_subtitle">Keep relay connections alive persistently</string>
+    <string name="settings_foreground_service_title">Stay connected in the background</string>
+    <string name="settings_foreground_service_subtitle">Shows a notification while it runs</string>
 
     <!-- BiometricTimeoutCard -->
-    <string name="settings_biometric_reauth_title">Biometric Re-auth</string>
-    <string name="settings_biometric_reauth_subtitle">How often to require biometric authentication</string>
+    <string name="settings_biometric_reauth_title">Ask for biometrics again</string>
+    <string name="settings_biometric_reauth_subtitle">How long an unlock lasts before Keep asks again</string>
 
     <!-- TorOrbotCard -->
     <string name="settings_tor_title">Tor/Orbot setup</string>
@@ -42,9 +42,8 @@
     <string name="settings_tor_port_range_error">Port must be 1-65535</string>
 
     <!-- ActivityLogCard -->
-    <string name="settings_activity_log_title">Activity Log</string>
+    <string name="settings_activity_log_title">Activity log</string>
     <string name="settings_activity_log_subtitle">Live relay, bunker, and peer events</string>
-    <string name="settings_activity_log_action">View</string>
 
     <!-- EventLogScreen -->
     <string name="activity_log_title">Activity Log</string>
@@ -56,29 +55,29 @@
     <string name="activity_log_cancel">Cancel</string>
 
     <!-- ExportLogsCard -->
-    <string name="settings_export_logs_title">Export &amp; Share Logs</string>
+    <string name="settings_export_logs_title">Export and share logs</string>
     <string name="settings_export_logs_subtitle">Save diagnostics and audit history to a file</string>
-    <string name="settings_export_logs_action">Export</string>
 
     <!-- BackupSettingsCard -->
-    <string name="settings_backup_title">Vault Backup</string>
+    <string name="settings_backup_title">Vault backup</string>
     <string name="settings_backup_subtitle">Create or restore encrypted backups</string>
-    <string name="settings_backup_action">Manage</string>
 
     <!-- KillSwitchCard -->
-    <string name="settings_kill_switch_title">Kill Switch</string>
-    <string name="settings_kill_switch_active_title">Signing Disabled</string>
-    <string name="settings_kill_switch_active_subtitle">All signing requests blocked</string>
+    <string name="settings_kill_switch_title">Kill switch</string>
+    <string name="settings_kill_switch_subtitle">Turn on to block every signing request at once</string>
+    <string name="settings_kill_switch_needs_lock">Set a PIN or a fingerprint first, so that only you can turn signing back on</string>
+    <string name="settings_kill_switch_active_title">Signing is off</string>
+    <string name="settings_kill_switch_active_subtitle">Every signing request is blocked</string>
 
     <!-- SecurityLevelBadge / SecurityLevelInfoContent -->
-    <string name="settings_security_level_label">Security: <xliff:g id="level" example="strongbox">%1$s</xliff:g></string>
-    <string name="settings_security_level_info_cd">Security level info</string>
-    <string name="settings_security_level_title">Security Level</string>
+    <string name="settings_security_level_title">Security level</string>
+    <string name="settings_security_level_tee">Secure hardware</string>
+    <string name="settings_security_level_none">No key yet</string>
+    <string name="settings_security_level_unknown">Unknown</string>
     <string name="settings_security_protection_hardware">hardware security</string>
     <string name="settings_security_protection_software">software encryption</string>
     <string name="settings_security_protection_unknown">an unknown protection level</string>
-    <string name="settings_security_description_prefix">Your encryption keys are protected by </string>
-    <string name="settings_security_description_suffix">. This determines how securely your Nostr private keys are stored.</string>
+    <string name="settings_security_description">Your encryption keys are protected by <xliff:g id="protection" example="hardware security">%1$s</xliff:g>. This determines how securely your Nostr private keys are stored.</string>
     <string name="settings_security_strongbox_title">StrongBox</string>
     <string name="settings_security_strongbox_desc">Dedicated security chip (HSM). Highest protection - keys never leave secure hardware.</string>
     <string name="settings_security_tee_title">Trusted Execution Environment</string>
@@ -118,8 +117,25 @@
 
     <!-- SecuritySettingsScreen -->
     <string name="settings_security_screen_title">Security</string>
+    <string name="security_section_lock">Unlocking Keep</string>
+    <string name="security_section_keys">Your keys</string>
+    <string name="security_section_records">Records</string>
+
+    <!-- SettingsTab -->
+    <string name="settings_section_protection">Security and backup</string>
+    <string name="settings_section_connection">Connection</string>
+    <string name="settings_section_devices">Your other devices</string>
+    <string name="settings_section_about">About Keep</string>
+    <string name="settings_network_title">Relays and network</string>
+    <string name="settings_network_hint">Relays, certificate pins and Tor</string>
+    <string name="settings_network_hint_tor">Connecting through Tor</string>
+    <string name="settings_network_attention">Something here needs your attention</string>
+    <plurals name="settings_network_relays">
+        <item quantity="one"><xliff:g id="count" example="1">%1$d</xliff:g> relay</item>
+        <item quantity="other"><xliff:g id="count" example="3">%1$d</xliff:g> relays</item>
+    </plurals>
     <string name="settings_back_cd">Back</string>
-    <string name="settings_biometric_on_launch_title">Biometric on Launch</string>
+    <string name="settings_biometric_on_launch_title">Biometrics on launch</string>
     <string name="settings_biometric_on_launch_subtitle">Require biometric authentication when opening app</string>
     <string name="settings_biometric_unavailable">Biometric hardware not available</string>
     <string name="settings_reauth_confirm">Confirm</string>
