@@ -92,6 +92,20 @@ class DkgFailureTest {
         )
     }
 
+    // A relay can replay an old confirmation, so the device it came from is not blamed.
+    @Test
+    fun aRefusedConfirmationPointsToTheRelays() {
+        assertEquals(
+            paragraphs(
+                text(R.string.create_group_failed_missing, name(2)),
+                text(R.string.create_group_failed_confirmation_refused, name(3)),
+                text(R.string.create_group_failed_others_may_have_it, "Family Wallet"),
+                text(R.string.create_group_failed_new_codes)
+            ),
+            message(KeepMobileException.DkgTimedOut(listOf(2u, 3u), listOf(3u), sendIncomplete = false, othersMayHaveFinished = true))
+        )
+    }
+
     // Nobody is missing, so only this phone's own send can have failed.
     @Test
     fun aTimeoutWithNobodyMissingIsAboutThisPhone() {
@@ -144,6 +158,20 @@ class DkgFailureTest {
         assertTrue(message(KeepMobileException.DkgCanceled(false)).contains(text(R.string.create_group_failed_nothing_created)))
     }
 
+    @Test
+    fun aMismatchedConfirmationSaysTheOthersMayHaveTheGroup() {
+        val mismatch = KeepMobileException.DkgTranscriptMismatch(3u)
+        assertTrue(dkgOthersMayHaveGroup(mismatch))
+        assertEquals(
+            paragraphs(
+                text(R.string.create_group_failed_mismatch),
+                text(R.string.create_group_failed_others_may_have_it, "Family Wallet"),
+                text(R.string.create_group_failed_new_codes)
+            ),
+            message(mismatch)
+        )
+    }
+
     // A kept share means the group is good, whatever the error, so nothing may say to remove it.
     @Test
     fun aKeptShareIsToBeRecoveredWhateverFailed() {
@@ -190,6 +218,10 @@ class DkgFailureTest {
         assertEquals(DkgFailureStage.STARTED, dkgFailureStage(storage, started = true, shareWaits = false))
         assertEquals(DkgFailureStage.SHARE_UNKNOWN, dkgFailureStage(storage, started = true, shareWaits = null))
         assertEquals(DkgFailureStage.STARTED, dkgFailureStage(timedOut, started = true, shareWaits = null))
+        assertEquals(
+            DkgFailureStage.STARTED,
+            dkgFailureStage(KeepMobileException.DkgTranscriptMismatch(3u), started = true, shareWaits = null)
+        )
         assertEquals(text(R.string.create_group_failed_share_unknown), message(storage, DkgFailureStage.SHARE_UNKNOWN))
         assertFalse(dkgCanRetry(KeepMobileException.NetworkException("x"), DkgFailureStage.STARTED))
     }

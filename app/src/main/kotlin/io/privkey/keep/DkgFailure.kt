@@ -73,6 +73,7 @@ private fun endsWithoutShare(e: Exception) = e is KeepMobileException.DkgVersion
     e is KeepMobileException.DkgTimedOut ||
     e is KeepMobileException.DkgCanceled ||
     e is KeepMobileException.DkgAbortedAfterConfirming ||
+    e is KeepMobileException.DkgTranscriptMismatch ||
     e is KeepMobileException.DkgRelayConnectionFailed
 
 /** Whether the same codes can work on another try. Any other error before the start would only repeat. */
@@ -86,6 +87,7 @@ internal fun dkgOthersMayHaveGroup(e: Exception) = when (e) {
     is KeepMobileException.DkgTimedOut -> e.othersMayHaveFinished
     is KeepMobileException.DkgCanceled -> e.othersMayHaveFinished
     is KeepMobileException.DkgAbortedAfterConfirming -> true
+    is KeepMobileException.DkgTranscriptMismatch -> true
     else -> false
 }
 
@@ -113,9 +115,15 @@ internal fun dkgFailureMessage(context: Context, e: Exception, stage: DkgFailure
             listOf(text(R.string.create_group_failed_legacy, names(listOf(e.participant))), outcome())
         is KeepMobileException.DkgTimedOut -> {
             val silent = e.missing - e.refused.toSet()
+            // Once confirming, a relay replaying an old confirmation gets an honest device refused.
+            val refused = if (e.othersMayHaveFinished) {
+                R.string.create_group_failed_confirmation_refused
+            } else {
+                R.string.create_group_failed_refused
+            }
             listOfNotNull(
                 text(R.string.create_group_failed_missing, names(silent)).takeIf { silent.isNotEmpty() },
-                text(R.string.create_group_failed_refused, names(e.refused)).takeIf { e.refused.isNotEmpty() },
+                text(refused, names(e.refused)).takeIf { e.refused.isNotEmpty() },
                 text(R.string.create_group_failed_not_sent).takeIf { e.sendIncomplete || e.missing.isEmpty() },
                 outcome()
             )
@@ -123,6 +131,7 @@ internal fun dkgFailureMessage(context: Context, e: Exception, stage: DkgFailure
         is KeepMobileException.DkgCanceled ->
             listOf(text(R.string.create_group_failed_canceled), outcome())
         is KeepMobileException.DkgAbortedAfterConfirming -> listOf(text(R.string.create_group_failed_not_saved, config.groupName))
+        is KeepMobileException.DkgTranscriptMismatch -> listOf(text(R.string.create_group_failed_mismatch), outcome())
         is KeepMobileException.DkgRelayConnectionFailed ->
             listOf(text(R.string.create_group_failed_connection), outcome())
         is KeepMobileException.NetworkException -> listOf(text(R.string.create_group_failed_relay_refused))
