@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.privkey.keep.R
@@ -25,6 +26,7 @@ import io.privkey.keep.nip55.question
 import io.privkey.keep.nip55.sensitiveKindWarning
 import io.privkey.keep.nip55.shownContent
 import io.privkey.keep.nip55.shownHttp
+import io.privkey.keep.nip55.shownLength
 import io.privkey.keep.ui.components.ApprovalButtons
 import io.privkey.keep.ui.components.ApprovalCaller
 import io.privkey.keep.ui.components.ApprovalDurationPicker
@@ -169,7 +171,13 @@ private fun RemoteRequestCard(
             if (asked.isEmpty()) {
                 DetailRow(stringResource(R.string.connections_nip46_asks_for), stringResource(R.string.connections_nostrconnect_default_permissions), MaterialTheme.typography.bodyMedium)
             } else {
-                ExpandableText(stringResource(R.string.connections_nip46_asks_for), remember(asked) { shownContent(asked) }, COLLAPSED_LINES)
+                val leftOut = asked.length - shownLength(asked)
+                ExpandableText(
+                    stringResource(R.string.connections_nip46_asks_for),
+                    remember(asked) { shownContent(asked) },
+                    COLLAPSED_LINES,
+                    if (leftOut > 0) pluralStringResource(R.plurals.connections_nip55_content_left_out, leftOut, leftOut) else null
+                )
             }
         }
 

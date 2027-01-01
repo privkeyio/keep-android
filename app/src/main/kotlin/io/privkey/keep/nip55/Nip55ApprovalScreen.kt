@@ -136,7 +136,7 @@ private const val MAX_RELAY_HOST = 260
 private const val BATCH_LINES = 2
 
 // Never half of a character that takes two.
-private fun shownLength(content: String, limit: Int = MAX_SHOWN_CONTENT): Int = when {
+internal fun shownLength(content: String, limit: Int = MAX_SHOWN_CONTENT): Int = when {
     content.length <= limit -> content.length
     content[limit - 1].isHighSurrogate() -> limit - 1
     else -> limit

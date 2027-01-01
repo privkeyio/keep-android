@@ -1,6 +1,7 @@
 package io.privkey.keep.nip46
 
 import android.content.Intent
+import android.view.accessibility.AccessibilityEvent
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredSize
@@ -174,6 +175,13 @@ class RemoteApprovalScreenTest {
     }
 
     @Test
+    fun aConnectionAskingForTooMuchToShow_saysHowMuchIsLeftOut() {
+        show(method = "connect", kind = null, content = null, permissions = "a".repeat(10_000) + ",secret")
+        compose.onNodeWithText(context.resources.getQuantityString(R.plurals.connections_nip55_content_left_out, 7, 7))
+            .performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
     fun aConnectionNamingNothing_saysSo() {
         show(method = "connect", kind = null, content = null, permissions = " , ")
         isThere(R.string.connections_nostrconnect_default_permissions)
@@ -223,15 +231,39 @@ class RemoteApprovalScreenTest {
         assertEquals("get_public_key", granted)
     }
 
-    @Test
-    fun aRequestNoLongerWaiting_closesWhenItIsReturnedTo() {
-        val id = "returned-to"
+    /** Puts a request in the bunker's queue and returns the intent that opens it. */
+    private fun waiting(id: String): Intent {
         val request = BunkerApprovalRequest(
             appPubkey = app, appName = "Damus", method = "sign_event", eventKind = 1u, eventContent = "gm",
             requestedPermissions = null, httpAuth = null
         )
         assertTrue(BunkerService.addPendingApproval(id, PendingApproval(request, account = account) {}))
-        val intent = Intent(context, Nip46ApprovalActivity::class.java).putExtra(Nip46ApprovalActivity.EXTRA_REQUEST_ID, id)
+        return Intent(context, Nip46ApprovalActivity::class.java).putExtra(Nip46ApprovalActivity.EXTRA_REQUEST_ID, id)
+    }
+
+    @Test
+    fun aRequestThatTimesOutOnTheScreen_closesAndSaysWhy() {
+        val id = "timed-out"
+        ActivityScenario.launch<Nip46ApprovalActivity>(waiting(id)).use { scenario ->
+            // Not a copy of the first intent, which the scenario told to start a new task.
+            val timeout = Intent(context, Nip46ApprovalActivity::class.java)
+                .putExtra(Nip46ApprovalActivity.EXTRA_REQUEST_ID, id)
+                .putExtra(Nip46ApprovalActivity.EXTRA_TIMEOUT, true)
+            val expired = text(R.string.connections_nip46_expired)
+            // A toast is announced as an event, and is the only window that raises this kind.
+            val _ = InstrumentationRegistry.getInstrumentation().uiAutomation.executeAndWaitForEvent(
+                { scenario.onActivity { it.startActivity(timeout) } },
+                { it.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED && expired in it.text.map(CharSequence::toString) },
+                10_000
+            )
+            compose.waitUntil(10_000) { runCatching { scenario.state == Lifecycle.State.DESTROYED }.getOrDefault(false) }
+        }
+    }
+
+    @Test
+    fun aRequestNoLongerWaiting_closesWhenItIsReturnedTo() {
+        val id = "returned-to"
+        val intent = waiting(id)
         ActivityScenario.launch<Nip46ApprovalActivity>(intent).use { scenario ->
             scenario.onActivity { assertFalse(it.isFinishing) }
             compose.waitUntil(10_000) { compose.onAllNodesWithText(truncateStr(npub, 12u, 8u)).fetchSemanticsNodes().isNotEmpty() }

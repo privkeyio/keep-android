@@ -234,6 +234,7 @@ class Nip46ApprovalActivity : FragmentActivity() {
         val isTimeout = intent.getBooleanExtra(EXTRA_TIMEOUT, false)
 
         if (isTimeout && newRequestId == requestId) {
+            sayExpired()
             respond(false, null)
             return
         }
