@@ -71,6 +71,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.UUID
 import javax.crypto.Cipher
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 private const val TAG = "KeepMobileApp"
 // Used only when the saved FROST relay list is empty or unreadable. coracle carries
@@ -96,9 +98,7 @@ class KeepMobileApp : Application() {
     private var pinStore: PinStore? = null
     private var biometricTimeoutStore: BiometricTimeoutStore? = null
     private var onboardingStore: OnboardingStore? = null
-    // Volatile for the same reason as keepMobile: the provider's gate reads it on
-    // a binder thread, and it is what incidentally refuses requests that arrive
-    // while onCreate is still running.
+    // Volatile for the same reason as keepMobile: the provider reads it on a binder thread.
     @Volatile
     private var nip55Handler: Nip55Handler? = null
     @Volatile
@@ -123,6 +123,7 @@ class KeepMobileApp : Application() {
     private var connectionJob: Job? = null
     private var reconnectJob: Job? = null
     private val initMutex = Mutex()
+    private val started = CountDownLatch(1)
     private val initDispatcher = Dispatchers.IO.limitedParallelism(1)
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val bunkerToggleDispatcher = Dispatchers.Default.limitedParallelism(1)
@@ -146,13 +147,23 @@ class KeepMobileApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        initializeKeepMobile()
-        initializePermissionStore()
-        initializeNetworkMonitoring()
-        initializeForegroundService()
-        initializeNotifications()
-        initializeBunkerService()
+        try {
+            initializeKeepMobile()
+            initializePermissionStore()
+            initializeNetworkMonitoring()
+            initializeForegroundService()
+            initializeNotifications()
+            initializeBunkerService()
+        } finally {
+            started.countDown()
+        }
     }
+
+    /**
+     * Whether [onCreate] finished within [timeoutMs]. Android lets other apps query a content
+     * provider before it has run, so the request that starts Keep arrives while this is still going.
+     */
+    internal fun awaitStarted(timeoutMs: Long): Boolean = started.await(timeoutMs, TimeUnit.MILLISECONDS)
 
     private fun initializeKeepMobile() {
         runCatching {
@@ -322,7 +333,9 @@ class KeepMobileApp : Application() {
 
     private fun initializeForegroundService() {
         if (foregroundServiceStore?.isEnabled() == true) {
-            KeepAliveService.start(this)
+            // Android can refuse this when another app's request is what started Keep.
+            runCatching { KeepAliveService.start(this) }
+                .onFailure { e -> if (BuildConfig.DEBUG) Log.e(TAG, "Failed to start KeepAliveService: ${e::class.simpleName}", e) }
         }
     }
 
