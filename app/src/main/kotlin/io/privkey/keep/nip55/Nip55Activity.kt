@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.util.Log
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.annotation.VisibleForTesting
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
@@ -53,6 +54,9 @@ class Nip55Activity : FragmentActivity() {
     private var callerVerificationStore: CallerVerificationStore? = null
     private var request: Nip55Request? = null
     private var requestId: String? = null
+    // The account active when the first request arrived, which alone may answer.
+    private var account: String? = null
+    private var accountKnown = false
     private var callerPackage: String? = null
     private var callerVerified: Boolean = false
     private var callerSignatureHash: String? = null
@@ -114,8 +118,14 @@ class Nip55Activity : FragmentActivity() {
 
     private class PreApproveFailedException : Exception()
 
+    private class AccountChangedException : Exception()
+
+    // The core signs with whichever account is active when it is called.
+    private fun accountChanged() = AppSignPolicyOverrides.activeAccount() != account
+
     companion object {
         private const val TAG = "Nip55Activity"
+        private const val STATE_ACCOUNT = "account"
         private val signingDispatcher = Dispatchers.Default.limitedParallelism(1)
         private const val REMINDER_DELAY_MS = 1_500L
         private val LEAVING_REASONS = setOf("homekey", "recentapps")
@@ -150,7 +160,17 @@ class Nip55Activity : FragmentActivity() {
         @Suppress("DEPRECATION")
         val closing = IntentFilter(Intent.ACTION_CLOSE_SYSTEM_DIALOGS)
         val _ = ContextCompat.registerReceiver(this, leaving, closing, ContextCompat.RECEIVER_NOT_EXPORTED)
+        // Android can destroy a waiting approval and bring it back after a switch.
+        if (savedInstanceState?.containsKey(STATE_ACCOUNT) == true) {
+            account = savedInstanceState.getString(STATE_ACCOUNT)
+            accountKnown = true
+        }
         handleIntent(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (accountKnown) outState.putString(STATE_ACCOUNT, account)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -199,7 +219,10 @@ class Nip55Activity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         leftByUser = false
-        if (keepApp?.isSigningKilled() == true) finishWithError("signing_disabled")
+        if (keepApp?.isSigningKilled() == true) return finishWithError("signing_disabled")
+        if (gate.pending.isEmpty() || !gate.admitsAction) return
+        if (pinStore?.requiresAuthentication() == true) return finishWithError("locked")
+        if (accountChanged()) finishWithError("account_changed")
     }
 
     private fun handleIntent(intent: Intent) {
@@ -244,6 +267,13 @@ class Nip55Activity : FragmentActivity() {
 
         val parsed = parseRequest(intent, uriStr) ?: return finishWithError("Invalid request")
         val parsedId = rawId?.takeIf { it.isNotBlank() } ?: parsed.id
+
+        if (!accountKnown) {
+            account = AppSignPolicyOverrides.activeAccount()
+            accountKnown = true
+        } else if (accountChanged()) {
+            return finishWithError("account_changed")
+        }
 
         // Accumulate only same-caller operation requests (never get_public_key) up to
         // the cap.
@@ -520,6 +550,9 @@ class Nip55Activity : FragmentActivity() {
         if (keepApp?.isSigningKilled() == true) {
             return finishWithError("signing_disabled")
         }
+        // Keep can lock, or another account become active, while the request is open.
+        if (pinStore?.requiresAuthentication() == true) return finishWithError("locked")
+        if (accountChanged()) return finishWithError("account_changed")
         // Lock in the decision and act on exactly the snapshot the user saw. commit()
         // locks the batch after the kill-switch check and returns the displayed set;
         // rebind the caller to the one displayed with it before any grant/trust/sign.
@@ -680,6 +713,12 @@ class Nip55Activity : FragmentActivity() {
                             responses.add(response.copy(id = item.requestId))
                         }
                         .onFailure { e ->
+                            if (e is AccountChangedException) {
+                                // The log is already the next account's, which was not asked.
+                                explainRefusal("account_changed")
+                                responses.add(Nip55Response(result = "", event = null, error = "request_failed", id = item.requestId, rejected = true))
+                                return@onFailure
+                            }
                             val action = when {
                                 e is PreApproveFailedException -> "preapprove_failed"
                                 mapExceptionToError(e) == "signing_disabled" -> "signing_disabled"
@@ -709,6 +748,7 @@ class Nip55Activity : FragmentActivity() {
     ): Result<Nip55Response> = withContext(signingDispatcher) {
         cipherKey?.let { keystoreStorage?.setRequestIdContext(it) }
         try {
+            if (accountChanged()) return@withContext Result.failure(AccountChangedException())
             val km = currentApp?.getKeepMobile()
             if (req.requestType == Nip55RequestType.SIGN_EVENT && km != null) {
                 val preApprove = runCatching { km.preApproveNostrEvent(req.content) }
@@ -717,7 +757,8 @@ class Nip55Activity : FragmentActivity() {
                     return@withContext Result.failure<Nip55Response>(PreApproveFailedException())
                 }
             }
-            runCatching { nip55Handler.handleRequest(req, callerId) }
+            // Checked again, as a switch can land while the core is answering.
+            runCatching { nip55Handler.handleRequest(req, callerId).also { if (accountChanged()) throw AccountChangedException() } }
         } finally {
             keystoreStorage?.clearRequestIdContext()
         }
@@ -905,6 +946,7 @@ class Nip55Activity : FragmentActivity() {
     private fun mapErrorToUserMessage(error: String): String = when (error) {
         "signing_disabled" -> KILL_SWITCH_MESSAGE
         "locked" -> "Keep is locked, please unlock it first"
+        "account_changed" -> "The active account in Keep changed, please try again"
         "unknown_caller" -> "Request from unverified app"
         "store_unavailable" -> STORE_UNAVAILABLE_MESSAGE
         "Storage unavailable" -> "Key storage is not available"
@@ -925,6 +967,7 @@ class Nip55Activity : FragmentActivity() {
     }
 
     private fun mapExceptionToError(e: Throwable): String = when (e) {
+        is AccountChangedException -> "account_changed"
         is KeepMobileException.RateLimited -> "rate_limited"
         is KeepMobileException.NotInitialized -> "not_initialized"
         is KeepMobileException.PubkeyMismatch -> "pubkey_mismatch"
@@ -939,9 +982,11 @@ class Nip55Activity : FragmentActivity() {
         // Re-entry guard: mirrors handleApprove so neither path can run twice or
         // after the other has already committed.
         if (!gate.admitsAction) return
+        // Refused all the same, but not saved past the lock or for an account that was not asked.
+        val save = pinStore?.requiresAuthentication() != true && !accountChanged()
         val shown = gate.commit() ?: return
         rebindDisplayedCaller()
-        if (shown.size > 1) return handleRejectBatch(duration, shown)
+        if (shown.size > 1) return handleRejectBatch(duration, shown, save)
         shown.firstOrNull()?.let {
             request = it.request
             requestId = it.requestId
@@ -953,7 +998,7 @@ class Nip55Activity : FragmentActivity() {
         val eventKind = req.eventKind()
 
         lifecycleScope.launch {
-            if (store != null && callerId != null) {
+            if (save && store != null && callerId != null) {
                 // Persist the deny at the same relay scope a grant would use (host or "*"
                 // for kind-22242), so a remembered reject is consulted by the same lookup
                 // and replaces any matching ALLOW row.
@@ -965,13 +1010,13 @@ class Nip55Activity : FragmentActivity() {
         }
     }
 
-    private fun handleRejectBatch(duration: PermissionDuration, items: List<PendingNip55Request>) {
+    private fun handleRejectBatch(duration: PermissionDuration, items: List<PendingNip55Request>, save: Boolean) {
         val callerId = callerPackage
         val store = permissionStore
         val nip55Handler = handler
 
         lifecycleScope.launch {
-            if (store != null && callerId != null) {
+            if (save && store != null && callerId != null) {
                 items.forEach { item ->
                     val eventKind = item.request.eventKind()
                     // Mirror the batch grant default (specific relay) so a batch reject for
@@ -1051,11 +1096,24 @@ class Nip55Activity : FragmentActivity() {
         finish()
     }
 
+    // An open approval would otherwise just vanish. Silent for one that never opened, as any app
+    // or link can cause that.
+    private fun explainRefusal(error: String) {
+        if (gate.pending.isEmpty()) return
+        val text = when (error) {
+            "locked" -> R.string.connections_nip55_locked
+            "account_changed" -> R.string.connections_nip55_account_changed
+            else -> return
+        }
+        Toast.makeText(applicationContext, text, Toast.LENGTH_LONG).show()
+    }
+
     private fun finishWithError(error: String, userMessage: String? = null) {
         if (BuildConfig.DEBUG) {
             val idSuffix = requestId?.let { " (requestId=$it)" }.orEmpty()
             Log.e(TAG, "NIP-55 request failed: $error$idSuffix")
         }
+        explainRefusal(error)
         val resultIntent = Intent().apply {
             putExtra("error", userMessage ?: mapErrorToUserMessage(error))
         }
