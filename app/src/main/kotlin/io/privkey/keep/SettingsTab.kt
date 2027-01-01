@@ -61,13 +61,15 @@ internal fun SettingsTab(
     onClearLogsAndActivity: suspend () -> Unit
 ) {
     var networkFor by rememberSaveable { mutableStateOf<String?>(null) }
+    // Empty while there is a share but no readable account, whose network can still be set.
+    val networkKey = accountKey.orEmpty()
 
     // The network settings belong to an account, so they close with it and stay closed for the next.
     // Saved by account, as a switch can happen while another tab is open.
     LaunchedEffect(hasShare, accountKey) {
         if (!hasShare || (accountKey != null && networkFor != accountKey)) networkFor = null
     }
-    if (hasShare && accountKey != null && networkFor == accountKey) {
+    if (hasShare && networkFor == networkKey) {
         BackHandler { networkFor = null }
         KeepScreenScaffold(
             title = stringResource(R.string.settings_network_title),
@@ -149,7 +151,7 @@ internal fun SettingsTab(
                     subtitleColor = MaterialTheme.colorScheme.run { if (needsAttention) error else onSurfaceVariant },
                     value = relays?.takeUnless { relayConfigUnreadable }
                         ?.let { pluralStringResource(R.plurals.settings_network_relays, it.size, it.size) },
-                    onClick = { networkFor = accountKey }
+                    onClick = { networkFor = networkKey }
                 )
                 KeepRowDivider()
             }

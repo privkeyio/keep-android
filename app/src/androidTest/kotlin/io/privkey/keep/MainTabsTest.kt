@@ -206,7 +206,7 @@ class MainTabsTest {
         hasShare: () -> Boolean,
         unreadable: Boolean = false,
         held: List<String>? = emptyList(),
-        account: () -> String = { "a" },
+        account: () -> String? = { "a" },
         open: () -> Boolean = { true }
     ) =
         compose.setContent {
@@ -301,6 +301,17 @@ class MainTabsTest {
         open = true
         assertEquals(0, shown(text(R.string.connections_relays_title)))
         assertEquals(1, shown(text(R.string.settings_network_title)))
+    }
+
+    @Test
+    fun theNetworkPageOpensWithoutAReadableAccountAndClosesForOne() {
+        var account by mutableStateOf<String?>(null)
+        settings(hasShare = { true }, account = { account })
+        compose.onNodeWithText(text(R.string.settings_network_hint)).performScrollTo().performClick()
+        assertEquals(1, shown(text(R.string.connections_relays_title)))
+
+        account = "b"
+        assertEquals(0, shown(text(R.string.connections_relays_title)))
     }
 
     @Test
