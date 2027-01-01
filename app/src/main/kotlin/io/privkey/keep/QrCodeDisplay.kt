@@ -133,8 +133,7 @@ internal class SecureShareData(private val maxLength: Int) {
     fun isNotBlank(): Boolean = chars.isNotEmpty() && chars.any { !it.isWhitespace() }
 
     fun words(): List<String> =
-        if (chars.isEmpty()) emptyList()
-        else String(chars).trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        wordsAsCharArrays().map { word -> String(word).also { Arrays.fill(word, '\u0000') } }
 
     fun valueUnsafe(): String = String(chars)
 
@@ -509,6 +508,16 @@ internal fun setSecureScreen(context: Context, secure: Boolean) {
         return
     }
     if (secure) SecureScreenManager.acquire(activity) else SecureScreenManager.release(activity)
+}
+
+/** Keeps the screen out of screenshots and recordings while this is part of it. */
+@Composable
+internal fun BlockScreenshots() {
+    val context = LocalContext.current
+    DisposableEffect(context) {
+        setSecureScreen(context, true)
+        onDispose { setSecureScreen(context, false) }
+    }
 }
 
 @Composable

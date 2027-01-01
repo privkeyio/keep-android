@@ -119,16 +119,28 @@
     <string name="create_account_title">Konto erstellen</string>
     <string name="create_account_generating">Seed-Wörter werden generiert...</string>
     <string name="create_account_generate_error">Seed-Wörter konnten nicht generiert werden. Bitte erneut versuchen.</string>
-    <string name="create_account_generated_hint">Seed-Wörter erzeugt. Wähle einen Namen und fahre fort, um sie anzuzeigen.</string>
+    <string name="create_account_generated_hint">Der Name ist nur für dich. Danach zeigt Keep die 12 Wörter, mit denen du dieses Konto zurückholst.</string>
     <string name="create_account_key_name_label">Schlüsselname</string>
     <string name="create_account_default_key_name">Mobiler Schlüssel</string>
     <string name="create_account_seed_words_title">Seed-Wörter</string>
     <string name="create_account_copy_clipboard">In Zwischenablage kopieren</string>
     <string name="create_account_copy_dialog_title">Seed-Wörter kopieren?</string>
     <string name="create_account_copy_dialog_text">Deine Seed-Wörter werden in die Zwischenablage gelegt, wo andere Apps sie möglicherweise lesen können. Die Zwischenablage wird nach 10 Sekunden geleert.</string>
-    <string name="create_account_seed_warning">Notiere dir diese Wörter und bewahre sie sicher auf. Jeder, der diese Wörter hat, kann auf dein Konto zugreifen.</string>
+    <string name="create_account_seed_warning">Schreibe diese Wörter der Reihe nach auf und bewahre sie offline auf. Wenn du dieses Telefon verlierst, sind sie der einzige Weg zurück zu diesem Konto. Jeder, der sie hat, kann es benutzen.</string>
     <string name="create_account_saved_button">Ich habe meine Seed-Wörter gesichert</string>
-    <string name="create_account_confirm_prompt">Bestätige, dass du deine Seed-Wörter gesichert hast</string>
+    <string name="create_account_more_words">Restliche Wörter anzeigen</string>
+    <string name="create_account_new_words">Diese Wörter sind neu. Wörter aus einem früheren Versuch öffnen dieses Konto nicht.</string>
+    <string name="create_account_check_title">Wörter prüfen</string>
+    <string name="create_account_check_intro">Tippe auf die Wörter, die du aufgeschrieben hast.</string>
+    <string name="create_account_check_word">Wort <xliff:g id="position" example="4">%1$d</xliff:g></string>
+    <string name="create_account_check_wrong">Nicht richtig bei Wort <xliff:g id="positions" example="4, 9">%1$s</xliff:g>. Sieh dir deine Wörter noch einmal an und wiederhole die Prüfung.</string>
+    <string name="create_account_check_again">Wörter erneut anzeigen</string>
+    <string name="create_account_check_skip">Prüfung überspringen</string>
+    <string name="create_account_skip_title">Ohne Prüfung erstellen?</string>
+    <string name="create_account_skip_text">Wenn ein Wort fehlt oder falsch ist, verlierst du mit diesem Telefon auch das Konto. Du kannst die Wörter unter „Keys“ wieder ansehen.</string>
+    <string name="create_account_skip_confirm">Trotzdem erstellen</string>
+    <string name="create_account_ready_title">Dein Konto ist bereit</string>
+    <string name="create_account_next_step">Öffne eine Nostr-App auf diesem Telefon und wähle die Anmeldung mit einer Signatur-App.</string>
     <string name="create_account_success">Konto \'<xliff:g id="name" example="Mobile Key">%1$s</xliff:g>\' erfolgreich erstellt</string>
     <string name="create_account_biometric_invalidated">Biometrischer Schlüssel ungültig. Bitte Biometrie erneut einrichten.</string>
     <string name="create_account_biometric_unavailable">Biometrische Authentifizierung nicht verfügbar</string>

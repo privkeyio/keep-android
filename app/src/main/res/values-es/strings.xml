@@ -120,16 +120,28 @@
     <string name="create_account_title">Crear cuenta</string>
     <string name="create_account_generating">Generando palabras semilla...</string>
     <string name="create_account_generate_error">No se pudieron generar las palabras semilla. Inténtalo de nuevo.</string>
-    <string name="create_account_generated_hint">Palabras semilla generadas. Elige un nombre y continúa para verlas.</string>
+    <string name="create_account_generated_hint">El nombre es solo para ti. Después, Keep muestra las 12 palabras con las que recuperas esta cuenta.</string>
     <string name="create_account_key_name_label">Nombre de la clave</string>
     <string name="create_account_default_key_name">Clave móvil</string>
     <string name="create_account_seed_words_title">Palabras semilla</string>
     <string name="create_account_copy_clipboard">Copiar al portapapeles</string>
     <string name="create_account_copy_dialog_title">¿Copiar las palabras semilla?</string>
     <string name="create_account_copy_dialog_text">Tus palabras semilla se colocarán en el portapapeles, donde otras aplicaciones podrían leerlas. El portapapeles se borrará después de 10 segundos.</string>
-    <string name="create_account_seed_warning">Anota estas palabras y guárdalas en un lugar seguro. Cualquiera que las tenga podrá acceder a tu cuenta.</string>
+    <string name="create_account_seed_warning">Anota estas palabras en orden y guárdalas sin conexión. Si pierdes este teléfono, son la única forma de recuperar esta cuenta. Cualquiera que las tenga puede usarla.</string>
     <string name="create_account_saved_button">He guardado mis palabras semilla</string>
-    <string name="create_account_confirm_prompt">Confirma que has guardado tus palabras semilla</string>
+    <string name="create_account_more_words">Mostrar el resto de las palabras</string>
+    <string name="create_account_new_words">Estas palabras son nuevas. Las de un intento anterior no abren esta cuenta.</string>
+    <string name="create_account_check_title">Comprueba tus palabras</string>
+    <string name="create_account_check_intro">Toca las palabras que anotaste.</string>
+    <string name="create_account_check_word">Palabra <xliff:g id="position" example="4">%1$d</xliff:g></string>
+    <string name="create_account_check_wrong">No es correcto en la palabra <xliff:g id="positions" example="4, 9">%1$s</xliff:g>. Mira tus palabras otra vez y repite la comprobación.</string>
+    <string name="create_account_check_again">Mostrar las palabras otra vez</string>
+    <string name="create_account_check_skip">Omitir la comprobación</string>
+    <string name="create_account_skip_title">¿Crear sin comprobar?</string>
+    <string name="create_account_skip_text">Si falta una palabra o está mal, perder este teléfono significa perder la cuenta. Puedes volver a ver las palabras en Keys.</string>
+    <string name="create_account_skip_confirm">Crear de todos modos</string>
+    <string name="create_account_ready_title">Tu cuenta está lista</string>
+    <string name="create_account_next_step">Para usarla, abre una aplicación de Nostr en este teléfono y elige iniciar sesión con una aplicación de firma.</string>
     <string name="create_account_success">Cuenta \'<xliff:g id="name" example="Mobile Key">%1$s</xliff:g>\' creada correctamente</string>
     <string name="create_account_biometric_invalidated">Clave biométrica invalidada. Vuelve a registrar tus datos biométricos.</string>
     <string name="create_account_biometric_unavailable">La autenticación biométrica no está disponible</string>

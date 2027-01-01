@@ -273,13 +273,12 @@ class MainActivity : FragmentActivity() {
                         val safeSignPolicyStore = signPolicyStore ?: return@Surface
                         val safeOnboardingStore = onboardingStore ?: return@Surface
                         OnboardingScreen(
-                            signPolicyStore = safeSignPolicyStore,
-                            isPolicyUnset = app::isSignPolicyUnset,
+                            readPolicy = app::readSignPolicy,
                             onDone = { policy ->
                                 onboardingScope.launch {
                                     val saved = withContext(Dispatchers.IO) {
-                                        val selection = policy.toSelection()
-                                        val policySaved = globalPolicyAccess.withLock {
+                                        val policySaved = policy == null || globalPolicyAccess.withLock {
+                                            val selection = policy.toSelection()
                                             app.getManualPolicyChoice()?.choose(safeSignPolicyStore, selection)
                                                 ?: safeSignPolicyStore.setGlobalPolicy(selection)
                                         }

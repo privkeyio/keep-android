@@ -81,19 +81,19 @@ class SystemBackTest {
             compose.onAllNodes(hasText(context.getString(R.string.create_account_generated_hint)))
                 .fetchSemanticsNodes().isNotEmpty()
         }
-        val _ = tap(R.string.common_next)
-        val _ = tap(R.string.create_account_saved_button)
-        val _ = assertShown(R.string.create_account_confirm_prompt)
+        compose.onNodeWithText(context.getString(R.string.common_next)).performClick()
+        compose.onNodeWithText(context.getString(R.string.create_account_saved_button)).performClick()
+        val _ = assertShown(R.string.create_account_check_intro)
 
         state = ImportState.Importing
         compose.waitForIdle()
         pressBack()
-        val _ = assertShown(R.string.create_account_confirm_prompt)
+        val _ = assertShown(R.string.create_account_check_intro)
 
         state = ImportState.Idle
         compose.waitForIdle()
         pressBack()
-        val _ = assertShown(R.string.create_account_saved_button)
+        val _ = assertShown(R.string.create_account_seed_warning)
         pressBack()
         val _ = assertShown(R.string.create_account_generated_hint)
         assertEquals(0, dismissals)
