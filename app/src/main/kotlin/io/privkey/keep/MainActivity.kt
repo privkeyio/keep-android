@@ -357,7 +357,6 @@ class MainActivity : FragmentActivity() {
                             onBunkerServiceChanged = { account, enabled ->
                                 app.updateBunkerService(account, enabled)
                             },
-                            onReconnectRelays = { app.reconnectRelays() },
                             onSaveProxyConfig = app::saveProxyConfig,
                             onReplaceCertificatePins = app::replaceCertificatePins,
                             onHeldRelays = app::heldRelays,
@@ -521,7 +520,6 @@ fun MainScreen(
     onAutoStartChanged: (Boolean) -> Unit = {},
     onForegroundServiceChanged: (Boolean) -> Unit = {},
     onBunkerServiceChanged: (account: String?, enabled: Boolean) -> Unit = { _, _ -> },
-    onReconnectRelays: () -> Unit = {},
     onSaveProxyConfig: (ProxyConfigInfo) -> Unit,
     onReplaceCertificatePins: (String, String) -> Boolean = { _, _ -> false },
     onHeldRelays: () -> List<String>? = { null },
@@ -529,7 +527,7 @@ fun MainScreen(
     onClearAllCertificatePins: () -> Unit = {},
     onStageCertificatePin: (String, String) -> Boolean = { _, _ -> false },
     onRemoveCertificatePin: (String, String) -> CertPinRemoval? = { _, _ -> null },
-    onDismissPinMismatch: () -> Unit = {},
+    onDismissPinMismatch: (hostname: String) -> Unit = {},
     onAccountSwitched: suspend () -> Unit = {},
     onShareActivated: suspend () -> Unit = {},
     approverController: () -> ApproverController? = { null },
@@ -814,10 +812,37 @@ fun MainScreen(
 
     LaunchedEffect(Unit) { refreshCertificatePins() }
 
+    fun connectRelays() {
+        coroutineScope.launch {
+            connectWithBiometric(
+                getCipher = {
+                    requireBiometricReady()
+                    withContext(Dispatchers.IO) { getShareAwareCipher(storage) }
+                },
+                cipherUnavailableMessage = appContext.getString(R.string.main_init_encryption_failed),
+                authenticate = { cipher, onAuthed ->
+                    onBiometricRequest(
+                        appContext.getString(R.string.main_connect_relays_title),
+                        appContext.getString(R.string.main_connect_relays_subtitle),
+                        cipher,
+                        onAuthed
+                    )
+                },
+                connect = onConnect,
+                onError = { Toast.makeText(appContext, it, Toast.LENGTH_LONG).show() }
+            )
+        }
+    }
+
+    fun reconnectIfPossible() {
+        if (canConnectRelays(hasShare, relays)) connectRelays()
+    }
+
     suspend fun afterPinTrust(hostname: String, trusted: Boolean) {
         refreshCertificatePins()
         if (trusted) {
-            onReconnectRelays()
+            onDismissPinMismatch(hostname)
+            reconnectIfPossible()
         } else {
             Toast.makeText(
                 appContext,
@@ -1854,14 +1879,11 @@ fun MainScreen(
                     afterPinTrust(pinMismatchInfo.hostname, trusted)
                 }
             },
-            onDismiss = onDismissPinMismatch
+            onDismiss = { onDismissPinMismatch(pinMismatchInfo.hostname) }
         )
     }
 
     val biometricUnavailableMessage = stringResource(R.string.main_biometric_unavailable)
-    val initEncryptionFailedMessage = stringResource(R.string.main_init_encryption_failed)
-    val connectRelaysTitle = stringResource(R.string.main_connect_relays_title)
-    val connectRelaysSubtitle = stringResource(R.string.main_connect_relays_subtitle)
 
     val pendingDkgRecoverTitle = stringResource(R.string.main_pending_dkg_recover_title)
     val pendingDkgRecoverSubtitle = stringResource(R.string.main_pending_dkg_recover_subtitle)
@@ -2128,26 +2150,7 @@ fun MainScreen(
                     onCreateAccount = { showCreateAccountScreen = true },
                     onRecoverMnemonic = { showMnemonicRecoveryScreen = true },
                     onCreateGroup = { showCreateGroupScreen = true },
-                    onConnect = {
-                        coroutineScope.launch {
-                            val cipher = try {
-                                requireBiometricReady()
-                                withContext(Dispatchers.IO) {
-                                    getShareAwareCipher(storage)
-                                }
-                            } catch (e: BiometricHelper.BiometricNotReadyException) {
-                                Toast.makeText(appContext, e.message ?: biometricUnavailableMessage, Toast.LENGTH_LONG).show()
-                                return@launch
-                            }
-                            if (cipher == null) {
-                                Toast.makeText(appContext, initEncryptionFailedMessage, Toast.LENGTH_SHORT).show()
-                                return@launch
-                            }
-                            onBiometricRequest(connectRelaysTitle, connectRelaysSubtitle, cipher) { authedCipher ->
-                                authedCipher?.let { onConnect(it) { _, _ -> } }
-                            }
-                        }
-                    },
+                    onConnect = ::connectRelays,
                     onKillSwitchToggle = handleKillSwitchToggle
                 )
             }
@@ -2301,7 +2304,9 @@ fun MainScreen(
                             appContext.getString(R.string.settings_cert_pins_trust_dialog_text, hostname),
                             appContext.getString(R.string.settings_cert_pins_trust_next),
                         ) {
-                            afterPinTrust(hostname, withContext(Dispatchers.IO) { onReleaseCertificatePinHold(hostname) } != null)
+                            // The list holds relay URLs; a warning names the host the core returns.
+                            val released = withContext(Dispatchers.IO) { onReleaseCertificatePinHold(hostname) }
+                            afterPinTrust(released ?: hostname, released != null)
                         }
                     },
                     onClearAllPins = {
@@ -2321,7 +2326,7 @@ fun MainScreen(
                             }
                             proxyEnabled = true
                             proxyPort = port
-                            if (isConnected) onReconnectRelays()
+                            if (isConnected) reconnectIfPossible()
                         }
                     },
                     onProxyDeactivate = {
@@ -2330,7 +2335,7 @@ fun MainScreen(
                                 onSaveProxyConfig(ProxyConfigInfo(false, proxyPort.toUShort()))
                             }
                             proxyEnabled = false
-                            if (isConnected) onReconnectRelays()
+                            if (isConnected) reconnectIfPossible()
                         }
                     },
                     onAutoStartToggle = { newValue ->
