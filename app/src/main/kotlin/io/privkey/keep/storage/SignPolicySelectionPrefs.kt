@@ -50,9 +50,6 @@ class SignPolicySelectionPrefs(context: Context) : SignPolicySelectionStorage {
     /** The stored global policy, telling an unreadable one from one never set. */
     fun readGlobalPolicy(): StorageRead = load(GLOBAL_POLICY_KEY)
 
-    /** Whether no global policy was ever stored, which the core reports as Manual. */
-    fun isGlobalPolicyUnset(): Boolean = load(GLOBAL_POLICY_KEY) == StorageRead.Absent
-
     // Both writes return the platform's own durable-write result. Reporting
     // whether the call threw would say nothing, since a commit can return false
     // without raising, and the core treats an unconfirmed write as indeterminate

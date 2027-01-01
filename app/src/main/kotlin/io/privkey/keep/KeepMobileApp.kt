@@ -492,8 +492,9 @@ class KeepMobileApp : Application() {
 
     fun getManualPolicyChoice(): ManualPolicyChoice? = manualPolicyChoice
 
-    /** False when a policy is stored but cannot be read, which the core treats as Manual. */
-    fun isSignPolicyUnset(): Boolean = signPolicyPrefs?.isGlobalPolicyUnset() == true
+    /** The saved policy. One whose save failed is unavailable, as it may only be in memory. */
+    fun readSignPolicy(): StorageRead =
+        signPolicyPrefs?.takeUnless { manualPolicyChoice?.unconfirmed == true }?.readGlobalPolicy() ?: StorageRead.Unavailable
 
     internal fun approvalScreenShows(screen: Any, callerPackage: String, type: Nip55RequestType, content: String) {
         unansweredRequests.screenShows(screen, callerPackage, type, content)

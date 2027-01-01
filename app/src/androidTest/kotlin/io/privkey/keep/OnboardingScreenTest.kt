@@ -1,11 +1,15 @@
 package io.privkey.keep
 
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
-import androidx.compose.ui.test.isSelected
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -14,32 +18,21 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.privkey.keep.storage.SignPolicy
 import io.privkey.keep.storage.SignPolicySelectionPrefs
 import io.privkey.keep.storage.corruptExistingValue
-import io.privkey.keep.storage.toSignPolicy
 import io.privkey.keep.ui.theme.KeepAndroidTheme
 import io.privkey.keep.uniffi.SignPolicySelection
-import io.privkey.keep.uniffi.SignPolicySelectionStorage
 import io.privkey.keep.uniffi.SignPolicyStore
 import io.privkey.keep.uniffi.StorageRead
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Onboarding hoists persistence to its caller: selecting an option only moves the
- * selection, and the chosen policy is reported once via `onDone`. This guards the
- * regression where tapping an option immediately committed the global signing
- * policy, so merely reading the least-secure "Auto" option applied it.
- *
- * The screen scrolls, so every interaction scrolls its target into view first.
- * Each test also asserts the tap landed, otherwise a no-op click would satisfy
- * the "nothing was persisted" assertions vacuously.
+ * Onboarding asks for a policy only when none is saved, and leaves saving it to its caller. The
+ * screen reports the choice once through `onDone` and writes nothing itself.
  */
 @RunWith(AndroidJUnit4::class)
 class OnboardingScreenTest {
@@ -51,6 +44,8 @@ class OnboardingScreenTest {
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private lateinit var signPolicyStore: SignPolicyStore
+    private val reported = mutableListOf<SignPolicy?>()
+    private var read: () -> StorageRead = { SignPolicySelectionPrefs(context).readGlobalPolicy() }
 
     @Before
     fun setup() {
@@ -68,133 +63,158 @@ class OnboardingScreenTest {
         context.deleteSharedPreferences(SIGN_POLICY_SELECTION_PREFS)
     }
 
-    private fun setContent(store: SignPolicyStore = signPolicyStore, onDone: (SignPolicy) -> Unit) {
-        compose.setContent {
-            KeepAndroidTheme {
-                OnboardingScreen(
-                    store,
-                    { SignPolicySelectionPrefs(context).isGlobalPolicyUnset() },
-                    onDone = onDone
-                )
-            }
-        }
+    @Composable
+    private fun Screen() = KeepAndroidTheme {
+        OnboardingScreen({ read() }, onDone = { reported += it })
+    }
+
+    private fun option(title: Int) = compose.onNode(isSelectable() and hasText(context.getString(title)))
+
+    private fun tap(text: Int) {
+        compose.onNodeWithText(context.getString(text)).performClick()
         compose.waitForIdle()
     }
 
-    /**
-     * The selectable card for the option titled exactly [title]. `Modifier.selectable`
-     * merges its descendants, so the card node carries the title and description text
-     * itself; [hasText] matches a whole entry, so the title never matches the body copy.
-     */
-    private fun optionCard(title: String) =
-        compose.onNode(isSelectable() and hasText(title))
-
-    private fun countingStore(loads: AtomicInteger): SignPolicyStore {
-        val prefs = SignPolicySelectionPrefs(context)
-        return SignPolicyStore(object : SignPolicySelectionStorage by prefs {
-            override fun load(key: String): StorageRead = prefs.load(key).also { loads.incrementAndGet() }
-        })
-    }
-
-    // The policy is read off the main thread, and what it does to the selection shows a moment later.
-    private fun awaitPolicyLoad(loads: AtomicInteger, before: Int = 0) {
-        compose.waitUntil(10_000) { loads.get() > before }
-        Thread.sleep(300)
-        compose.waitForIdle()
-    }
-
-    private fun selectAuto() {
-        val auto = optionCard(context.getString(R.string.sign_policy_auto))
-        auto.performScrollTo().performClick()
-        compose.waitForIdle()
-        auto.assertIsSelected()
-    }
-
-    @Test
-    fun aFreshInstallStartsOnBasicWithoutSavingIt() {
-        assertTrue(SignPolicySelectionPrefs(context).isGlobalPolicyUnset())
-        setContent {}
-
+    private fun getStarted() {
+        tap(R.string.onboarding_get_started)
         compose.waitUntil(10_000) {
-            compose.onAllNodes(isSelected() and hasText(context.getString(R.string.sign_policy_basic)))
-                .fetchSemanticsNodes().isNotEmpty()
+            reported.isNotEmpty() ||
+                compose.onAllNodesWithText(context.getString(R.string.onboarding_continue)).fetchSemanticsNodes().isNotEmpty()
         }
-        assertTrue(SignPolicySelectionPrefs(context).isGlobalPolicyUnset())
+    }
+
+    private fun assertNothingSaved() =
+        assertEquals(StorageRead.Absent, SignPolicySelectionPrefs(context).readGlobalPolicy())
+
+    @Test
+    fun aFreshInstallIsOfferedBasicAndSavesNothingItself() {
+        compose.setContent { Screen() }
+        getStarted()
+
+        option(R.string.sign_policy_basic).assertIsSelected()
+        option(R.string.sign_policy_auto).assertDoesNotExist()
+        assertTrue(reported.isEmpty())
+
+        tap(R.string.onboarding_continue)
+        assertEquals(listOf<SignPolicy?>(SignPolicy.BASIC), reported)
+        assertNothingSaved()
     }
 
     @Test
-    fun aStoredManualStaysSelected() {
-        assertTrue(signPolicyStore.setGlobalPolicy(SignPolicySelection.MANUAL))
-        assertFalse(SignPolicySelectionPrefs(context).isGlobalPolicyUnset())
-        val loads = AtomicInteger()
-        setContent(countingStore(loads)) {}
-        awaitPolicyLoad(loads)
+    fun choosingManualReportsManualOnlyWhenConfirmed() {
+        compose.setContent { Screen() }
+        getStarted()
 
-        optionCard(context.getString(R.string.sign_policy_manual)).performScrollTo().assertIsSelected()
+        option(R.string.sign_policy_manual).performScrollTo().performClick().assertIsSelected()
+        assertTrue(reported.isEmpty())
+        assertNothingSaved()
+
+        tap(R.string.onboarding_continue)
+        assertEquals(listOf<SignPolicy?>(SignPolicy.MANUAL), reported)
     }
 
     @Test
-    fun aPolicyThatCannotBeReadStaysOnManual() {
+    fun aSavedPolicyIsNotAskedAboutAgain() {
+        assertTrue(signPolicyStore.setGlobalPolicy(SignPolicySelection.AUTO))
+        compose.setContent { Screen() }
+        getStarted()
+
+        assertEquals(listOf<SignPolicy?>(null), reported)
+        assertEquals(SignPolicySelection.AUTO, signPolicyStore.globalPolicy())
+    }
+
+    @Test
+    fun aPolicyThatCannotBeReadStartsOnManual() {
         assertTrue(signPolicyStore.setGlobalPolicy(SignPolicySelection.AUTO))
         corruptExistingValue(context, SIGN_POLICY_SELECTION_PREFS, SignPolicySelectionPrefs.GLOBAL_POLICY_KEY) {
             it.putString(SignPolicySelectionPrefs.GLOBAL_POLICY_KEY, "2")
         }
-        assertFalse(SignPolicySelectionPrefs(context).isGlobalPolicyUnset())
-        val loads = AtomicInteger()
-        setContent(countingStore(loads)) {}
-        awaitPolicyLoad(loads)
+        compose.setContent { Screen() }
+        getStarted()
 
-        optionCard(context.getString(R.string.sign_policy_manual)).performScrollTo().assertIsSelected()
+        option(R.string.sign_policy_manual).assertIsSelected()
+        assertTrue(reported.isEmpty())
     }
 
     @Test
-    fun selectingPolicyDoesNotPersistIt() {
-        var reported: SignPolicy? = null
-        setContent { reported = it }
+    fun thePageAndTheSelectionSurviveTheAppBeingKilledInTheBackground() {
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent { Screen() }
+        getStarted()
+        val _ = option(R.string.sign_policy_manual).performScrollTo().performClick()
 
-        selectAuto()
-
-        assertEquals(SignPolicy.MANUAL, signPolicyStore.globalPolicy().toSignPolicy())
-        assertNull(reported)
-    }
-
-    @Test
-    fun confirmingReportsSelectionWithoutWritingFromTheScreen() {
-        var reported: SignPolicy? = null
-        setContent { reported = it }
-
-        selectAuto()
-        compose.onNodeWithText(context.getString(R.string.onboarding_get_started))
-            .performScrollTo()
-            .performClick()
+        restoration.emulateSavedInstanceStateRestore()
         compose.waitForIdle()
 
-        assertEquals(SignPolicy.AUTO, reported)
-        // The screen reports the choice; MainActivity performs the single write.
-        assertEquals(SignPolicy.MANUAL, signPolicyStore.globalPolicy().toSignPolicy())
+        option(R.string.sign_policy_manual).assertIsSelected()
+        assertNothingSaved()
     }
 
     @Test
-    fun theSelectionSurvivesTheAppBeingKilledInTheBackground() {
-        val loads = AtomicInteger()
-        val store = countingStore(loads)
-        val restoration = StateRestorationTester(compose)
-        restoration.setContent {
-            KeepAndroidTheme {
-                OnboardingScreen(store, { false }, onDone = {})
-            }
-        }
-        awaitPolicyLoad(loads)
-        selectAuto()
+    fun goingBackKeepsTheChoice() {
+        compose.setContent { Screen() }
+        getStarted()
+        val _ = option(R.string.sign_policy_manual).performScrollTo().performClick()
+        compose.onNodeWithContentDescription(context.getString(R.string.back)).performClick()
+        getStarted()
 
-        val loadsBefore = loads.get()
-        restoration.emulateSavedInstanceStateRestore()
-        // The stored policy is read again after a restore, and must not replace the
-        // restored choice once it arrives.
-        awaitPolicyLoad(loads, loadsBefore)
+        option(R.string.sign_policy_manual).assertIsSelected()
+    }
 
-        optionCard(context.getString(R.string.sign_policy_auto)).assertIsSelected()
-        assertEquals(SignPolicy.MANUAL, signPolicyStore.globalPolicy().toSignPolicy())
+    @Test
+    fun aChoiceThatDidNotSaveIsAskedForAgain() {
+        compose.setContent { Screen() }
+        getStarted()
+        tap(R.string.onboarding_continue)
+        reported.clear()
+        // What the app answers after a failed save.
+        read = { StorageRead.Unavailable }
+        compose.onNodeWithContentDescription(context.getString(R.string.back)).performClick()
+        getStarted()
+
+        assertTrue("it must not be taken as saved", reported.isEmpty())
+        option(R.string.sign_policy_basic).assertIsSelected()
+    }
+
+    @Test
+    fun aPolicyThatCanBeReadAgainIsLeftAlone() {
+        read = { StorageRead.Unavailable }
+        compose.setContent { Screen() }
+        getStarted()
+        compose.onNodeWithContentDescription(context.getString(R.string.back)).performClick()
+        read = { StorageRead.Found(SignPolicySelection.MANUAL.ordinal.toString()) }
+        tap(R.string.onboarding_get_started)
+        compose.waitUntil(10_000) { reported.isNotEmpty() }
+
+        assertEquals(listOf<SignPolicy?>(null), reported)
+    }
+
+    @Test
+    fun theExplanationLeadsBackToTheWelcome() {
+        compose.setContent { Screen() }
+        tap(R.string.onboarding_how_it_works)
+        compose.onNodeWithText(context.getString(R.string.onboarding_backup_body)).performScrollTo().assertIsDisplayed()
+
+        tap(R.string.onboarding_understood)
+        compose.onNodeWithText(context.getString(R.string.onboarding_headline)).assertIsDisplayed()
+        assertTrue(reported.isEmpty())
+    }
+
+    @Test
+    fun anyTwoKeysSign() {
+        compose.setContent { Screen() }
+        fun says(text: Int) = compose.onNodeWithText(context.getString(text)).performScrollTo().assertIsDisplayed()
+        fun turn(holder: Int) = compose.onNode(isToggleable() and hasText(context.getString(holder))).performScrollTo().performClick()
+
+        val _ = says(R.string.three_keys_none)
+        val _ = turn(R.string.three_keys_phone)
+        val _ = says(R.string.three_keys_one)
+        val _ = turn(R.string.three_keys_hardware)
+        val _ = says(R.string.three_keys_two)
+        val _ = turn(R.string.three_keys_desktop)
+        val _ = says(R.string.three_keys_three)
+        val _ = turn(R.string.three_keys_phone)
+        val _ = says(R.string.three_keys_two)
     }
 
     private companion object {

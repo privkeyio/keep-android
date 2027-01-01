@@ -54,7 +54,7 @@
     <string name="main_export_ncryptsec">Export encrypted key (NIP-49)</string>
     <string name="main_recover_nsec_from_shares">Recover nsec from shares</string>
     <string name="main_backup_prompt_title">Back up your seed words</string>
-    <string name="main_backup_prompt_text">You haven\'t confirmed that you\'ve saved your seed words. Tap to view them and back up your account.</string>
+    <string name="main_backup_prompt_text">Keep can\'t tell whether your seed words are saved. Tap to view them and confirm that they are.</string>
     <string name="main_kill_switch_dialog_title">Turn on the kill switch?</string>
     <string name="main_kill_switch_dialog_text">Keep will block every signing request until you turn it off. Turning it off needs your fingerprint or PIN.</string>
     <string name="main_enable">Enable</string>

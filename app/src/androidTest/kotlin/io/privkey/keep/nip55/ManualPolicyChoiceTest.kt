@@ -165,9 +165,11 @@ class ManualPolicyChoiceTest {
         storage.saves = false
         assertFalse(choice.choose(core, SignPolicySelection.BASIC))
         assertEquals(State.PENDING, choice.state.value)
+        assertTrue(choice.unconfirmed)
 
         storage.saves = true
         assertTrue(choice.choose(core, SignPolicySelection.MANUAL))
+        assertFalse(choice.unconfirmed)
         assertEquals(State.DONE, choice.state.value)
         assertEquals(SignPolicySelection.MANUAL, policyFor(APP, choice))
         assertEquals("the saved allow is kept", 1, permissions.getPermissionsForCaller(APP).size)

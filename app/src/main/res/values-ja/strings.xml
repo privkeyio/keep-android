@@ -118,16 +118,28 @@
     <string name="create_account_title">アカウントを作成</string>
     <string name="create_account_generating">シード単語を生成中...</string>
     <string name="create_account_generate_error">シード単語を生成できませんでした。もう一度お試しください。</string>
-    <string name="create_account_generated_hint">シード単語を生成しました。名前を入力し、次へ進んで表示してください。</string>
+    <string name="create_account_generated_hint">この名前はあなただけに表示されます。次に、このアカウントを復元するための12個の単語を表示します。</string>
     <string name="create_account_key_name_label">鍵の名前</string>
     <string name="create_account_default_key_name">モバイル鍵</string>
     <string name="create_account_seed_words_title">シード単語</string>
     <string name="create_account_copy_clipboard">クリップボードにコピー</string>
     <string name="create_account_copy_dialog_title">シード単語をコピーしますか?</string>
     <string name="create_account_copy_dialog_text">シード単語がクリップボードに置かれ、他のアプリから読み取れる可能性があります。クリップボードは10秒後にクリアされます。</string>
-    <string name="create_account_seed_warning">これらの単語を書き留め、安全に保管してください。これらの単語を知る人は誰でもアカウントにアクセスできます。</string>
+    <string name="create_account_seed_warning">これらの単語を順番どおりに書き留め、オフラインで保管してください。この端末を失くした場合、このアカウントを取り戻す唯一の方法です。単語を知る人は誰でもこのアカウントを使えます。</string>
     <string name="create_account_saved_button">シード単語を保存しました</string>
-    <string name="create_account_confirm_prompt">シード単語を保存したことを確認してください</string>
+    <string name="create_account_more_words">残りの単語を表示</string>
+    <string name="create_account_new_words">これらは新しい単語です。以前の操作で表示された単語では、このアカウントを開けません。</string>
+    <string name="create_account_check_title">単語を確認</string>
+    <string name="create_account_check_intro">書き留めた単語をタップしてください。</string>
+    <string name="create_account_check_word"><xliff:g id="position" example="4">%1$d</xliff:g>番目の単語</string>
+    <string name="create_account_check_wrong"><xliff:g id="positions" example="4, 9">%1$s</xliff:g>番目の単語が違います。もう一度単語を見てから、確認をやり直してください。</string>
+    <string name="create_account_check_again">単語をもう一度表示</string>
+    <string name="create_account_check_skip">確認をスキップ</string>
+    <string name="create_account_skip_title">確認せずに作成しますか？</string>
+    <string name="create_account_skip_text">単語が抜けていたり間違っていたりすると、この端末を失くしたときにアカウントも失われます。単語は「Keys」からもう一度表示できます。</string>
+    <string name="create_account_skip_confirm">このまま作成</string>
+    <string name="create_account_ready_title">アカウントの準備ができました</string>
+    <string name="create_account_next_step">使うには、この端末でNostrアプリを開き、署名アプリでのログインを選んでください。</string>
     <string name="create_account_success">アカウント \'<xliff:g id="name" example="Mobile Key">%1$s</xliff:g>\' を作成しました</string>
     <string name="create_account_biometric_invalidated">生体認証鍵が無効になりました。生体情報を再登録してください。</string>
     <string name="create_account_biometric_unavailable">生体認証を利用できません</string>

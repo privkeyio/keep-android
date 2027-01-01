@@ -123,16 +123,28 @@
     <string name="create_account_title">Create Account</string>
     <string name="create_account_generating">Generating seed words...</string>
     <string name="create_account_generate_error">Failed to generate seed words. Please try again.</string>
-    <string name="create_account_generated_hint">Seed words generated. Choose a name and continue to view them.</string>
+    <string name="create_account_generated_hint">The name is only for you. Next, Keep shows the 12 words that bring this account back.</string>
     <string name="create_account_key_name_label">Key Name</string>
     <string name="create_account_default_key_name">Mobile Key</string>
     <string name="create_account_seed_words_title">Seed Words</string>
     <string name="create_account_copy_clipboard">Copy to clipboard</string>
     <string name="create_account_copy_dialog_title">Copy seed words?</string>
     <string name="create_account_copy_dialog_text">Your seed words will be placed on the clipboard, where other apps may be able to read them. The clipboard will be cleared after 10 seconds.</string>
-    <string name="create_account_seed_warning">Write down these words and store them safely. Anyone with these words can access your account.</string>
+    <string name="create_account_seed_warning">Write these words down in order and store them offline. If you lose this phone, they are the only way back to this account. Anyone who has them can use it.</string>
     <string name="create_account_saved_button">I\'ve saved my seed words</string>
-    <string name="create_account_confirm_prompt">Confirm you\'ve saved your seed words</string>
+    <string name="create_account_more_words">Show the rest of the words</string>
+    <string name="create_account_new_words">These words are new. Words from an earlier try do not open this account.</string>
+    <string name="create_account_check_title">Check your words</string>
+    <string name="create_account_check_intro">Tap the words you wrote down.</string>
+    <string name="create_account_check_word">Word <xliff:g id="position" example="4">%1$d</xliff:g></string>
+    <string name="create_account_check_wrong">Not right for word <xliff:g id="positions" example="4, 9">%1$s</xliff:g>. Look at your words again and then repeat the check.</string>
+    <string name="create_account_check_again">Show the words again</string>
+    <string name="create_account_check_skip">Skip the check</string>
+    <string name="create_account_skip_title">Create without checking?</string>
+    <string name="create_account_skip_text">If a word is missing or wrong, losing this phone means losing the account. You can see the words again under Keys.</string>
+    <string name="create_account_skip_confirm">Create anyway</string>
+    <string name="create_account_ready_title">Your account is ready</string>
+    <string name="create_account_next_step">To use it, open a Nostr app on this phone and choose to log in with a signer app.</string>
     <string name="create_account_success">Account \'<xliff:g id="name" example="Mobile Key">%1$s</xliff:g>\' created successfully</string>
     <string name="create_account_biometric_invalidated">Biometric key invalidated. Please re-enroll biometrics.</string>
     <string name="create_account_biometric_unavailable">Biometric authentication is unavailable</string>
