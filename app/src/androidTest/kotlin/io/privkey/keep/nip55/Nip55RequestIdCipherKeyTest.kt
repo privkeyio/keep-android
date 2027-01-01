@@ -58,6 +58,10 @@ class Nip55RequestIdCipherKeyTest {
                     compose.onAllNodes(hasText(approve)).fetchSemanticsNodes().isNotEmpty()
                 }
                 compose.tapOnceArmed(approve)
+                // With no key here the request fails, and the screen stays to say so.
+                val close = hasText(context.getString(R.string.connections_nip55_close))
+                compose.waitUntil(10_000) { compose.onAllNodes(close).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNode(close).performClick()
                 scenario.result
             }
             assertSame(cipher, storage.consumePendingCipher(sharedId))

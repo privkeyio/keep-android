@@ -29,6 +29,7 @@ fun PinUnlockScreen(
     onUnlocked: () -> Unit,
     onBiometricAuth: (suspend () -> Boolean)? = null,
     onBiometricSuccess: () -> Unit = {},
+    prompt: String = stringResource(R.string.pin_unlock_prompt),
     /**
      * Authorizes removing a PIN record that cannot be read. Supplied by the caller rather
      * than decided here, because which factor to ask for depends on what the device can
@@ -131,7 +132,8 @@ fun PinUnlockScreen(
             Spacer(modifier = Modifier.height(8.dp))
 
             Text(
-                text = stringResource(R.string.pin_unlock_prompt),
+                text = prompt,
+                textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

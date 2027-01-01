@@ -1,5 +1,6 @@
 package io.privkey.keep.nip55
 
+import io.privkey.keep.formatDateTime
 import android.os.SystemClock
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredSize
@@ -126,6 +127,62 @@ class Nip55ApprovalScreenTest {
         compose.onNodeWithText(Nip55RequestType.SIGN_EVENT.displayName(context)).assertIsDisplayed()
         compose.onNodeWithText(EventKind.displayName(context, 1)).assertIsDisplayed()
         compose.onNodeWithText("gm").assertIsDisplayed()
+    }
+
+    private val account = "ab".repeat(32)
+    private val other = "cd".repeat(32)
+
+    private fun signedBy(pubkey: String) =
+        signEventRequest().copy(content = """{"kind":1,"created_at":1790000000,"pubkey":"$pubkey","content":"gm","tags":[]}""")
+
+    private fun showFor(vararg requests: Nip55Request) = compose.setContent {
+        KeepAndroidTheme {
+            if (requests.size == 1) {
+                ApprovalScreen(requests[0], "com.example.client", true, account, onApprove = { _, _, _ -> }, onReject = { _, _ -> })
+            } else {
+                BatchApprovalScreen(requests.toList(), "com.example.client", true, account, onApprove = {}, onReject = {})
+            }
+        }
+    }
+
+    // The button is off for a moment on every screen, so this waits past that.
+    private fun assertCannotApprove(label: String) {
+        compose.onNodeWithText(context.getString(R.string.connections_nip55_other_account), substring = true).assertExists()
+        Thread.sleep(1_000)
+        compose.waitForIdle()
+        compose.onNodeWithText(label).assertIsNotEnabled()
+    }
+
+    @Test
+    fun theDateOfAnEventIsShown() {
+        showFor(signedBy(account))
+        compose.onNodeWithText(formatDateTime(context, 1790000000)).assertExists()
+        compose.onNodeWithText(context.getString(R.string.connections_nip55_other_account), substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun anEventOfAnotherAccountCannotBeApproved() {
+        showFor(signedBy(other))
+        assertCannotApprove(context.getString(R.string.connections_nip55_approve))
+    }
+
+    @Test
+    fun aRequestForAnotherAccountCannotBeApproved() {
+        showFor(signEventRequest().copy(requestType = Nip55RequestType.NIP44_ENCRYPT, pubkey = other, currentUser = other))
+        assertCannotApprove(context.getString(R.string.connections_nip55_approve))
+    }
+
+    @Test
+    fun theSameAccountInAFormTheCoreRefusesIsNotCalledAnother() {
+        showFor(signEventRequest().copy(requestType = Nip55RequestType.NIP44_ENCRYPT, pubkey = other, currentUser = hexToNpub(account)))
+        compose.onNodeWithText(context.getString(R.string.connections_nip55_account_form)).assertExists()
+        compose.onNodeWithText(context.getString(R.string.connections_nip55_other_account), substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun aBatchWithAnEventOfAnotherAccountCannotBeApproved() {
+        showFor(signedBy(account), signedBy(other))
+        assertCannotApprove(context.getString(R.string.connections_nip55_batch_approve_all, 2))
     }
 
     @Test

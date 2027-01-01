@@ -24,6 +24,8 @@ import android.icu.lang.UCharacter
 import android.icu.lang.UProperty
 import io.privkey.keep.R
 import io.privkey.keep.nip46.nostrconnectDisplayName
+import io.privkey.keep.formatDateTime
+import io.privkey.keep.uniffi.hexToNpub
 import io.privkey.keep.ui.components.ApprovalButtons
 import io.privkey.keep.ui.components.ApprovalCaller
 import io.privkey.keep.ui.components.ApprovalDurationPicker
@@ -105,6 +107,8 @@ internal fun Nip55Request.eventKind(): Int? =
 
 internal data class EventPreview(
     val kind: Int,
+    /** In seconds, or null when it is not a whole number, which the core does not sign. */
+    val createdAt: Long?,
     val content: String,
     val pTags: List<String>,
     val eTags: List<Pair<String, String?>>,
@@ -267,6 +271,11 @@ internal fun parseEventPreview(eventJson: String): EventPreview? = runCatching {
 
     EventPreview(
         kind = kind,
+        createdAt = when (val date = json.opt("created_at")) {
+            is Int -> date.toLong()
+            is Long -> date
+            else -> null
+        },
         content = json.optString("content", ""),
         pTags = pTags,
         eTags = eTags,
@@ -278,6 +287,29 @@ internal fun parseEventPreview(eventJson: String): EventPreview? = runCatching {
         httpMethods = httpMethods
     )
 }.getOrNull()
+
+/** The account the app wants this from when it is not [account], which the core refuses. */
+internal fun Nip55Request.otherAccount(account: String?): String? {
+    if (account == null || requestType == Nip55RequestType.GET_PUBLIC_KEY) return null
+    val signer = if (requestType == Nip55RequestType.SIGN_EVENT) {
+        runCatching { JSONObject(content).opt("pubkey") as? String }.getOrNull()
+    } else {
+        null
+    }
+    return listOfNotNull(currentUser, signer).firstOrNull { it != account }
+}
+
+@Composable
+private fun OtherAccountWarning(wanted: String, account: String?) {
+    // The core takes an account only as lowercase hex, so this one is refused as well.
+    val sameAccount = account != null && (wanted.equals(account, ignoreCase = true) || wanted == hexToNpub(account))
+    val text = stringResource(if (sameAccount) R.string.connections_nip55_account_form else R.string.connections_nip55_other_account)
+    ApprovalNotice(
+        text = if (isKey(wanted) && !sameAccount) "$text\n\n${formatPubkeyDisplay(wanted)}" else text,
+        containerColor = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer
+    )
+}
 
 @Composable
 fun ApprovalScreen(
@@ -327,6 +359,7 @@ fun ApprovalScreen(
             declaredPermissions.any { it.kind?.let { k -> isSensitiveKind(k) } == true }
         }
         // Manual still honors a saved allow for the public key, and only for that.
+        val otherAccount = remember(request, account) { request.otherAccount(account) }
         val approvesOnce = alwaysAsks && request.requestType != Nip55RequestType.GET_PUBLIC_KEY
         ApprovalLayout(
             title = stringResource(request.requestType.question()),
@@ -339,6 +372,7 @@ fun ApprovalScreen(
                     rejectLabel = stringResource(R.string.connections_nip55_reject),
                     approveLabel = stringResource(R.string.connections_nip55_approve),
                     isLoading = isLoading,
+                    canApprove = otherAccount == null,
                     onReject = {
                         // Idempotency guard: a same-frame second tap (or an approve-then-reject)
                         // landing before the footer recomposes to a spinner must not commit a
@@ -359,6 +393,7 @@ fun ApprovalScreen(
                 )
             }
         ) {
+            otherAccount?.let { OtherAccountWarning(it, account) }
             CallerWarnings(callerVerified, showFirstUseWarning, callerSignatureFingerprint, riskAssessment)
             RequestDetailsCard(request, eventPreview, shownKind)
 
@@ -514,6 +549,7 @@ fun BatchApprovalScreen(
         val anySensitive = remember(requests) {
             requests.any { req -> req.eventKind()?.let { isSensitiveKind(it) } == true }
         }
+        val otherAccount = remember(requests, account) { requests.firstNotNullOfOrNull { it.otherAccount(account) } }
         ApprovalLayout(
             title = stringResource(R.string.connections_nip55_batch_header, requests.size),
             caller = rememberCaller(callerPackage, callerVerified),
@@ -525,6 +561,7 @@ fun BatchApprovalScreen(
                     rejectLabel = stringResource(R.string.connections_nip55_reject),
                     approveLabel = stringResource(R.string.connections_nip55_batch_approve_all, requests.size),
                     isLoading = isLoading,
+                    canApprove = otherAccount == null,
                     onReject = {
                         isLoading = true
                         onReject(effectiveDuration)
@@ -536,6 +573,7 @@ fun BatchApprovalScreen(
                 )
             }
         ) {
+            otherAccount?.let { OtherAccountWarning(it, account) }
             CallerWarnings(callerVerified, showFirstUseWarning, callerSignatureFingerprint, riskAssessment)
             KeepCard {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -587,12 +625,34 @@ private fun BatchRequestRow(index: Int, request: Nip55Request) {
             }
         }
 
+        eventPreview?.createdAt?.let {
+            Spacer(modifier = Modifier.height(4.dp))
+            EventDate(it)
+        }
+
         request.otherParty()?.let { (label, value) ->
             Spacer(modifier = Modifier.height(4.dp))
             DetailRow(label, value, MaterialTheme.typography.bodySmall)
         }
 
         DecidingDetails(request, eventPreview, BATCH_LINES)
+    }
+}
+
+/** Why a request was not completed, after the app already has its answer. */
+@Composable
+internal fun NotCompletedScreen(reason: String, callerPackage: String?, callerVerified: Boolean, onClose: () -> Unit) {
+    ApprovalLayout(
+        title = stringResource(R.string.connections_nip55_not_completed),
+        caller = rememberCaller(callerPackage, callerVerified),
+        account = null,
+        footer = {
+            Button(onClick = onClose, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                Text(stringResource(R.string.connections_nip55_close))
+            }
+        }
+    ) {
+        Text(reason, style = MaterialTheme.typography.bodyLarge)
     }
 }
 
@@ -697,6 +757,11 @@ private fun RequestDetailsCard(request: Nip55Request, eventPreview: EventPreview
 
         kind?.let { KindSection(it) }
 
+        eventPreview?.createdAt?.let {
+            Spacer(modifier = Modifier.height(12.dp))
+            EventDate(it)
+        }
+
         request.otherParty()?.let { (label, value) ->
             Spacer(modifier = Modifier.height(12.dp))
             DetailRow(label, value, MaterialTheme.typography.bodyMedium)
@@ -707,6 +772,13 @@ private fun RequestDetailsCard(request: Nip55Request, eventPreview: EventPreview
         DecidingDetails(request, eventPreview, COLLAPSED_LINES)
     }
 }
+
+@Composable
+private fun EventDate(createdAt: Long) = DetailRow(
+    stringResource(R.string.connections_nip55_date_label),
+    formatDateTime(LocalContext.current, createdAt),
+    MaterialTheme.typography.bodyMedium
+)
 
 @Composable
 private fun KindSection(kind: Int) {

@@ -4,16 +4,21 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.privkey.keep.KeepMobileApp
+import io.privkey.keep.R
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -40,6 +45,9 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class Nip55StoreGateInstrumentedTest {
 
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
     private val context: Context get() = ApplicationProvider.getApplicationContext()
     private fun app(): KeepMobileApp = context.applicationContext as KeepMobileApp
 
@@ -47,6 +55,9 @@ class Nip55StoreGateInstrumentedTest {
         .getDeclaredField("permissionStore")
         .apply { isAccessible = true }
 
+    private val notCompletedField = Nip55Activity::class.java
+        .getDeclaredField("notCompleted")
+        .apply { isAccessible = true }
     private val onNewIntentMethod = Nip55Activity::class.java
         .getDeclaredMethod("onNewIntent", Intent::class.java)
         .apply { isAccessible = true }
@@ -73,6 +84,14 @@ class Nip55StoreGateInstrumentedTest {
 
     private fun deliver(activity: Nip55Activity, intent: Intent) =
         onNewIntentMethod.invoke(activity, intent)
+
+    // The screen stays to say what went wrong, and the app gets its answer once it closes.
+    private fun closed(scenario: ActivityScenario<Nip55Activity>): android.app.Instrumentation.ActivityResult {
+        val close = hasText(context.getString(R.string.connections_nip55_close))
+        compose.waitUntil(10_000) { compose.onAllNodes(close).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(close).performClick()
+        return scenario.result
+    }
 
     private fun errorOf(result: android.app.Instrumentation.ActivityResult): String? {
         assertEquals(
@@ -102,7 +121,7 @@ class Nip55StoreGateInstrumentedTest {
             assertEquals(
                 "A request that cannot be recorded must be refused with the storage message",
                 STORE_UNAVAILABLE_MESSAGE,
-                errorOf(scenario.result)
+                errorOf(closed(scenario))
             )
         }
 
@@ -110,13 +129,8 @@ class Nip55StoreGateInstrumentedTest {
             val second = requestFromTheCallingPackage("gate-live-2")
             scenario.onActivity { activity ->
                 deliver(activity, second)
-                // Read in the same block that delivered the intent: finish() sets this
-                // synchronously, where the destroy a lifecycle-state read waits for
-                // arrives from the system later and could still read RESUMED.
-                assertFalse(
-                    "With the store in place the same second intent must not be refused",
-                    activity.isFinishing
-                )
+                assertFalse("With the store in place the same second intent must not be refused", activity.isFinishing)
+                assertNull("nor end in a failure the user is told about", notCompletedField.get(activity))
             }
         }
     }
@@ -144,7 +158,7 @@ class Nip55StoreGateInstrumentedTest {
             assertEquals(
                 "The store gate must refuse before the caller-verification branch",
                 STORE_UNAVAILABLE_MESSAGE,
-                errorOf(scenario.result)
+                errorOf(closed(scenario))
             )
         }
 
@@ -157,7 +171,7 @@ class Nip55StoreGateInstrumentedTest {
             assertEquals(
                 "With the store in place the same intent must reach the caller-rejection branch",
                 "Request from unverified app",
-                errorOf(scenario.result)
+                errorOf(closed(scenario))
             )
         }
     }

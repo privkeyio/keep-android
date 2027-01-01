@@ -275,6 +275,7 @@ internal fun ApprovalButtons(
     rejectLabel: String,
     approveLabel: String,
     isLoading: Boolean,
+    canApprove: Boolean = true,
     onReject: () -> Unit,
     onApprove: () -> Unit
 ) {
@@ -296,7 +297,7 @@ internal fun ApprovalButtons(
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Dimens.space12)) {
         KeepOutlinedButton(onClick = onReject, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) { Text(rejectLabel) }
-        Button(onClick = onApprove, enabled = armed, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) { Text(approveLabel) }
+        Button(onClick = onApprove, enabled = armed && canApprove, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) { Text(approveLabel) }
     }
 }
 

@@ -384,15 +384,18 @@ class Nip55CrossProcessRequestInstrumentedTest {
     }
 
     @Test
-    fun crossProcess_lockedPin_refuses() {
+    fun crossProcess_lockedPin_asksForTheScreen() {
         val pins = requireNoPin()
         try {
+            // Unlocked, this refusal would answer, so no answer shows that the lock came first.
+            runBlocking { app().getPermissionStore()!!.denyPermission(clientPkg, Nip55RequestType.SIGN_EVENT, 1, PermissionDuration.FOREVER) }
+            assertEquals(listOf("rejected"), parse(runClientQuery(rid("nopin"), "io.privkey.keep.SIGN_EVENT", signProjection)).cols)
             assertTrue(pins.setPin(TEST_PIN))
             pins.invalidateSession()
-            val r = parse(runClientQuery(rid("pin"), "io.privkey.keep.SIGN_EVENT", signProjection))
-            assertEquals(listOf("error"), r.cols)
-            assertEquals(LOCKED, r.row0)
+            val raw = runClientQuery(rid("pin"), "io.privkey.keep.SIGN_EVENT", signProjection)
+            assertTrue("no answer tells the app to open Keep, which asks for the PIN: $raw", raw.endsWith("cursor=null"))
         } finally {
+            runBlocking { app().getPermissionStore()!!.revokeAllForApp(clientPkg) }
             pins.disablePin(TEST_PIN)
             assertEquals("the PIN must be gone for the tests after this", PinRecord.NOT_SET, pins.pinRecord())
         }

@@ -7,23 +7,30 @@ import android.content.IntentFilter
 import android.net.Uri
 import android.os.Bundle
 import android.util.Log
-import android.view.WindowManager
 import android.widget.Toast
 import androidx.annotation.VisibleForTesting
 import androidx.activity.compose.setContent
+import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import io.privkey.keep.BiometricHelper
 import io.privkey.keep.BuildConfig
 import io.privkey.keep.KeepMobileApp
+import io.privkey.keep.PinUnlockScreen
 import io.privkey.keep.R
 import io.privkey.keep.service.SigningNotificationManager
 import io.privkey.keep.storage.AndroidKeystoreStorage
+import io.privkey.keep.setSecureScreen
+import io.privkey.keep.storage.PinRecord
 import io.privkey.keep.storage.PinStore
 import io.privkey.keep.ui.theme.KeepAndroidTheme
 import io.privkey.keep.uniffi.KeepMobileException
@@ -64,6 +71,15 @@ class Nip55Activity : FragmentActivity() {
     private var notificationManager: SigningNotificationManager? = null
     private var reminder: Job? = null
     private var leftByUser = false
+    private var unlocking = false
+    private var askingWhileLocked by mutableStateOf("")
+
+    // Set once the request has failed. The result is ready and the screen says why.
+    private var notCompleted: NotCompleted? = null
+
+    private class NotCompleted(val reason: String, val resultCode: Int, val result: Intent, val caller: String?, val callerVerified: Boolean)
+
+    private var signing: Job? = null
 
     // Android sends this for Home and Recents. Not exported, so no other app can fake it.
     private val leaving = object : BroadcastReceiver() {
@@ -116,7 +132,7 @@ class Nip55Activity : FragmentActivity() {
         callerPendingFirstUse = bound.pendingFirstUse
     }
 
-    private class PreApproveFailedException : Exception()
+    private class PreApproveFailedException(cause: Throwable?) : Exception(cause)
 
     private class AccountChangedException : Exception()
 
@@ -126,6 +142,12 @@ class Nip55Activity : FragmentActivity() {
     companion object {
         private const val TAG = "Nip55Activity"
         private const val STATE_ACCOUNT = "account"
+        private const val STATE_REASON = "reason"
+        private const val STATE_RESULT_CODE = "result_code"
+        private const val STATE_RESULT = "result"
+        private const val STATE_CALLER = "caller"
+        private const val STATE_CALLER_VERIFIED = "caller_verified"
+        private const val AUTHENTICATION_FAILED = "Authentication failed"
         private val signingDispatcher = Dispatchers.Default.limitedParallelism(1)
         private const val REMINDER_DELAY_MS = 1_500L
         private val LEAVING_REASONS = setOf("homekey", "recentapps")
@@ -144,10 +166,7 @@ class Nip55Activity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.setFlags(
-            WindowManager.LayoutParams.FLAG_SECURE,
-            WindowManager.LayoutParams.FLAG_SECURE
-        )
+        setSecureScreen(this, true)
         window.setHideOverlayWindows(true)
         val app = application as? KeepMobileApp
         biometricHelper = BiometricHelper(this, app?.getBiometricTimeoutStore())
@@ -165,12 +184,33 @@ class Nip55Activity : FragmentActivity() {
             account = savedInstanceState.getString(STATE_ACCOUNT)
             accountKnown = true
         }
+        // A request that already failed must not be asked again on a rotation.
+        val reason = savedInstanceState?.getString(STATE_REASON)
+        val result = savedInstanceState?.getParcelable(STATE_RESULT, Intent::class.java)
+        if (reason != null && result != null) {
+            return showNotCompleted(
+                NotCompleted(
+                    reason,
+                    savedInstanceState.getInt(STATE_RESULT_CODE),
+                    result,
+                    savedInstanceState.getString(STATE_CALLER),
+                    savedInstanceState.getBoolean(STATE_CALLER_VERIFIED)
+                )
+            )
+        }
         handleIntent(intent)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         if (accountKnown) outState.putString(STATE_ACCOUNT, account)
+        notCompleted?.let {
+            outState.putString(STATE_REASON, it.reason)
+            outState.putInt(STATE_RESULT_CODE, it.resultCode)
+            outState.putParcelable(STATE_RESULT, it.result)
+            outState.putString(STATE_CALLER, it.caller)
+            outState.putBoolean(STATE_CALLER_VERIFIED, it.callerVerified)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -183,7 +223,7 @@ class Nip55Activity : FragmentActivity() {
         super.onStart()
         reminder?.cancel()
         notificationManager?.cancel(taskId)
-        val caller = callerPackage ?: return
+        val caller = callerPackage?.takeIf { notCompleted == null } ?: return
         gate.pending.forEach { keepApp?.approvalScreenShows(this, caller, it.request.requestType, it.request.content) }
     }
 
@@ -191,6 +231,8 @@ class Nip55Activity : FragmentActivity() {
     override fun onStop() {
         keepApp?.unansweredRequests?.screenClosed(this)
         remindIfLeftUnanswered()
+        // As in MainActivity. An unlock here must not keep Keep itself open once it is left.
+        keepApp?.getBiometricTimeoutStore()?.invalidateSession()
         super.onStop()
     }
 
@@ -199,7 +241,7 @@ class Nip55Activity : FragmentActivity() {
     private fun remindIfLeftUnanswered() {
         val left = gate.pending.lastOrNull() ?: return
         val caller = callerPackage ?: return
-        if (isFinishing || !gate.admitsAction) return
+        if (isFinishing || notCompleted != null || !gate.admitsAction) return
         reminder = lifecycleScope.launch {
             delay(REMINDER_DELAY_MS)
             // Turning the screen off is not leaving. Unlocking returns to the approval.
@@ -219,15 +261,61 @@ class Nip55Activity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         leftByUser = false
+        if (notCompleted != null) return
         if (keepApp?.isSigningKilled() == true) return finishWithError("signing_disabled")
         if (gate.pending.isEmpty() || !gate.admitsAction) return
+        if (pinStore?.requiresAuthentication() == true) return askForUnlock()
+        if (accountChanged()) return finishWithError("account_changed")
+        // Unlocked in Keep itself while this waited.
+        if (unlocking) continueUnlocked()
+    }
+
+    /** Keep locks itself after a while, so the request waits while the user unlocks it here. */
+    private fun askForUnlock() {
+        val pins = pinStore ?: return
+        // Only Keep's own screen can clear a PIN that cannot be read.
+        if (pins.pinRecord() == PinRecord.UNREADABLE) return finishWithError("locked")
+        askingWhileLocked = callerPackage?.let { labelWithPackage(appName(this, it), it) }.orEmpty()
+        // Another request can arrive while the PIN is being typed.
+        if (unlocking) return
+        unlocking = true
+        val title = getString(R.string.main_unlock_title)
+        val subtitle = getString(R.string.main_unlock_subtitle)
+        val biometrics = biometricHelper.checkBiometricStatus() == BiometricHelper.BiometricStatus.AVAILABLE
+        setContent {
+            KeepAndroidTheme {
+                PinUnlockScreen(
+                    pinStore = pins,
+                    onUnlocked = ::continueUnlocked,
+                    onBiometricAuth = if (biometrics) {
+                        { biometricHelper.authenticate(title = title, subtitle = subtitle, forcePrompt = true) }
+                    } else {
+                        null
+                    },
+                    prompt = "${stringResource(R.string.connections_nip55_unlock_prompt)}\n\n$askingWhileLocked",
+                    authorizePinRemoval = { false }
+                )
+            }
+        }
+    }
+
+    private fun continueUnlocked() {
+        unlocking = false
+        if (notCompleted != null || !gate.admitsAction) return
+        if (keepApp?.isSigningKilled() == true) return finishWithError("signing_disabled")
         if (pinStore?.requiresAuthentication() == true) return finishWithError("locked")
-        if (accountChanged()) finishWithError("account_changed")
+        if (accountChanged()) return finishWithError("account_changed")
+        calculateRiskAndSetupContent()
     }
 
     private fun handleIntent(intent: Intent) {
-        if (keepApp?.isSigningKilled() == true) return finishWithError("signing_disabled")
-        if (pinStore?.requiresAuthentication() == true) return finishWithError("locked")
+        // As one that arrives after a decision, below.
+        if (notCompleted != null) return
+        if (keepApp?.isSigningKilled() == true) {
+            // Only so the screen can name the app.
+            if (gate.pending.isEmpty()) identifyDirectCaller()
+            return finishWithError("signing_disabled")
+        }
         // An approval that cannot be recorded is refused rather than taken, so the
         // foreground path answers a dead permission store exactly as the background
         // path does (Nip55ContentProvider, same message). Every store use below is
@@ -309,7 +397,7 @@ class Nip55Activity : FragmentActivity() {
 
         lifecycleScope.launch {
             if (keepApp?.approvalsUsable() != true) {
-                if (gate.admitsAction) finishWithError("store_unavailable")
+                if (gate.admitsAction && notCompleted == null) finishWithError("store_unavailable")
                 return@launch
             }
             val assessment = runCatching {
@@ -326,7 +414,7 @@ class Nip55Activity : FragmentActivity() {
             riskAssessment = assessment
             // The user may have already decided while this assessment was running;
             // do not resurrect the approval UI.
-            if (!gate.admitsAction) return@launch
+            if (!gate.admitsAction || notCompleted != null) return@launch
             setupContent()
         }
     }
@@ -358,6 +446,11 @@ class Nip55Activity : FragmentActivity() {
             if (BuildConfig.DEBUG) Log.w(TAG, "Invalid or expired nonce")
         }
 
+        identifyDirectCaller()
+    }
+
+    private fun identifyDirectCaller() {
+        val verificationStore = callerVerificationStore
         val directCallerPackage = callingActivity?.packageName
         if (directCallerPackage != null && verificationStore != null) {
             val result = verificationStore.verifyOrTrust(directCallerPackage)
@@ -388,6 +481,8 @@ class Nip55Activity : FragmentActivity() {
     }
 
     private fun setupContent() {
+        if (pinStore?.requiresAuthentication() == true) return askForUnlock()
+        if (unlocking) return
         // A late async render must not re-display (and re-enable) the approval UI
         // after the user has already committed a decision; the gate returns null and
         // leaves the displayed snapshot untouched once a decision is locked. The caller
@@ -520,7 +615,7 @@ class Nip55Activity : FragmentActivity() {
         val returnType = extras.getString("returnType") ?: "signature"
         val compressionType = extras.getString("compressionType") ?: "none"
         // A login asks which account this is, so it has none to match yet.
-        val currentUser = extras.getString("current_user").takeUnless { type == Nip55RequestType.GET_PUBLIC_KEY }
+        val currentUser = extras.getString("current_user").takeUnless { it.isNullOrBlank() || type == Nip55RequestType.GET_PUBLIC_KEY }
         // Only pre-selects what the user may allow, so a list too long to use costs just that.
         val permissions = extras.getString("permissions")?.takeIf { it.length <= MAX_PERMISSIONS_LENGTH }
 
@@ -550,12 +645,12 @@ class Nip55Activity : FragmentActivity() {
     private fun handleApprove(duration: PermissionDuration, declaredBundle: List<Nip55DeclaredPermission>, relayScope: RelayAuthScope? = null) {
         // Re-entry guard: a second tap, or an async render that re-enabled the
         // buttons, must not commit a second decision.
-        if (!gate.admitsAction) return
+        if (!gate.admitsAction || notCompleted != null) return
         if (keepApp?.isSigningKilled() == true) {
             return finishWithError("signing_disabled")
         }
         // Keep can lock, or another account become active, while the request is open.
-        if (pinStore?.requiresAuthentication() == true) return finishWithError("locked")
+        if (pinStore?.requiresAuthentication() == true) return askForUnlock()
         if (accountChanged()) return finishWithError("account_changed")
         // Lock in the decision and act on exactly the snapshot the user saw. commit()
         // locks the batch after the kill-switch check and returns the displayed set;
@@ -588,7 +683,9 @@ class Nip55Activity : FragmentActivity() {
         if (relayAuthRejected(req)) {
             lifecycleScope.launch {
                 store?.logOperation(callerId, req.requestType, eventKind, "deny_relay_whitelist", wasAutomatic = false)
-                finishWithRejection()
+                val unreadable = relayWhitelistInputs(keepApp?.getRelayAuthWhitelistStore()).second
+                val reason = if (unreadable) R.string.connections_nip55_failed_relay_list else R.string.connections_nip55_failed_relay
+                showNotCompleted(NotCompleted(getString(reason), RESULT_OK, rejectionResult(), callerId, callerVerified))
             }
             return
         }
@@ -598,14 +695,14 @@ class Nip55Activity : FragmentActivity() {
         // The caller picks its own id, so it never keys the shared pending-cipher queue.
         val cipherKey = UUID.randomUUID().toString()
 
-        lifecycleScope.launch {
+        signing = lifecycleScope.launch {
             val currentApp = application as? KeepMobileApp
 
             if (keystoreStorage != null && currentApp != null && req.requestType != Nip55RequestType.GET_PUBLIC_KEY) {
                 try {
                     val initError = initializeNodeIfNeeded(keystoreStorage, currentApp)
                     if (initError != null) {
-                        finishWithError("Node initialization failed", initError)
+                        finishWithError(initError)
                         return@launch
                     }
                 } catch (e: BiometricHelper.BiometricNotReadyException) {
@@ -647,7 +744,7 @@ class Nip55Activity : FragmentActivity() {
                     .onFailure { e ->
                         if (e is PreApproveFailedException) {
                             store?.logOperation(callerId, req.requestType, eventKind, "preapprove_failed", wasAutomatic = false)
-                            finishWithError("preapprove_failed")
+                            finishWithError("preapprove_failed", reason = e.cause?.let(::mapExceptionToError) ?: "request_failed")
                             return@onFailure
                         }
                         if (BuildConfig.DEBUG) Log.e(TAG, "Request failed: ${e::class.simpleName}: ${e.message}")
@@ -670,7 +767,7 @@ class Nip55Activity : FragmentActivity() {
         val approvedAt = store?.revocationMark(callerId) ?: 0L
         val batchAuthId = UUID.randomUUID().toString()
 
-        lifecycleScope.launch {
+        signing = lifecycleScope.launch {
             val currentApp = application as? KeepMobileApp
 
             // All batch items are operation requests (never get_public_key).
@@ -678,7 +775,7 @@ class Nip55Activity : FragmentActivity() {
                 try {
                     val initError = initializeNodeIfNeeded(keystoreStorage, currentApp)
                     if (initError != null) {
-                        finishWithError("Node initialization failed", initError)
+                        finishWithError(initError)
                         return@launch
                     }
                 } catch (e: BiometricHelper.BiometricNotReadyException) {
@@ -719,7 +816,6 @@ class Nip55Activity : FragmentActivity() {
                         .onFailure { e ->
                             if (e is AccountChangedException) {
                                 // The log is already the next account's, which was not asked.
-                                explainRefusal("account_changed")
                                 responses.add(Nip55Response(result = "", event = null, error = "request_failed", id = item.requestId, rejected = true))
                                 return@onFailure
                             }
@@ -758,7 +854,7 @@ class Nip55Activity : FragmentActivity() {
                 val preApprove = runCatching { km.preApproveNostrEvent(req.content) }
                 if (preApprove.isFailure) {
                     if (BuildConfig.DEBUG) Log.w(TAG, "preApprove failed: ${preApprove.exceptionOrNull()?.message}")
-                    return@withContext Result.failure<Nip55Response>(PreApproveFailedException())
+                    return@withContext Result.failure<Nip55Response>(PreApproveFailedException(preApprove.exceptionOrNull()))
                 }
             }
             // Checked again, as a switch can land while the core is answering.
@@ -904,27 +1000,36 @@ class Nip55Activity : FragmentActivity() {
                 title = "Approve Request",
                 subtitle = subtitle
             )
-        }.onFailure { if (BuildConfig.DEBUG) Log.e(TAG, "Biometric authentication failed: ${it::class.simpleName}") }
-            .getOrNull()
+        }.getOrElse {
+            if (BuildConfig.DEBUG) Log.e(TAG, "Biometric authentication failed: ${it::class.simpleName}")
+            finishWithError(authenticationError(it))
+            return null
+        }
 
         if (authedCipher == null) {
-            finishWithError("Authentication failed")
+            finishWithError(AUTHENTICATION_FAILED)
             return null
         }
 
         return authedCipher
     }
 
+    private fun authenticationError(e: Throwable): String = when ((e as? BiometricHelper.BiometricException)?.errorCode) {
+        BiometricPrompt.ERROR_LOCKOUT, BiometricPrompt.ERROR_LOCKOUT_PERMANENT -> "biometric_lockout"
+        else -> AUTHENTICATION_FAILED
+    }
+
+    /** Null once the node runs, otherwise the error. */
     private suspend fun initializeNodeIfNeeded(keystoreStorage: AndroidKeystoreStorage, app: KeepMobileApp): String? {
-        val mobile = app.getKeepMobile() ?: return "No key is stored in Keep"
-        if (!mobile.hasShare()) return "No key is stored in Keep"
+        val mobile = app.getKeepMobile() ?: return "No share stored"
+        if (!mobile.hasShare()) return "No share stored"
 
         if (app.isNodeLive()) return null
 
         BiometricHelper.requireBiometricReady(this, biometricHelper.checkBiometricStatus())
 
         val cipher = runCatching { keystoreStorage.getCipherForDecryption() }
-            .getOrNull() ?: return "Failed to access stored keys"
+            .getOrNull() ?: return "Storage error"
 
         val authedCipher = runCatching {
             biometricHelper.authenticateWithCrypto(
@@ -932,7 +1037,7 @@ class Nip55Activity : FragmentActivity() {
                 title = "Connect to Network",
                 subtitle = "Authenticate to enable signing"
             )
-        }.getOrNull() ?: return "Authentication failed"
+        }.getOrElse { return authenticationError(it) } ?: return AUTHENTICATION_FAILED
 
         val initId = UUID.randomUUID().toString()
         keystoreStorage.setPendingCipher(initId, authedCipher)
@@ -941,7 +1046,7 @@ class Nip55Activity : FragmentActivity() {
             null
         } catch (e: Exception) {
             if (BuildConfig.DEBUG) Log.e(TAG, "Node initialization failed: ${e::class.simpleName}")
-            "Failed to connect to network"
+            "Node initialization failed"
         } finally {
             keystoreStorage.clearPendingCipher(initId)
         }
@@ -956,7 +1061,7 @@ class Nip55Activity : FragmentActivity() {
         "Storage unavailable" -> "Key storage is not available"
         "Storage error" -> "Failed to access stored keys"
         "No share stored" -> "No key is stored in Keep"
-        "Authentication failed" -> "Biometric authentication failed"
+        AUTHENTICATION_FAILED, "biometric_lockout" -> "Biometric authentication failed"
         "request_failed" -> "Request failed"
         "preapprove_failed" -> "Request failed"
         "rate_limited" -> "Too many requests, please try again later"
@@ -985,7 +1090,7 @@ class Nip55Activity : FragmentActivity() {
     private fun handleReject(duration: PermissionDuration, relayScope: RelayAuthScope? = null) {
         // Re-entry guard: mirrors handleApprove so neither path can run twice or
         // after the other has already committed.
-        if (!gate.admitsAction) return
+        if (!gate.admitsAction || notCompleted != null) return
         // Refused all the same, but not saved past the lock or for an account that was not asked.
         val save = pinStore?.requiresAuthentication() != true && !accountChanged()
         val shown = gate.commit() ?: return
@@ -1047,6 +1152,7 @@ class Nip55Activity : FragmentActivity() {
         checkPubkey(request?.requestType, response.result, storage?.getShareMetadata()?.groupPubkey)
 
     private fun finishWithResult(response: Nip55Response) {
+        if (notCompleted != null) return
         if (keepApp?.isSigningKilled() != false) return finishWithError("signing_disabled")
         val req = request
 
@@ -1072,6 +1178,7 @@ class Nip55Activity : FragmentActivity() {
     }
 
     private fun finishWithBatchResults(nip55Handler: Nip55Handler, responses: List<Nip55Response>) {
+        if (notCompleted != null) return
         if (responses.any { !it.rejected } && keepApp?.isSigningKilled() != false) return finishWithError("signing_disabled")
         val json = runCatching { nip55Handler.serializeBatchResults(responses) }
             .onFailure { if (BuildConfig.DEBUG) Log.e(TAG, "Failed to serialize batch results: ${it::class.simpleName}") }
@@ -1083,6 +1190,12 @@ class Nip55Activity : FragmentActivity() {
             putExtra("package", packageName)
         }
         setResult(RESULT_OK, resultIntent)
+        // Too large to keep through a rotation, so these are not held back for a screen.
+        val failed = responses.count { it.error != null }
+        if (failed > 0) {
+            val text = resources.getQuantityString(R.plurals.connections_nip55_batch_failed, failed, failed, responses.size)
+            Toast.makeText(applicationContext, text, Toast.LENGTH_LONG).show()
+        }
         finish()
     }
 
@@ -1090,39 +1203,78 @@ class Nip55Activity : FragmentActivity() {
     // rejected=true so the client can tell a declined request from a crash
     // (RESULT_CANCELED). finishWithError stays reserved for actual failures.
     private fun finishWithRejection() {
+        if (notCompleted != null) return
         if (BuildConfig.DEBUG) Log.d(TAG, "User rejected request (requestId=$requestId)")
-        val resultIntent = Intent().apply {
-            putExtra("rejected", true)
-            putExtra("package", packageName)
-            requestId?.let { putExtra("id", it) }
-        }
-        setResult(RESULT_OK, resultIntent)
+        setResult(RESULT_OK, rejectionResult())
         finish()
     }
 
-    // An open approval would otherwise just vanish. Silent for one that never opened, as any app
-    // or link can cause that.
-    private fun explainRefusal(error: String) {
-        if (gate.pending.isEmpty()) return
-        val text = when (error) {
-            "locked" -> R.string.connections_nip55_locked
-            "account_changed" -> R.string.connections_nip55_account_changed
-            else -> return
-        }
-        Toast.makeText(applicationContext, text, Toast.LENGTH_LONG).show()
+    private fun rejectionResult() = Intent().apply {
+        putExtra("rejected", true)
+        putExtra("package", packageName)
+        requestId?.let { putExtra("id", it) }
     }
 
-    private fun finishWithError(error: String, userMessage: String? = null) {
+    /** What to tell the user about [error], or null when they know, as they closed the prompt themselves. */
+    private fun explain(error: String, userMessage: String?): String? = when (error) {
+        AUTHENTICATION_FAILED -> null
+        "biometric_not_ready" -> userMessage ?: getString(R.string.connections_nip55_failed)
+        "signing_disabled" -> getString(R.string.connections_nip55_failed_off)
+        "locked" -> getString(R.string.connections_nip55_locked)
+        "account_changed" -> getString(R.string.connections_nip55_account_changed)
+        "invalid_timestamp" -> getString(R.string.connections_nip55_failed_date)
+        "pubkey_mismatch" -> getString(R.string.connections_nip55_other_account)
+        "rate_limited" -> getString(R.string.connections_nip55_failed_rate)
+        "biometric_lockout" -> getString(R.string.connections_nip55_failed_lockout)
+        "not_initialized" -> getString(
+            if (keepApp?.getKeepMobile()?.hasShare() == false) R.string.connections_nip55_failed_no_key
+            else R.string.connections_nip55_failed_connection
+        )
+        "Node initialization failed" -> getString(R.string.connections_nip55_failed_connection)
+        "store_unavailable", "Storage unavailable", "Storage error" -> getString(R.string.connections_nip55_failed_storage)
+        "No share stored" -> getString(R.string.connections_nip55_failed_no_key)
+        else -> getString(R.string.connections_nip55_failed)
+    }
+
+    private fun finishWithError(error: String, userMessage: String? = null, reason: String = error) {
+        if (notCompleted != null) return
         if (BuildConfig.DEBUG) {
             val idSuffix = requestId?.let { " (requestId=$it)" }.orEmpty()
             Log.e(TAG, "NIP-55 request failed: $error$idSuffix")
         }
-        explainRefusal(error)
-        val resultIntent = Intent().apply {
+        val result = Intent().apply {
             putExtra("error", userMessage ?: mapErrorToUserMessage(error))
         }
-        setResult(RESULT_CANCELED, resultIntent)
+        // Silent for a request that never opened, as any app or link can send one that is broken.
+        // The kill switch is explained to an app that Android vouches for.
+        val silent = when {
+            gate.pending.isNotEmpty() -> false
+            // Only compared with a request that was open, also when Android has brought it back since.
+            error == "account_changed" -> false
+            else -> error != "signing_disabled" || callerPackage == null
+        }
+        val text = if (silent) null else explain(reason, userMessage)
+        if (text != null) return showNotCompleted(NotCompleted(text, RESULT_CANCELED, result, callerPackage, callerVerified))
+        setResult(RESULT_CANCELED, result)
         finish()
+    }
+
+    /** Says why before closing, as the request would otherwise just vanish. */
+    private fun showNotCompleted(what: NotCompleted) {
+        notCompleted = what
+        // The app has its answer, so one still being worked on must not replace it.
+        signing?.cancel()
+        unlocking = false
+        setResult(what.resultCode, what.result)
+        // Nothing waits for an answer any more.
+        keepApp?.unansweredRequests?.screenClosed(this)
+        setContent {
+            KeepAndroidTheme {
+                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    NotCompletedScreen(what.reason, what.caller, what.callerVerified, onClose = ::finish)
+                }
+            }
+        }
     }
 }
 

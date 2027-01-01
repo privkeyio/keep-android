@@ -5,16 +5,22 @@ import android.app.Instrumentation
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.privkey.keep.KeepMobileApp
+import io.privkey.keep.R
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -57,6 +63,9 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class ApprovalFlowKillSwitchInstrumentedTest {
 
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
     private val context: Context get() = ApplicationProvider.getApplicationContext()
     private fun app(): KeepMobileApp = context.applicationContext as KeepMobileApp
 
@@ -77,8 +86,12 @@ class ApprovalFlowKillSwitchInstrumentedTest {
         mobile.setKillSwitch(false)
     }
 
-    private fun launchAndGetResult(intent: Intent): Instrumentation.ActivityResult {
+    private fun launchAndGetResult(intent: Intent, explained: Boolean = true): Instrumentation.ActivityResult {
         ActivityScenario.launchActivityForResult<Nip55Activity>(intent).use { scenario ->
+            if (explained) {
+                compose.onNodeWithText(context.getString(R.string.connections_nip55_failed_off)).assertExists()
+                compose.onNodeWithText(context.getString(R.string.connections_nip55_close)).performClick()
+            }
             return scenario.result
         }
     }
@@ -151,7 +164,7 @@ class ApprovalFlowKillSwitchInstrumentedTest {
         // kill switch was load-bearing above (not some other short-circuit) and that it strictly
         // precedes caller identification. @After restores the disengaged baseline regardless.
         app().getKeepMobile()!!.setKillSwitch(false)
-        val disengaged = launchAndGetResult(intent)
+        val disengaged = launchAndGetResult(intent, explained = false)
         assertEquals(Activity.RESULT_CANCELED, disengaged.resultCode)
         val disengagedData = disengaged.resultData
         assertNotNull("Caller-rejection result must carry a result intent", disengagedData)
@@ -162,6 +175,18 @@ class ApprovalFlowKillSwitchInstrumentedTest {
         )
         assertNull("Caller-rejection result must not masquerade as a signature", disengagedData.getStringExtra("signature"))
         assertFalse("Caller-rejection result must not carry the rejected flag", disengagedData.getBooleanExtra("rejected", false))
+    }
+
+    // A link on a web page opens Keep with no app behind it, which must not bring up a message.
+    @Test
+    fun killSwitchEngaged_aLinkIsClosedSilently() {
+        val link = Intent(context, Nip55Activity::class.java).apply {
+            action = Intent.ACTION_VIEW
+            data = Uri.parse("nostrsigner:x")
+        }
+        ActivityScenario.launch<Nip55Activity>(link).use { scenario ->
+            compose.waitUntil(10_000) { scenario.state == Lifecycle.State.DESTROYED }
+        }
     }
 
     @After
