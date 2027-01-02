@@ -334,8 +334,28 @@
     <string name="connections_nip55_manual_once">The sign policy for this app is Manual, so approving counts only this time.</string>
     <string name="connections_nip55_manual_declared">This app also asked to save permissions in advance. Its sign policy is Manual, so Keep asks you each time instead.</string>
     <string name="connections_permission_unused_manual">Not used while the sign policy for this app is Manual</string>
-    <string name="connections_nip55_locked">Keep is locked, so this request was not answered. Open Keep and unlock it, then ask again from the app.</string>
-    <string name="connections_nip55_account_changed">The active account in Keep changed, so this request was not answered. Ask again from the app.</string>
+    <string name="connections_nip55_locked">Keep is locked, so this request was not completed. Open Keep and unlock it, then ask again from the app.</string>
+    <string name="connections_nip55_account_changed">The active account in Keep changed, so this request was not completed. Ask again from the app.</string>
+    <string name="connections_nip55_unlock_prompt">An app is asking Keep for something. Enter your PIN to unlock Keep and see the request.</string>
+    <string name="connections_nip55_date_label">Date</string>
+    <string name="connections_nip55_other_account">This request is for another account than the one active in Keep. Switch to that account in Keep, then ask again from the app.</string>
+    <string name="connections_nip55_close">Close</string>
+    <string name="connections_nip55_not_completed">Request not completed</string>
+    <string name="connections_nip55_failed">Keep could not complete this request. Ask again from the app.</string>
+    <string name="connections_nip55_failed_off">The kill switch is on in Keep, so nothing was signed. Apps can ask again once you have turned it off.</string>
+    <string name="connections_nip55_failed_date">The date on this event is too far from the current time, so Keep did not sign it. Check the date and time on this phone, then ask again from the app.</string>
+    <string name="connections_nip55_failed_rate">Too many requests came in at once. Wait a minute, then ask again from the app.</string>
+    <string name="connections_nip55_failed_connection">Keep could not connect to sign this. Check your internet connection and the relays in Keep, then ask again from the app.</string>
+    <string name="connections_nip55_failed_storage">Keep could not check what this app is allowed to do, so nothing was signed. Ask again from the app. If this keeps happening, open Keep.</string>
+    <string name="connections_nip55_failed_no_key">There is no key in Keep yet. Open Keep and add one, then ask again from the app.</string>
+    <string name="connections_nip55_failed_lockout">Too many failed tries with your fingerprint or face. Lock this phone and unlock it with its PIN, pattern or password, then ask again from the app.</string>
+    <string name="connections_nip55_account_form">This app named your account in a form Keep does not accept, so this cannot be approved. Please report it to the app.</string>
+    <string name="connections_nip55_failed_relay_list">Keep could not read your relay auth whitelist, so nothing was signed. Open the whitelist under Apps in Keep to repair it.</string>
+    <string name="connections_nip55_failed_relay">This relay is not on your relay auth whitelist, so nothing was signed. You can add it under Apps in Keep.</string>
+    <plurals name="connections_nip55_batch_failed">
+        <item quantity="one"><xliff:g id="failed" example="1">%1$d</xliff:g> of <xliff:g id="total" example="5">%2$d</xliff:g> requests could not be completed</item>
+        <item quantity="other"><xliff:g id="failed" example="2">%1$d</xliff:g> of <xliff:g id="total" example="5">%2$d</xliff:g> requests could not be completed</item>
+    </plurals>
     <string name="connections_nip55_reject">Reject</string>
     <string name="connections_nip55_approve">Approve</string>
     <string name="connections_nip55_batch_header">Allow %1$d requests?</string>

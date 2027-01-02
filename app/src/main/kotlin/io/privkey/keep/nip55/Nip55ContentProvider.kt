@@ -22,6 +22,7 @@ import io.privkey.keep.KeepMobileApp
 import io.privkey.keep.R
 import io.privkey.keep.uniffi.AutoSignDecision
 import io.privkey.keep.uniffi.Nip55DecisionInputs
+import io.privkey.keep.storage.PinRecord
 import io.privkey.keep.uniffi.Nip55Handler
 import io.privkey.keep.uniffi.Nip55Outcome
 import io.privkey.keep.uniffi.Nip55Request
@@ -252,9 +253,8 @@ class Nip55ContentProvider : ContentProvider() {
         if (currentApp.isSigningKilled()) {
             return errorCursor(KILL_SWITCH_MESSAGE, null)
         }
-        if (currentApp.getPinStore()?.requiresAuthentication() == true) {
-            return errorCursor("Keep is locked, please unlock it first", null)
-        }
+        val pinStore = currentApp.getPinStore()
+        val locked = pinStore?.requiresAuthentication() == true
         val h = currentApp.getNip55Handler() ?: return errorCursor("Signing service is not available", null)
         val store = currentApp.getPermissionStore()
 
@@ -322,10 +322,33 @@ class Nip55ContentProvider : ContentProvider() {
             return errorCursor(STORE_UNAVAILABLE_MESSAGE, null)
         }
 
+        // Nothing is answered while locked, not even by a saved choice. The app opens the
+        // request instead, and Keep asks for the PIN there.
+        if (locked) {
+            // Opening Keep for the request could not unlock it either.
+            if (pinStore.pinRecord() == PinRecord.UNREADABLE) {
+                return errorCursor("Keep is locked, please unlock it first", null)
+            }
+            // No notice for an app the user already refused.
+            val refused = runWithTimeout {
+                store.isAppExpired(callerPackage) ||
+                    store.getPermissionDecision(callerPackage, requestType, eventKind, relayScope(requestType, eventKind, rawContent)) == PermissionDecision.DENY
+            }
+            if (refused == false) currentApp.unansweredRequests.needsApproval(callerPackage, requestType, rawContent)
+            return null
+        }
+
         return decideBackgroundRequest(
             currentApp, store, h, callerPackage, requestType, rawContent, rawPubkey, eventKind, currentUser, v3Kind, v3Scope
         )
     }
+
+    private fun relayScope(requestType: Nip55RequestType, eventKind: Int?, rawContent: String): String =
+        if (requestType == Nip55RequestType.SIGN_EVENT && eventKind == KIND_NIP42_AUTH) {
+            nip55ExtractRelayHost(rawContent) ?: RELAY_NONE
+        } else {
+            RELAY_NONE
+        }
 
     /**
      * Gather the platform inputs and delegate the full auto-sign decision to the
@@ -441,11 +464,7 @@ class Nip55ContentProvider : ContentProvider() {
         val appExpired: Boolean? = runWithTimeout { store.isAppExpired(callerPackage) }
 
         // Standing-permission candidate rows, relay-scoped for kind 22242.
-        val relayScope = if (requestType == Nip55RequestType.SIGN_EVENT && eventKind == KIND_NIP42_AUTH) {
-            nip55ExtractRelayHost(rawContent) ?: RELAY_NONE
-        } else {
-            RELAY_NONE
-        }
+        val relayScope = relayScope(requestType, eventKind, rawContent)
         var lookupOk = true
         val candidates = runWithTimeout {
             store.getPermissionCandidates(callerPackage, requestType, eventKind, relayScope)

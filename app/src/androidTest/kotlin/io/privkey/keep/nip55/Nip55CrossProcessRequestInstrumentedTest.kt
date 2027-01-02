@@ -31,6 +31,7 @@ import io.privkey.keep.uniffi.Nip55RequestType
 import io.privkey.keep.uniffi.SignPolicySelection
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -384,16 +385,55 @@ class Nip55CrossProcessRequestInstrumentedTest {
     }
 
     @Test
-    fun crossProcess_lockedPin_refuses() {
+    fun crossProcess_lockedPin_asksForTheScreen() {
         val pins = requireNoPin()
         try {
+            // Unlocked, this refusal would answer, so no answer shows that the lock came first.
+            runBlocking { app().getPermissionStore()!!.denyPermission(clientPkg, Nip55RequestType.SIGN_EVENT, 1, PermissionDuration.FOREVER) }
+            assertEquals(listOf("rejected"), parse(runClientQuery(rid("nopin"), "io.privkey.keep.SIGN_EVENT", signProjection)).cols)
             assertTrue(pins.setPin(TEST_PIN))
             pins.invalidateSession()
-            val r = parse(runClientQuery(rid("pin"), "io.privkey.keep.SIGN_EVENT", signProjection))
-            assertEquals(listOf("error"), r.cols)
-            assertEquals(LOCKED, r.row0)
+            val raw = runClientQuery(rid("pin"), "io.privkey.keep.SIGN_EVENT", signProjection)
+            assertTrue("no answer tells the app to open Keep, which asks for the PIN: $raw", raw.endsWith("cursor=null"))
         } finally {
+            runBlocking { app().getPermissionStore()!!.revokeAllForApp(clientPkg) }
             pins.disablePin(TEST_PIN)
+            assertEquals("the PIN must be gone for the tests after this", PinRecord.NOT_SET, pins.pinRecord())
+        }
+    }
+
+    @Test
+    fun crossProcess_lockedPin_givesNoNoticeForARelayTheUserRefused() {
+        InstrumentationRegistry.getInstrumentation().uiAutomation
+            .grantRuntimePermission(context.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
+        val manager = context.getSystemService(android.app.NotificationManager::class.java)
+        fun notified(waitMs: Long): Boolean {
+            val deadline = System.currentTimeMillis() + waitMs
+            while (System.currentTimeMillis() < deadline) {
+                if (manager.activeNotifications.any { it.tag == clientPkg }) return true
+                Thread.sleep(200)
+            }
+            return false
+        }
+        val store = app().getPermissionStore()!!
+        val pins = requireNoPin()
+        app().unansweredRequests.reset()
+        manager.cancel(clientPkg, UnansweredRequestNotifier.NOTIFICATION_ID)
+        try {
+            runBlocking { store.denyPermission(clientPkg, Nip55RequestType.SIGN_EVENT, RELAY_AUTH_KIND, PermissionDuration.FOREVER, RELAY_HOST) }
+            assertTrue(pins.setPin(TEST_PIN))
+            pins.invalidateSession()
+            assertTrue(rawRelayAuthQuery("lockedrelay").endsWith("cursor=null"))
+            assertFalse("refused for this relay", notified(UnansweredRequestNotifier.GRACE_MS + 2_000))
+
+            // The control: a request nobody refused does lead to one.
+            assertTrue(runClientQuery(rid("lockedother"), "io.privkey.keep.SIGN_EVENT", signProjection).endsWith("cursor=null"))
+            assertTrue("not refused", notified(15_000))
+        } finally {
+            runBlocking { store.revokeAllForApp(clientPkg) }
+            pins.disablePin(TEST_PIN)
+            app().unansweredRequests.reset()
+            manager.cancel(clientPkg, UnansweredRequestNotifier.NOTIFICATION_ID)
             assertEquals("the PIN must be gone for the tests after this", PinRecord.NOT_SET, pins.pinRecord())
         }
     }
@@ -441,9 +481,11 @@ class Nip55CrossProcessRequestInstrumentedTest {
         assertTrue("a readable list holding the relay must not reject: ${r.raw}", r.cols != listOf("rejected"))
     }
 
-    private fun relayAuthQuery(label: String): Report {
+    private fun relayAuthQuery(label: String) = parse(rawRelayAuthQuery(label))
+
+    private fun rawRelayAuthQuery(label: String): String {
         val event = """{"kind":22242,"content":"","tags":[["relay","wss://$RELAY_HOST"],["challenge","c"]]}"""
-        return parse(runClientQuery(rid(label), "io.privkey.keep.SIGN_EVENT", arrayOf(event, "", "")))
+        return runClientQuery(rid(label), "io.privkey.keep.SIGN_EVENT", arrayOf(event, "", ""))
     }
 
     private fun <T> withRelayAuthGrant(listUnreadable: Boolean, block: () -> T): T {

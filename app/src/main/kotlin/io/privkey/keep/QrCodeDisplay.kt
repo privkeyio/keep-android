@@ -46,7 +46,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.lang.ref.WeakReference
+import java.util.WeakHashMap
 import java.security.MessageDigest
 import java.util.Arrays
 
@@ -452,34 +452,27 @@ internal fun copySensitiveText(context: Context, text: String, autoClear: Boolea
 }
 
 private object SecureScreenManager {
-    private var refCount = 0
-    private var activityRef: WeakReference<Activity>? = null
+    private val holders = WeakHashMap<Activity, Int>()
 
     fun acquire(activity: Activity) {
         checkMainThread()
-        val currentActivity = activityRef?.get()
-        if (currentActivity !== activity) {
-            refCount = 0
-            activityRef = WeakReference(activity)
-        }
-        if (refCount == 0) {
+        val count = holders[activity] ?: 0
+        if (count == 0) {
             activity.window.setFlags(
                 WindowManager.LayoutParams.FLAG_SECURE,
                 WindowManager.LayoutParams.FLAG_SECURE
             )
         }
-        refCount++
+        holders[activity] = count + 1
     }
 
     fun release(activity: Activity) {
         checkMainThread()
-        if (activityRef?.get() !== activity) return
-        if (refCount <= 0) {
-            refCount = 0
-            return
-        }
-        refCount--
-        if (refCount == 0) {
+        val count = holders[activity] ?: return
+        if (count > 1) {
+            holders[activity] = count - 1
+        } else {
+            val _ = holders.remove(activity)
             activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }

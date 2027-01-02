@@ -2,7 +2,7 @@
 <resources tools:ignore="MissingTranslation" xmlns:tools="http://schemas.android.com/tools" xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
     <!-- PinSettingsCard -->
     <string name="settings_pin_title">PIN protection</string>
-    <string name="settings_pin_enabled">On. Keep asks for it again <xliff:g id="minutes" example="5">%1$d</xliff:g> minutes after you unlock.</string>
+    <string name="settings_pin_enabled">On. An unlock lasts <xliff:g id="minutes" example="5">%1$d</xliff:g> minutes.</string>
     <string name="settings_pin_disabled_subtitle">Secure app with PIN</string>
     <string name="settings_pin_disable">Disable</string>
     <string name="settings_pin_set_up">Set Up</string>

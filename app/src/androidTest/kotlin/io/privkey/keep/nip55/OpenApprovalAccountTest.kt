@@ -4,9 +4,13 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.view.WindowManager
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -16,12 +20,15 @@ import io.privkey.keep.KeepMobileApp
 import io.privkey.keep.R
 import io.privkey.keep.storage.AndroidKeystoreStorage
 import io.privkey.keep.storage.KeystoreEncryptedPrefs
+import io.privkey.keep.storage.PinRecord
 import io.privkey.keep.storage.PinStore
+import io.privkey.keep.uniffi.KeepMobileException
 import io.privkey.keep.uniffi.Nip55Handler
 import io.privkey.keep.uniffi.Nip55Request
 import io.privkey.keep.uniffi.Nip55Response
 import io.privkey.keep.uniffi.NoHandle
 import kotlinx.coroutines.runBlocking
+import java.util.concurrent.CountDownLatch
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -88,14 +95,14 @@ class OpenApprovalAccountTest {
     fun anotherAccountDoesNotAnswer() = open { scenario ->
         active = ACCOUNT_B
         tap(R.string.connections_nip55_approve)
-        assertRefused(scenario, CHANGED)
+        assertRefused(scenario, CHANGED, R.string.connections_nip55_account_changed)
         assertEquals("the core must not be asked", 0, asked)
     }
 
     @Test
     fun anAnswerGivenWhileTheAccountChangesIsNotDelivered() = open(whileAnswering = { active = ACCOUNT_B }) { scenario ->
         tap(R.string.connections_nip55_approve)
-        assertRefused(scenario, CHANGED)
+        assertRefused(scenario, CHANGED, R.string.connections_nip55_account_changed)
         assertEquals(1, asked)
         assertTrue("the app must not become trusted", isFirstUse())
     }
@@ -106,7 +113,7 @@ class OpenApprovalAccountTest {
         var reads = 0
         AppSignPolicyOverrides.activeAccount = { if (reads++ == 0) ACCOUNT_A else ACCOUNT_B }
         tap(R.string.connections_nip55_approve)
-        assertRefused(scenario, CHANGED)
+        assertRefused(scenario, CHANGED, R.string.connections_nip55_account_changed)
         assertEquals("the core must not be asked", 0, asked)
     }
 
@@ -117,7 +124,7 @@ class OpenApprovalAccountTest {
         active = ACCOUNT_B
         // The scenario's own recreate() fails unless the screen opens again.
         scenario.onActivity { it.recreate() }
-        assertRefused(scenario, CHANGED)
+        assertRefused(scenario, CHANGED, R.string.connections_nip55_account_changed)
     }
 
     @Test
@@ -134,7 +141,7 @@ class OpenApprovalAccountTest {
     fun aRequestAddedAfterASwitchClosesTheApproval() = open(type = "sign_event") { scenario ->
         active = ACCOUNT_B
         add(scenario)
-        assertRefused(scenario, CHANGED)
+        assertRefused(scenario, CHANGED, R.string.connections_nip55_account_changed)
     }
 
     @Test
@@ -151,7 +158,7 @@ class OpenApprovalAccountTest {
     fun comingBackAfterASwitchClosesTheApproval() = open { scenario ->
         active = ACCOUNT_B
         scenario.onActivity { InstrumentationRegistry.getInstrumentation().callActivityOnResume(it) }
-        assertRefused(scenario, CHANGED)
+        assertRefused(scenario, CHANGED, R.string.connections_nip55_account_changed)
     }
 
     @Test
@@ -170,20 +177,120 @@ class OpenApprovalAccountTest {
     }
 
     @Test
-    fun aLockedKeepDoesNotAnswer() = open { scenario ->
-        locked(scenario) {
+    fun aLockedKeepAsksForThePinBeforeItAnswers() = open { scenario ->
+        lockedWithPin(scenario) {
             tap(R.string.connections_nip55_approve)
-            assertRefused(scenario, LOCKED)
+            compose.waitUntil(10_000) { showsUnlock() }
+            assertFalse(shows(R.string.connections_nip55_approve))
+            assertEquals(0, asked)
+
+            enterPin()
+            tap(R.string.connections_nip55_approve)
+            assertEquals(GROUP_HEX, scenario.result.resultData.getStringExtra("result"))
+            assertEquals(1, asked)
+        }
+    }
+
+    @Test
+    fun comingBackToALockedKeepAsksForThePinAndThenShowsTheRequest() = open { scenario ->
+        lockedWithPin(scenario) {
+            resume(scenario)
+            compose.waitUntil(10_000) { showsUnlock() }
+            // Coming back again must not clear what was typed.
+            compose.onNode(hasSetTextAction()).performTextInput(PIN.take(2))
+            resume(scenario)
+            compose.onNode(hasSetTextAction()).performTextInput(PIN.drop(2))
+            compose.onNodeWithText(context.getString(R.string.pin_unlock_button)).performClick()
+            compose.waitUntil(10_000) { shows(R.string.connections_nip55_approve) }
+            // The PIN screen must not have left the request open to screenshots.
+            scenario.onActivity {
+                assertTrue(it.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+            }
+            tap(R.string.connections_nip55_approve)
+            assertEquals(GROUP_HEX, scenario.result.resultData.getStringExtra("result"))
+        }
+    }
+
+    @Test
+    fun anotherAccountIsNotAskedAfterTheUnlock() = open { scenario ->
+        lockedWithPin(scenario) {
+            resume(scenario)
+            compose.waitUntil(10_000) { showsUnlock() }
+            active = ACCOUNT_B
+            enterPin()
+            assertRefused(scenario, CHANGED, R.string.connections_nip55_account_changed)
             assertEquals(0, asked)
         }
     }
 
     @Test
-    fun comingBackToALockedKeepClosesTheApproval() = open { scenario ->
-        locked(scenario) {
-            scenario.onActivity { InstrumentationRegistry.getInstrumentation().callActivityOnResume(it) }
-            assertRefused(scenario, LOCKED)
+    fun aRequestAddedWhileLockedWaitsForThePin() = open(type = "sign_event") { scenario ->
+        lockedWithPin(scenario) {
+            add(scenario)
+            compose.waitUntil(10_000) { showsUnlock() }
+            enterPin()
+            compose.waitUntil(10_000) { shows(R.string.connections_nip55_batch_header, 2) }
+            reject(scenario)
+            assertEquals("open,added", scenario.result.resultData.getStringExtra("results"))
         }
+    }
+
+    // Nothing typed can open it, so the request ends and says where to go.
+    @Test
+    fun aPinThatCannotBeReadEndsTheRequest() = open { scenario ->
+        locked(scenario) {
+            tap(R.string.connections_nip55_approve)
+            assertRefused(scenario, LOCKED, R.string.connections_nip55_locked)
+            assertEquals(0, asked)
+        }
+    }
+
+    @Test
+    fun aFailureIsExplainedAndNotAskedAgainOnARotation() = open(whileAnswering = { throw KeepMobileException.RateLimited() }) { scenario ->
+        tap(R.string.connections_nip55_approve)
+        compose.waitUntil(10_000) { shows(R.string.connections_nip55_failed_rate) }
+        scenario.recreate()
+        assertRefused(scenario, "Too many requests, please try again later", R.string.connections_nip55_failed_rate)
+        assertEquals(1, asked)
+    }
+
+    @Test
+    fun withNoKeyInKeepTheReasonIsThatAndNotTheConnection() = open(whileAnswering = { throw KeepMobileException.NotInitialized() }) { scenario ->
+        assertEquals("needs an install with no key", false, app.getKeepMobile()?.hasShare())
+        tap(R.string.connections_nip55_approve)
+        assertRefused(scenario, "Keep is not connected to the network", R.string.connections_nip55_failed_no_key)
+    }
+
+    // As when the kill switch goes on while co-signers are still answering.
+    @Test
+    fun anAnswerThatArrivesAfterAFailureIsNotDelivered() {
+        val answer = CountDownLatch(1)
+        open(whileAnswering = { answer.await() }) { scenario ->
+            tap(R.string.connections_nip55_approve)
+            compose.waitUntil(10_000) { asked == 1 }
+            val mobile = checkNotNull(app.getKeepMobile())
+            mobile.setKillSwitch(true)
+            resume(scenario)
+            mobile.setKillSwitch(false)
+            try {
+                compose.waitUntil(10_000) { shows(R.string.connections_nip55_failed_off) }
+            } finally {
+                answer.countDown()
+            }
+            Thread.sleep(500)
+            assertRefused(scenario, KILL_SWITCH_MESSAGE, R.string.connections_nip55_failed_off)
+        }
+    }
+
+    @Test
+    fun aRequestThatArrivesAfterAFailureDoesNotReopenIt() = open(type = "sign_event") { scenario ->
+        active = ACCOUNT_B
+        add(scenario)
+        compose.waitUntil(10_000) { shows(R.string.connections_nip55_account_changed) }
+        active = ACCOUNT_A
+        add(scenario)
+        resume(scenario)
+        assertRefused(scenario, CHANGED, R.string.connections_nip55_account_changed)
     }
 
     @Test
@@ -193,6 +300,34 @@ class OpenApprovalAccountTest {
             assertTrue(scenario.result.resultData.getBooleanExtra("rejected", false))
             assertTrue(saved().isEmpty())
         }
+    }
+
+    private fun resume(scenario: ActivityScenario<Nip55Activity>) {
+        scenario.onActivity { InstrumentationRegistry.getInstrumentation().callActivityOnResume(it) }
+    }
+
+    private fun enterPin() {
+        compose.onNode(hasSetTextAction()).performTextInput(PIN)
+        compose.onNodeWithText(context.getString(R.string.pin_unlock_button)).performClick()
+    }
+
+    private fun lockedWithPin(scenario: ActivityScenario<Nip55Activity>, check: () -> Unit) {
+        val pins = PinStore(context)
+        assertFalse("needs an install with no PIN", pins.isPinEnabled())
+        try {
+            assertTrue(pins.setPin(PIN))
+            pins.invalidateSession()
+            assertTrue(pins.requiresAuthentication())
+            scenario.onActivity { set(it, "pinStore", pins) }
+            check()
+        } finally {
+            pins.clearPinForTest()
+        }
+    }
+
+    private fun PinStore.clearPinForTest() {
+        disablePin(PIN)
+        assertEquals("the PIN must be gone for the tests after this", PinRecord.NOT_SET, pinRecord())
     }
 
     private fun locked(scenario: ActivityScenario<Nip55Activity>, check: () -> Unit) {
@@ -230,10 +365,17 @@ class OpenApprovalAccountTest {
     private fun shows(label: Int, vararg args: Any) =
         compose.onAllNodes(hasText(context.getString(label, *args))).fetchSemanticsNodes().isNotEmpty()
 
+    private fun showsUnlock() = compose.onAllNodes(
+        hasText(context.getString(R.string.connections_nip55_unlock_prompt), substring = true) and hasText(caller, substring = true)
+    ).fetchSemanticsNodes().isNotEmpty()
+
     private fun isFirstUse() =
         callers.verifyOrTrust(caller) is CallerVerificationStore.VerificationResult.FirstUseRequiresApproval
 
-    private fun assertRefused(scenario: ActivityScenario<Nip55Activity>, message: String) {
+    private fun assertRefused(scenario: ActivityScenario<Nip55Activity>, message: String, reason: Int) {
+        // While the screen is being made again there is nothing to look in.
+        compose.waitUntil(10_000) { runCatching { shows(reason) }.getOrDefault(false) }
+        compose.onNodeWithText(context.getString(R.string.connections_nip55_close)).performClick()
         assertEquals(Activity.RESULT_CANCELED, scenario.result.resultCode)
         assertEquals(message, scenario.result.resultData.getStringExtra("error"))
         assertNull(scenario.result.resultData.getStringExtra("result"))
@@ -301,6 +443,7 @@ class OpenApprovalAccountTest {
     private companion object {
         const val CHANGED = "The active account in Keep changed, please try again"
         const val LOCKED = "Keep is locked, please unlock it first"
+        const val PIN = "2580"
         const val SUFFIX = "_open_approval_test"
         const val SHARE_PREFS = "keep_secure_prefs$SUFFIX"
         const val GROUP_B64 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="

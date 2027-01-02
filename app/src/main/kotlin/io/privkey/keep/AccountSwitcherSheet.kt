@@ -77,6 +77,15 @@ fun AccountSwitcherSheet(
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp)
             )
 
+            if (accounts.isNotEmpty()) {
+                Text(
+                    text = stringResource(R.string.account_switch_clears),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp)
+                )
+            }
+
             accounts.forEach { account ->
                 val isActive = account.groupPubkeyHex == activeAccountKey
                 AccountRow(
@@ -87,15 +96,6 @@ fun AccountSwitcherSheet(
                     },
                     onEdit = { editTarget = account },
                     onDelete = { deleteTarget = account }
-                )
-            }
-
-            if (accounts.isNotEmpty()) {
-                Text(
-                    text = stringResource(R.string.account_switch_clears),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
                 )
             }
 

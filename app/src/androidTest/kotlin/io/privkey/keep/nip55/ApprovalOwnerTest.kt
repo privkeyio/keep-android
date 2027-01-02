@@ -1,5 +1,6 @@
 package io.privkey.keep.nip55
 
+import androidx.compose.ui.test.performClick
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -250,6 +251,9 @@ class ApprovalOwnerTest {
     fun aRequestIsRefusedWhileTheApprovalsAreAnotherAccounts() {
         active = "account-b"
         ActivityScenario.launchActivityForResult<Nip55Activity>(request()).use { scenario ->
+            val close = hasText(context.getString(R.string.connections_nip55_close))
+            compose.waitUntil(10_000) { compose.onAllNodes(close).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(close).performClick()
             assertEquals(STORE_UNAVAILABLE_MESSAGE, scenario.result.resultData.getStringExtra("error"))
             // Closing a scenario whose activity is still finishing itself stalls for 45 seconds.
             compose.waitUntil(10_000) { scenario.state == Lifecycle.State.DESTROYED }
