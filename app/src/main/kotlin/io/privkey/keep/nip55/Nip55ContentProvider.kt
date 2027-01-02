@@ -86,6 +86,10 @@ class Nip55ContentProvider : ContentProvider() {
         private const val MAX_EXTRA_LENGTH = 2048
         private const val OPERATION_TIMEOUT_MS = 5000L
 
+        // How long the request that starts Keep waits for it to be ready.
+        private const val STARTUP_BUDGET_MS = 10_000L
+        private const val MAX_WAITING_FOR_START = 8
+
         // Max IO threads orphaned (timed-out) FFI calls may occupy, so a run of
         // stuck calls cannot pin the whole shared Dispatchers.IO pool. Matches the
         // request-concurrency cap (concurrentRequestSemaphore).
@@ -163,6 +167,7 @@ class Nip55ContentProvider : ContentProvider() {
         Dispatchers.IO.limitedParallelism(1) + SupervisorJob(),
     )
 
+    private val waitingForStart = Semaphore(MAX_WAITING_FOR_START)
     private val app: KeepMobileApp? get() = context?.applicationContext as? KeepMobileApp
 
     // Refused on every request while storage stays broken, so logged once per process.
@@ -235,6 +240,17 @@ class Nip55ContentProvider : ContentProvider() {
             ?.createNotificationChannel(channel)
     }
 
+    /** Nobody has been checked yet, so only a few may wait, and the rest are told to try again. */
+    private fun waitForStart(app: KeepMobileApp): Boolean {
+        if (app.awaitStarted(0)) return true
+        if (!waitingForStart.tryAcquire()) return false
+        return try {
+            app.awaitStarted(STARTUP_BUDGET_MS)
+        } finally {
+            waitingForStart.release()
+        }
+    }
+
     override fun query(
         uri: Uri,
         projection: Array<out String>?,
@@ -243,6 +259,8 @@ class Nip55ContentProvider : ContentProvider() {
         sortOrder: String?
     ): Cursor? {
         val currentApp = app ?: return errorCursor("Request denied", null)
+
+        if (!waitForStart(currentApp)) return errorCursor("Keep is starting, please try again", null)
 
         val callerPackage = getVerifiedCaller() ?: return errorCursor("Request denied", null)
         if (callerPackage.isBlank()) {

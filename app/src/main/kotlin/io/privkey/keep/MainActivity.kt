@@ -107,6 +107,11 @@ class MainActivity : FragmentActivity() {
         appRequested = requestedApp(intent) ?: appRequested
     }
 
+    override fun onResume() {
+        super.onResume()
+        (application as? KeepMobileApp)?.retryRefusedForegroundService()
+    }
+
     private var biometricHelper: BiometricHelper? = null
     private var approverRequested by mutableStateOf(false)
     private var appRequested by mutableStateOf<String?>(null)
