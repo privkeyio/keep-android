@@ -100,6 +100,13 @@ internal fun KeysTab(
                 onCreateGroup = onCreateGroup
             )
         }
+        if (accountCount > 0) {
+            Text(
+                stringResource(R.string.account_switch_clears),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 

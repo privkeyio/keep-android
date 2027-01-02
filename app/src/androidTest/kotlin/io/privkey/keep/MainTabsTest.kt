@@ -1,9 +1,12 @@
 package io.privkey.keep
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -13,6 +16,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
 import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -23,6 +27,7 @@ import io.privkey.keep.uniffi.SignRequest
 import io.privkey.keep.uniffi.hexToNpub
 import io.privkey.keep.uniffi.truncateStr
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -207,45 +212,48 @@ class MainTabsTest {
         unreadable: Boolean = false,
         held: List<String>? = emptyList(),
         account: () -> String? = { "a" },
+        modifier: Modifier = Modifier,
         open: () -> Boolean = { true }
     ) =
         compose.setContent {
             KeepAndroidTheme {
                 // As the bottom bar does, which keeps a tab's state while another is open.
                 val tabs = rememberSaveableStateHolder()
-                if (open()) tabs.SaveableStateProvider("settings") {
-                    SettingsTab(
-                        hasShare = hasShare(),
-                        accountKey = account(),
-                        relays = listOf("wss://relay.example.com"),
-                        profileRelays = emptyList(),
-                        relayConfigUnreadable = unreadable,
-                        relayHealth = null,
-                        certificatePins = emptyList(),
-                        heldRelays = held,
-                        proxyEnabled = false,
-                        proxyPort = 9050,
-                        autoStartEnabled = false,
-                        foregroundServiceEnabled = false,
-                        onAddRelay = {},
-                        onRemoveRelay = {},
-                        onAddProfileRelay = {},
-                        onRemoveProfileRelay = {},
-                        onResetRelayConfig = {},
-                        onStagePin = { _, _ -> },
-                        onRetirePin = { _, _ -> },
-                        onTrustNextKey = {},
-                        onClearAllPins = {},
-                        onProxyActivate = {},
-                        onProxyDeactivate = {},
-                        onAutoStartToggle = {},
-                        onForegroundServiceToggle = {},
-                        onSecurityClick = {},
-                        onBackupClick = {},
-                        onApproverClick = {},
-                        onSigningHistoryClick = {},
-                        onClearLogsAndActivity = {},
-                    )
+                if (open()) Box(modifier) {
+                    tabs.SaveableStateProvider("settings") {
+                        SettingsTab(
+                            hasShare = hasShare(),
+                            accountKey = account(),
+                            relays = listOf("wss://relay.example.com"),
+                            profileRelays = emptyList(),
+                            relayConfigUnreadable = unreadable,
+                            relayHealth = null,
+                            certificatePins = emptyList(),
+                            heldRelays = held,
+                            proxyEnabled = false,
+                            proxyPort = 9050,
+                            autoStartEnabled = false,
+                            foregroundServiceEnabled = false,
+                            onAddRelay = {},
+                            onRemoveRelay = {},
+                            onAddProfileRelay = {},
+                            onRemoveProfileRelay = {},
+                            onResetRelayConfig = {},
+                            onStagePin = { _, _ -> },
+                            onRetirePin = { _, _ -> },
+                            onTrustNextKey = {},
+                            onClearAllPins = {},
+                            onProxyActivate = {},
+                            onProxyDeactivate = {},
+                            onAutoStartToggle = {},
+                            onForegroundServiceToggle = {},
+                            onSecurityClick = {},
+                            onBackupClick = {},
+                            onApproverClick = {},
+                            onSigningHistoryClick = {},
+                            onClearLogsAndActivity = {},
+                        )
+                    }
                 }
             }
         }
@@ -262,6 +270,23 @@ class MainTabsTest {
         Espresso.pressBack()
         assertEquals(0, shown(text(R.string.connections_relays_title)))
         assertEquals(1, shown(text(R.string.settings_network_hint)))
+    }
+
+    @Test
+    fun leavingTheNetworkPageReturnsToTheSamePlaceInTheList() {
+        settings(hasShare = { true }, modifier = Modifier.height(300.dp))
+        fun top() = compose.onNodeWithText(text(R.string.settings_network_hint)).fetchSemanticsNode().positionInRoot.y
+
+        val unscrolled = top()
+        compose.onNodeWithText(text(R.string.settings_network_hint)).performScrollTo()
+        val before = top()
+        assertTrue("the list did not scroll", before < unscrolled)
+        compose.onNodeWithText(text(R.string.settings_network_hint)).performClick()
+        assertEquals(1, shown(text(R.string.connections_relays_title)))
+
+        Espresso.pressBack()
+        compose.waitForIdle()
+        assertEquals(before, top(), 1f)
     }
 
     @Test

@@ -14,6 +14,7 @@ sealed class Route(val route: String, val label: String, val icon: ImageVector) 
     data object Account : Route("account", "Keys", Icons.Filled.Key)
 
     companion object {
-        val items = listOf(Home, Apps, Settings, Account)
+        // Lazy, as a tab that is touched first would otherwise be null in here.
+        val items by lazy { listOf(Home, Apps, Settings, Account) }
     }
 }

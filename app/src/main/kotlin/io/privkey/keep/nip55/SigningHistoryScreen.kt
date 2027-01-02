@@ -21,11 +21,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.privkey.keep.R
+import io.privkey.keep.formatDateTime
 import io.privkey.keep.uniffi.SigningAuditEntry
 import io.privkey.keep.uniffi.SigningAuditLog
 import io.privkey.keep.uniffi.SigningDecision
 import io.privkey.keep.uniffi.SigningRequestType
-import io.privkey.keep.uniffi.formatTimestampDetailed
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -330,13 +330,16 @@ private fun AuditLogCard(log: SigningAuditEntry) {
 
             Spacer(modifier = Modifier.height(4.dp))
 
-            Text(
-                text = log.callerName ?: log.caller,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            // A line each, so a long name cannot push the package out of sight.
+            listOfNotNull(appName(log.callerName) ?: rememberAppName(log.caller), log.caller).forEach {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
 
             log.eventKind?.let { kind ->
                 Text(
@@ -349,7 +352,7 @@ private fun AuditLogCard(log: SigningAuditEntry) {
             Spacer(modifier = Modifier.height(4.dp))
 
             Text(
-                text = formatTimestampDetailed(log.timestamp),
+                text = formatDateTime(context, log.timestamp),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

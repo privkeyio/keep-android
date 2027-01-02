@@ -1,6 +1,7 @@
 package io.privkey.keep.nip55
 
 import androidx.activity.compose.BackHandler
+import io.privkey.keep.expiresText
 import io.privkey.keep.ui.components.KeepCard
 import android.graphics.drawable.Drawable
 import android.util.Log
@@ -599,7 +600,7 @@ private fun PermissionItem(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    val expiryText = permission.expiresAt?.let { stringResource(R.string.connections_app_permission_expires, formatExpiry(it)) } ?: stringResource(R.string.connections_app_permission_permanent)
+                    val expiryText = permission.expiresAt?.let { expiresText(R.string.connections_app_permission_expires, it) } ?: stringResource(R.string.connections_app_permission_permanent)
                     Text(
                         text = expiryText,
                         style = MaterialTheme.typography.bodySmall,
@@ -647,7 +648,7 @@ private fun AppExpirySelector(
     val displayValue = if (currentExpiry == null) {
         stringResource(R.string.app_expiry_never)
     } else {
-        formatExpiry(currentExpiry)
+        expiresText(R.string.app_expires_in, currentExpiry)
     }
 
     KeepCard(contentPadding = PaddingValues(0.dp)) {

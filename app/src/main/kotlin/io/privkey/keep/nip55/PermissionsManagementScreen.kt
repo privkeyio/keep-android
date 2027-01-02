@@ -16,6 +16,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.privkey.keep.R
+import io.privkey.keep.formatDateTime
 import io.privkey.keep.uniffi.SignPolicyStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -315,12 +316,22 @@ private fun AppPermissionHeader(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
+            val name = rememberAppName(packageName)
             Text(
-                text = packageName,
+                text = name ?: packageName,
                 style = MaterialTheme.typography.titleMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (name != null) {
+                Text(
+                    text = packageName,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             Text(
                 text = pluralStringResource(R.plurals.connections_permissions_count, permissionCount, permissionCount),
                 style = MaterialTheme.typography.bodySmall,
@@ -413,7 +424,7 @@ private fun PermissionCard(
                         }
                     }
 
-                    val expiryText = permission.expiresAt?.let { stringResource(R.string.connections_permissions_expires, io.privkey.keep.uniffi.formatTimestampDetailed(it / 1000)) } ?: stringResource(R.string.connections_permissions_permanent)
+                    val expiryText = permission.expiresAt?.let { stringResource(R.string.connections_permissions_expires, formatDateTime(context, it / 1000)) } ?: stringResource(R.string.connections_permissions_permanent)
                     Text(
                         text = expiryText,
                         style = MaterialTheme.typography.bodySmall,

@@ -29,7 +29,7 @@ fun PinSettingsRow(
 
     KeepInfoRow(
         title = stringResource(R.string.settings_pin_title),
-        subtitle = if (enabled) stringResource(R.string.settings_pin_enabled) else stringResource(R.string.settings_pin_disabled_subtitle),
+        subtitle = if (enabled) stringResource(R.string.settings_pin_enabled, (PinStore.DEFAULT_SESSION_TIMEOUT_MS / 60_000).toInt()) else stringResource(R.string.settings_pin_disabled_subtitle),
         trailing = {
             if (enabled) {
                 TextButton(onClick = { showDisableDialog = true }) {

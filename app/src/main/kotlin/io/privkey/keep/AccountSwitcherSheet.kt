@@ -90,6 +90,15 @@ fun AccountSwitcherSheet(
                 )
             }
 
+            if (accounts.isNotEmpty()) {
+                Text(
+                    text = stringResource(R.string.account_switch_clears),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
+                )
+            }
+
             Text(
                 text = stringResource(R.string.keys_section_add),
                 style = MaterialTheme.typography.titleSmall,

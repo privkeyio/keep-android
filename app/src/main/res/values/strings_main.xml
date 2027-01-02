@@ -144,6 +144,7 @@
 
     <!-- AccountSwitcherSheet / account badges / account row -->
     <string name="account_sheet_title">Accounts</string>
+    <string name="account_switch_clears">Switching or adding an account clears your signing history and what you have allowed the apps on this phone to do, so they will ask you again.</string>
     <string name="account_delete_cannot_title">Cannot Delete Account</string>
     <string name="account_delete_confirm_title">Delete Account?</string>
     <string name="account_delete_only_text">You cannot delete your only account. Import another account first before removing this one.</string>
