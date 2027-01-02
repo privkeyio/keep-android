@@ -39,8 +39,8 @@ class TimeTextTest {
         val utc = formatDateTime(context(), now / 1000)
         TimeZone.setDefault(TimeZone.getTimeZone("Asia/Tokyo"))
         val tokyo = formatDateTime(context(), now / 1000)
-        assertTrue(utc, utc.endsWith(" 2:13\u202fPM") || utc.endsWith(" 2:13 PM"))
-        assertTrue(tokyo, tokyo.endsWith(" 11:13\u202fPM") || tokyo.endsWith(" 11:13 PM"))
+        assertTrue(utc, utc.endsWith(" 2:13\u202fPM") || utc.endsWith(" 2:13 PM") || utc.endsWith(" 14:13"))
+        assertTrue(tokyo, tokyo.endsWith(" 11:13\u202fPM") || tokyo.endsWith(" 11:13 PM") || tokyo.endsWith(" 23:13"))
     }
 
     @Test

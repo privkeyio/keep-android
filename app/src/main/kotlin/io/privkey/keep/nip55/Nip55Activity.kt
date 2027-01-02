@@ -147,7 +147,6 @@ class Nip55Activity : FragmentActivity() {
         private const val STATE_RESULT = "result"
         private const val STATE_CALLER = "caller"
         private const val STATE_CALLER_VERIFIED = "caller_verified"
-        private const val AUTHENTICATION_FAILED = "Authentication failed"
         private val signingDispatcher = Dispatchers.Default.limitedParallelism(1)
         private const val REMINDER_DELAY_MS = 1_500L
         private val LEAVING_REASONS = setOf("homekey", "recentapps")
@@ -1014,11 +1013,6 @@ class Nip55Activity : FragmentActivity() {
         return authedCipher
     }
 
-    private fun authenticationError(e: Throwable): String = when ((e as? BiometricHelper.BiometricException)?.errorCode) {
-        BiometricPrompt.ERROR_LOCKOUT, BiometricPrompt.ERROR_LOCKOUT_PERMANENT -> "biometric_lockout"
-        else -> AUTHENTICATION_FAILED
-    }
-
     /** Null once the node runs, otherwise the error. */
     private suspend fun initializeNodeIfNeeded(keystoreStorage: AndroidKeystoreStorage, app: KeepMobileApp): String? {
         val mobile = app.getKeepMobile() ?: return "No share stored"
@@ -1061,7 +1055,7 @@ class Nip55Activity : FragmentActivity() {
         "Storage unavailable" -> "Key storage is not available"
         "Storage error" -> "Failed to access stored keys"
         "No share stored" -> "No key is stored in Keep"
-        AUTHENTICATION_FAILED, "biometric_lockout" -> "Biometric authentication failed"
+        AUTHENTICATION_FAILED, "biometric_failed", "biometric_lockout" -> "Biometric authentication failed"
         "request_failed" -> "Request failed"
         "preapprove_failed" -> "Request failed"
         "rate_limited" -> "Too many requests, please try again later"
@@ -1282,6 +1276,15 @@ private const val NEVER_IN_AN_ENCODED_URI = "\"#<>\\^`{|}"
 private val ENCODED_BYTE = Regex("%[0-9A-Fa-f]{2}")
 
 // Two passes, since one pattern for both takes quadratic time on a body built to fail it.
+/** The prompt was closed, by the user or by leaving it. */
+internal const val AUTHENTICATION_FAILED = "Authentication failed"
+
+internal fun authenticationError(e: Throwable): String = when ((e as? BiometricHelper.BiometricException)?.errorCode) {
+    BiometricPrompt.ERROR_LOCKOUT, BiometricPrompt.ERROR_LOCKOUT_PERMANENT -> "biometric_lockout"
+    BiometricPrompt.ERROR_CANCELED -> AUTHENTICATION_FAILED
+    else -> "biometric_failed"
+}
+
 private fun isPercentEncoded(body: String) =
     body.all { it in '!'..'~' && it !in NEVER_IN_AN_ENCODED_URI } && ENCODED_BYTE.containsMatchIn(body)
 

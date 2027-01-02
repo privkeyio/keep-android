@@ -272,8 +272,11 @@ class OpenApprovalAccountTest {
             mobile.setKillSwitch(true)
             resume(scenario)
             mobile.setKillSwitch(false)
-            compose.waitUntil(10_000) { shows(R.string.connections_nip55_failed_off) }
-            answer.countDown()
+            try {
+                compose.waitUntil(10_000) { shows(R.string.connections_nip55_failed_off) }
+            } finally {
+                answer.countDown()
+            }
             Thread.sleep(500)
             assertRefused(scenario, KILL_SWITCH_MESSAGE, R.string.connections_nip55_failed_off)
         }

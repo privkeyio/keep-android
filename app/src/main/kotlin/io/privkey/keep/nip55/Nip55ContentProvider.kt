@@ -332,7 +332,7 @@ class Nip55ContentProvider : ContentProvider() {
             // No notice for an app the user already refused.
             val refused = runWithTimeout {
                 store.isAppExpired(callerPackage) ||
-                    store.getPermissionDecision(callerPackage, requestType, eventKind) == PermissionDecision.DENY
+                    store.getPermissionDecision(callerPackage, requestType, eventKind, relayScope(requestType, eventKind, rawContent)) == PermissionDecision.DENY
             }
             if (refused == false) currentApp.unansweredRequests.needsApproval(callerPackage, requestType, rawContent)
             return null
@@ -342,6 +342,13 @@ class Nip55ContentProvider : ContentProvider() {
             currentApp, store, h, callerPackage, requestType, rawContent, rawPubkey, eventKind, currentUser, v3Kind, v3Scope
         )
     }
+
+    private fun relayScope(requestType: Nip55RequestType, eventKind: Int?, rawContent: String): String =
+        if (requestType == Nip55RequestType.SIGN_EVENT && eventKind == KIND_NIP42_AUTH) {
+            nip55ExtractRelayHost(rawContent) ?: RELAY_NONE
+        } else {
+            RELAY_NONE
+        }
 
     /**
      * Gather the platform inputs and delegate the full auto-sign decision to the
@@ -457,11 +464,7 @@ class Nip55ContentProvider : ContentProvider() {
         val appExpired: Boolean? = runWithTimeout { store.isAppExpired(callerPackage) }
 
         // Standing-permission candidate rows, relay-scoped for kind 22242.
-        val relayScope = if (requestType == Nip55RequestType.SIGN_EVENT && eventKind == KIND_NIP42_AUTH) {
-            nip55ExtractRelayHost(rawContent) ?: RELAY_NONE
-        } else {
-            RELAY_NONE
-        }
+        val relayScope = relayScope(requestType, eventKind, rawContent)
         var lookupOk = true
         val candidates = runWithTimeout {
             store.getPermissionCandidates(callerPackage, requestType, eventKind, relayScope)

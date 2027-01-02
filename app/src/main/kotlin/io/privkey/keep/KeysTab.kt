@@ -91,6 +91,13 @@ internal fun KeysTab(
             KeepSection(title = null) { AccountSwitchRow(accountCount, onAccountSwitcherClick) }
         }
 
+        if (accountCount > 0) {
+            Text(
+                stringResource(R.string.account_switch_clears),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
         KeepSection(title = stringResource(R.string.keys_section_add)) {
             AddAccountRows(
                 onCreateAccount = onCreateAccount,
@@ -98,13 +105,6 @@ internal fun KeysTab(
                 onImportNsec = onImportNsec,
                 onImport = onImport,
                 onCreateGroup = onCreateGroup
-            )
-        }
-        if (accountCount > 0) {
-            Text(
-                stringResource(R.string.account_switch_clears),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
