@@ -124,6 +124,7 @@ class KeepMobileApp : Application() {
     private var reconnectJob: Job? = null
     private val initMutex = Mutex()
     private val started = CountDownLatch(1)
+    private var keepAliveRefused = false
     private val initDispatcher = Dispatchers.IO.limitedParallelism(1)
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val bunkerToggleDispatcher = Dispatchers.Default.limitedParallelism(1)
@@ -335,8 +336,18 @@ class KeepMobileApp : Application() {
         if (foregroundServiceStore?.isEnabled() == true) {
             // Android can refuse this when another app's request is what started Keep.
             runCatching { KeepAliveService.start(this) }
-                .onFailure { e -> if (BuildConfig.DEBUG) Log.e(TAG, "Failed to start KeepAliveService: ${e::class.simpleName}", e) }
+                .onFailure { e ->
+                    keepAliveRefused = true
+                    if (BuildConfig.DEBUG) Log.e(TAG, "Failed to start KeepAliveService: ${e::class.simpleName}", e)
+                }
         }
+    }
+
+    /** Opening Keep lifts the refusal. Main thread only. */
+    internal fun retryRefusedForegroundService() {
+        if (!keepAliveRefused) return
+        keepAliveRefused = false
+        initializeForegroundService()
     }
 
     private fun initializePermissionStore() {
